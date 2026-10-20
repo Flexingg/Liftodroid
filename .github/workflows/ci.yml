@@ -23,12 +23,12 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --console=plain
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
+      # Only on failure, and never allowed to fail the job: artifact storage is an account quota, and a full
+      # quota must not turn a green build red. Release APKs are published as release assets instead.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
+        continue-on-error: true
         with:
           name: test-reports
           path: app/build/reports/tests/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LiftoDroid-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
