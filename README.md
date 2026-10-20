@@ -55,6 +55,27 @@ Requires JDK 17 and an Android SDK with platform 35 (set `sdk.dir` in `local.pro
 
 On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur → Settings.
 
+## Download & releases
+
+Grab the latest APK from the [Releases page](../../releases/latest) and sideload it (allow "install
+unknown apps" for your browser or file manager). Each release also has a `.sha256` file to verify the download.
+
+CI (`.github/workflows/ci.yml`) runs the tests and builds a debug APK on every push and pull request.
+To publish a release, push a version tag:
+
+```bash
+git tag v1.1.0 && git push origin v1.1.0
+```
+
+`release.yml` then runs the tests, builds the APK with the version taken from the tag, and creates the
+GitHub release with the APK attached.
+
+**Signing.** Without secrets the release APK is debug-signed: it installs fine, but a later
+release-signed build can't update it in place (uninstall first). For proper signing, add these
+repository secrets and the workflow switches to a minified release build automatically:
+`KEYSTORE_BASE64` (`base64 -w0 release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+The minified build hasn't been tested on a device yet, so try it before relying on it.
+
 ## Status
 
 Verified: the project compiles and the debug APK assembles. All unit tests pass, including the

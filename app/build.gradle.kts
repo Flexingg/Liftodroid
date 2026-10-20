@@ -15,8 +15,9 @@ android {
         applicationId = "app.liftodroid"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes these from the release tag (v1.2.3 -> 1.2.3) and the run number.
+        versionCode = providers.gradleProperty("versionCode").map(String::toInt).getOrElse(1)
+        versionName = providers.gradleProperty("versionName").getOrElse("1.0.0")
         buildConfigField("String", "API_BASE_URL", "\"https://www.liftosaur.com/api/v1/\"")
     }
 
