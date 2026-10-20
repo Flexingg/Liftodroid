@@ -99,6 +99,12 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
 @Composable
 fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    DashboardContent(ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset)
+}
+
+/** Stateless Up Next, so it can be rendered (and drawn) in tests without a ViewModel. */
+@Composable
+fun DashboardContent(ui: DashboardUi, onStart: () -> Unit, onSwitchGym: (String) -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
     val c = Flow.colors
     var gymSheet by remember { mutableStateOf(false) }
 
@@ -113,22 +119,9 @@ fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: 
                 .padding(bottom = bottomInset + FlowTargets.hero + 32.dp),
         ) {
             Spacer(Modifier.height(FlowSpace.s24))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Up next", style = Flow.type.titleLg, color = c.textPrimary, modifier = Modifier.weight(1f))
-                ui.gyms?.let { g ->
-                    Row(
-                        Modifier
-                            .flowPressable(small = true) { gymSheet = true }
-                            .glass(FlowRadius.pill, Glass.Thin)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Place, null, tint = c.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text(g.gyms.firstOrNull { it.id == g.currentGymId }?.name ?: "Gym", style = Flow.type.label, color = c.textPrimary)
-                    }
-                }
-            }
+            // The gym chip is glass, so it lives outside this Modifier.haze container (see overlay below):
+            // Haze throws if a blurred element is a descendant of the container it blurs.
+            Text("Up next", style = Flow.type.titleLg, color = c.textPrimary, modifier = Modifier.height(40.dp))
             ui.lastFinished?.let { f ->
                 Spacer(Modifier.height(FlowSpace.s16))
                 Text(
@@ -165,9 +158,26 @@ fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: 
             }
         }
 
+        ui.gyms?.let { g ->
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = FlowSpace.s24, end = FlowSpace.screenMargin)
+                    .flowPressable(small = true) { gymSheet = true }
+                    .glass(FlowRadius.pill, Glass.Thin)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Place, null, tint = c.accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(g.gyms.firstOrNull { it.id == g.currentGymId }?.name ?: "Gym", style = Flow.type.label, color = c.textPrimary)
+            }
+        }
+
         FlowButton(
             text = if (ui.starting) "Starting…" else "Start workout",
-            onClick = { vm.start(onStarted) },
+            onClick = onStart,
             icon = Icons.Rounded.PlayArrow,
             height = FlowTargets.hero,
             enabled = ui.next != null && !ui.starting,
@@ -191,7 +201,7 @@ fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: 
                         Modifier
                             .fillMaxWidth()
                             .height(FlowTargets.stepper)
-                            .flowPressable { vm.switchGym(g.id); gymSheet = false }
+                            .flowPressable { onSwitchGym(g.id); gymSheet = false }
                             .flowCard(FlowRadius.card, glow = if (on) c.accent else androidx.compose.ui.graphics.Color.Unspecified)
                             .padding(horizontal = FlowSpace.s20),
                         verticalAlignment = Alignment.CenterVertically,

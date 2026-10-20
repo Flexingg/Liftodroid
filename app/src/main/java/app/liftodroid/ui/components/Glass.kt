@@ -46,6 +46,7 @@ fun Modifier.glass(
     shape: Shape,
     level: Glass = Glass.Regular,
     glow: Color = Color.Unspecified,
+    /** Haze progressive blur (AGSL shader, API 33+). Unverified on device and unused for now. */
     progressiveTop: Boolean = false,
 ): Modifier = composed {
     val c = Flow.colors

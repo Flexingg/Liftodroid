@@ -97,11 +97,12 @@ fun WorkoutScreen(vm: WorkoutViewModel) {
             }
         }
 
-        // Floating glass top bar with progressive blur; content scrolls beneath it.
+        // Floating glass top bar; content scrolls beneath it. (Haze's progressive blur needs an AGSL shader that
+        // fails to compile in our draw tests, so this uses the uniform blur the rest of the app uses.)
         Row(
             Modifier
                 .fillMaxWidth()
-                .glass(androidx.compose.ui.graphics.RectangleShape, Glass.Regular, progressiveTop = true)
+                .glass(androidx.compose.ui.graphics.RectangleShape, Glass.Regular)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = FlowSpace.screenMargin, vertical = FlowSpace.s12),
             verticalAlignment = Alignment.CenterVertically,
