@@ -67,6 +67,7 @@ To publish a release, push a version tag:
 git tag v1.1.0 && git push origin v1.1.0
 ```
 
+or run **Actions → Release → Run workflow** and enter a version (it creates the tag for you).
 `release.yml` then runs the tests, builds the APK with the version taken from the tag, and creates the
 GitHub release with the APK attached.
 
