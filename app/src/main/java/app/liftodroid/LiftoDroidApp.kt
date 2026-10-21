@@ -21,7 +21,9 @@ class AppContainer(context: Context) {
         apiKey = settings::apiKey,
         identity = settings::identity,
     )
-    val workouts = WorkoutRepository(api, db.workoutDao(), db.cacheDao(), WorkManagerSyncScheduler(context))
+    private val scheduler = WorkManagerSyncScheduler(context)
+    val workouts = WorkoutRepository(api, db.workoutDao(), db.cacheDao(), scheduler)
+    val adhoc = app.liftodroid.data.AdhocRepository(api, db.cacheDao(), scheduler)
     val insights = InsightsRepository(api, db.cacheDao())
     val haptics = Haptics(context)
     /** The summary of the workout just finished; the shell shows it until dismissed. */

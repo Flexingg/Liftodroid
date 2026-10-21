@@ -2,6 +2,7 @@ package app.liftodroid.ui.workout
 
 import app.liftodroid.data.ExtraWarmup
 import app.liftodroid.domain.HistoryRecord
+import app.liftodroid.domain.LoggedExercise
 import app.liftodroid.domain.LoggedSet
 import app.liftodroid.domain.ProgressAnalytics
 import app.liftodroid.domain.Weight
@@ -25,6 +26,8 @@ data class WorkoutSummary(
     val exercises: List<SummaryExercise>,
     val prs: List<PrEvent>,
     val notes: String?,
+    /** A quick workout: saved as a one-off history record, so there's no "next day". */
+    val oneOff: Boolean = false,
 ) {
     val durationMin: Long get() = ((endTime - startTime) / 60_000).coerceAtLeast(0)
     val totalSets: Int get() = exercises.sumOf { it.sets.size }
@@ -59,12 +62,31 @@ object Summaries {
                 extraWarmups.filter { it.entryIndex == first.entryIndex }.map { LoggedSet(reps = it.reps, weight = Weight.parse(it.weight)) }
             if (work.isEmpty() && warm.isEmpty()) continue
             exercises += SummaryExercise(first.exerciseName, work, warm)
-            prs += prsFor(first.exerciseName, first.equipment, work, records, unit)
+            prs += prsFor(first.exerciseName, first.exerciseName, first.equipment, work, records, unit)
         }
         return WorkoutSummary(dayName, programName, startTime, endTime, unit, exercises, prs, notes)
     }
 
-    private fun prsFor(name: String, equipment: String?, sets: List<LoggedSet>, records: List<HistoryRecord>, unit: WeightUnit): List<PrEvent> {
+    /** For a quick workout: [exercises] are already in logged form (name may carry ", Equipment"). */
+    fun fromLogged(
+        exercises: List<LoggedExercise>,
+        records: List<HistoryRecord>,
+        unit: WeightUnit,
+        dayName: String,
+        startTime: Long,
+        endTime: Long,
+        notes: String?,
+    ): WorkoutSummary {
+        val shown = exercises.filter { it.sets.isNotEmpty() || it.warmups.isNotEmpty() }
+        return WorkoutSummary(
+            dayName, null, startTime, endTime, unit,
+            shown.map { SummaryExercise(it.label, it.sets, it.warmups) },
+            shown.flatMap { prsFor(it.label, it.name, it.equipment, it.sets, records, unit) },
+            notes, oneOff = true,
+        )
+    }
+
+    private fun prsFor(shownAs: String, name: String, equipment: String?, sets: List<LoggedSet>, records: List<HistoryRecord>, unit: WeightUnit): List<PrEvent> {
         if (sets.isEmpty()) return emptyList()
         val before = ProgressAnalytics.historyFor(records, name, equipment, unit).progress
         // No history for this lift: the first time isn't a "record", it's a baseline.
@@ -73,14 +95,14 @@ object Summaries {
         val best = sets.mapNotNull { s -> s.e1rm?.to(unit)?.let { it to s } }.maxByOrNull { it.first.value }
         val prevBest = before.bestE1rm?.value
         if (best != null && prevBest != null && best.first.value > prevBest + 1e-6) {
-            out += PrEvent(name, PrEvent.Kind.E1RM, best.first, best.second.reps, Weight(prevBest, unit))
+            out += PrEvent(shownAs, PrEvent.Kind.E1RM, best.first, best.second.reps, Weight(prevBest, unit))
         }
         // Heaviest weight for a rep count you've done before.
         sets.mapNotNull { s -> s.weight?.to(unit)?.takeIf { it.value > 0 }?.let { s.reps to it } }
             .groupBy({ it.first }, { it.second }).mapValues { (_, ws) -> ws.maxBy { it.value } }
             .forEach { (reps, w) ->
                 val prev = before.repPrs[reps] ?: return@forEach
-                if (w.value > prev.value + 1e-6) out += PrEvent(name, PrEvent.Kind.REPS, w, reps, prev)
+                if (w.value > prev.value + 1e-6) out += PrEvent(shownAs, PrEvent.Kind.REPS, w, reps, prev)
             }
         return out
     }

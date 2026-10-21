@@ -75,9 +75,17 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
 * **Finishing**: "Finish" (top of the list, or the flag on the set card) works any time. Sets you didn't log are
   skipped, and you can add notes. Liftosaur runs your progression on what you did. A summary follows: time, sets, reps,
   volume, new records, what you did, and your next day once Liftosaur has saved it.
-* **History / Progress**: every past workout with its sets, and per-exercise charts.
+* **Quick workout** (on Up next): log anything outside your program. Pick lifts as you go (your own lifts first, then
+  Liftosaur's catalog), log weight × reps or warm-ups, with plates for barbell lifts, a rest countdown, the record
+  hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
+  doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
+  Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
+* **Plates per side**: the open exercise lists what to load on each side for every weight still to lift.
+* **History / Progress**: every past workout with its sets. Progress shows weekly tonnage and workouts per week (12
+  weeks), tonnage by lift (last 4 weeks vs the 4 before), and per-exercise charts with the rep table.
 * **Records**: every PR you've set (best estimated 1RM, or the heaviest weight for a rep count you'd done before), your
-  current bests per lift, and a calendar of training days with your week streak. Tap a day to see its workout.
+  current bests per lift, a rep table (best weight for 1–12 reps; gold rows lag your estimated 1RM, so they're the
+  easiest records to take, with a weight to aim for), and a calendar of training days with your week streak. Tap a day to see its workout.
 * **Settings**: weight units (Auto follows your program; or force kg or lb), exercise pictures on/off, rest timer
   (program's rest or always your own length, auto-start or a manual "Start rest" button, sound / vibrate / silent,
   countdown ticks), reduce transparency, disconnect your API key.

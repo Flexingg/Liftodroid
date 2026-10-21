@@ -55,6 +55,8 @@ import app.liftodroid.AppContainer
 import app.liftodroid.data.DrainResult
 import app.liftodroid.session.WorkoutSessionService
 import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.adhoc.AdhocScreen
+import app.liftodroid.ui.adhoc.AdhocViewModel
 import app.liftodroid.ui.dashboard.DashboardScreen
 import app.liftodroid.ui.dashboard.DashboardViewModel
 import app.liftodroid.ui.insights.HistoryScreen
@@ -81,6 +83,7 @@ private enum class Root { Onboarding, Tabs }
 fun AppShell(app: AppContainer) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val active by app.workouts.active.collectAsStateWithLifecycle(initialValue = null)
+    val adhoc by app.adhoc.current.collectAsStateWithLifecycle(initialValue = null)
     val context = LocalContext.current
     val motion = Flow.motion
 
@@ -88,6 +91,7 @@ fun AppShell(app: AppContainer) {
         if (prefs?.hasApiKey == true) {
             app.workouts.reconcileWithServer()
             app.workouts.requestSync() // a new key un-sticks a queue parked on AuthRequired
+            app.adhoc.drain() // quick workouts finished offline
         }
     }
     LaunchedEffect(active != null && active?.finishing != true) {
@@ -122,7 +126,7 @@ fun AppShell(app: AppContainer) {
     ) { r ->
         when (r) {
             Root.Onboarding -> ApiKeyScreen(app)
-            Root.Tabs -> Tabs(app, workoutLive = active != null && active?.finishing != true)
+            Root.Tabs -> Tabs(app, workoutLive = active != null && active?.finishing != true, adhocLive = adhoc != null)
         }
     }
 
@@ -133,7 +137,7 @@ fun AppShell(app: AppContainer) {
 }
 
 @Composable
-private fun Tabs(app: AppContainer, workoutLive: Boolean) {
+private fun Tabs(app: AppContainer, workoutLive: Boolean, adhocLive: Boolean) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val dashboard = viewModel { DashboardViewModel(app) }
     val insights = viewModel { InsightsViewModel(app) }
@@ -144,14 +148,17 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean) {
     // The keyboard (typing a weight) owns the bottom of the screen; the island gets out of its way.
     val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // A workout starting (or being resumed from the phone) brings you to it.
-    LaunchedEffect(workoutLive) { if (workoutLive) tab = 0 }
+    LaunchedEffect(workoutLive, adhocLive) { if (workoutLive || adhocLive) tab = 0 }
 
     val motion = Flow.motion
     Box(Modifier.fillMaxSize().background(Flow.colors.bgBase)) {
         AnimatedContent(tab, transitionSpec = { fadeIn(motion.gentle()) togetherWith fadeOut(motion.gentle()) }, label = "tab") { t ->
             when (t) {
-                0 -> if (workoutLive) WorkoutScreen(viewModel { WorkoutViewModel(app) }, bottomInset = islandSpace)
-                     else DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
+                0 -> when {
+                    workoutLive -> WorkoutScreen(viewModel { WorkoutViewModel(app) }, bottomInset = islandSpace)
+                    adhocLive -> AdhocScreen(viewModel { AdhocViewModel(app) }, bottomInset = islandSpace, onRestOver = { app.haptics.restOver() })
+                    else -> DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
+                }
                 1 -> HistoryScreen(insights, islandSpace)
                 2 -> ProgressScreen(insights, islandSpace)
                 3 -> RecordsScreen(insights, islandSpace)
@@ -160,7 +167,7 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean) {
         }
         if (!imeUp) FloatingIsland(
             tabs = listOf(
-                if (workoutLive) IslandTab("Workout", Icons.Outlined.FitnessCenter, Icons.Rounded.FitnessCenter)
+                if (workoutLive || adhocLive) IslandTab("Workout", Icons.Outlined.FitnessCenter, Icons.Rounded.FitnessCenter)
                 else IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
                 IslandTab("History", Icons.Outlined.History, Icons.Rounded.History),
                 IslandTab("Progress", Icons.Outlined.Insights, Icons.Rounded.Insights),

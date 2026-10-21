@@ -321,10 +321,10 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
 }
 
 /** What a stepper needs to let the lifter type the value: the plain number to edit, and what to do with the text. */
-private class TypeIn(val text: String, val decimal: Boolean, val suffix: String? = null, val onCommit: (String) -> Unit)
+internal class TypeIn(val text: String, val decimal: Boolean, val suffix: String? = null, val onCommit: (String) -> Unit)
 
 @Composable
-private fun Stepper(
+internal fun Stepper(
     label: String,
     value: String,
     onMinus: () -> Unit,

@@ -49,6 +49,7 @@ import app.liftodroid.domain.ProgressAnalytics
 import app.liftodroid.domain.RecordEvent
 import app.liftodroid.domain.RecordKind
 import app.liftodroid.domain.Records
+import app.liftodroid.domain.Trends
 import app.liftodroid.domain.Weight
 import app.liftodroid.domain.historyFor
 import app.liftodroid.ui.components.FlowSegmented
@@ -71,7 +72,7 @@ import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
 
-private enum class RecordsView { RECORDS, CALENDAR }
+private enum class RecordsView { RECORDS, REPS, CALENDAR }
 
 private val shortDate = DateTimeFormatter.ofPattern("d MMM yyyy").withZone(ZoneId.systemDefault())
 private val monthTitle = DateTimeFormatter.ofPattern("MMMM yyyy")
@@ -93,6 +94,7 @@ fun RecordsContent(ui: InsightsUi, bottomInset: Dp, today: LocalDate = LocalDate
     var month by remember { mutableStateOf(YearMonth.from(today)) }
     var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
     var sheetFor by remember { mutableStateOf<ExerciseBest?>(null) }
+    var repLift by rememberSaveable { mutableStateOf<String?>(null) }
 
     val timeline = remember(ui.records, ui.unit) { Records.timeline(ui.records, ui.unit) }
     val bests = remember(ui.records, ui.unit) { Records.currentBests(ui.records, ui.unit) }
@@ -108,7 +110,7 @@ fun RecordsContent(ui: InsightsUi, bottomInset: Dp, today: LocalDate = LocalDate
         verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
     ) {
         item { Text("Records", style = Flow.type.titleLg, color = c.textPrimary) }
-        item { FlowSegmented(listOf(RecordsView.RECORDS to "Records", RecordsView.CALENDAR to "Calendar"), view, { view = it }) }
+        item { FlowSegmented(listOf(RecordsView.RECORDS to "Records", RecordsView.REPS to "Rep table", RecordsView.CALENDAR to "Calendar"), view, { view = it }) }
         if (ui.loading) item { Text("Loading your history…", style = Flow.type.body, color = c.textSecondary) }
 
         when (view) {
@@ -129,6 +131,19 @@ fun RecordsContent(ui: InsightsUi, bottomInset: Dp, today: LocalDate = LocalDate
                 items(timeline.take(30), key = { "${it.date}-${it.exercise}-${it.kind}-${it.reps}" }) { RecordRow(it) }
                 item { Text("Current bests", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s8)) }
                 items(bests, key = { "best-${it.name}-${it.equipment}" }) { b -> BestRow(b) { sheetFor = b } }
+            }
+            RecordsView.REPS -> {
+                val lift = repLift ?: ui.exercises.firstOrNull()
+                if (lift == null && !ui.loading) item {
+                    Text("Log a workout and your rep records show up here.", style = Flow.type.body, color = c.textSecondary)
+                }
+                if (lift != null) {
+                    item { LiftChips(ui.exercises, lift, { repLift = it }, max = 20) }
+                    item {
+                        val rows = remember(ui.records, lift, ui.unit) { Trends.repTable(ui.records, lift, ui.unit) }
+                        RepTableCard(rows, ui.unit)
+                    }
+                }
             }
             RecordsView.CALENDAR -> {
                 item {

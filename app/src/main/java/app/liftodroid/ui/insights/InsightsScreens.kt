@@ -41,6 +41,7 @@ import app.liftodroid.domain.ProgressAnalytics
 import app.liftodroid.domain.ProgressPoint
 import app.liftodroid.domain.Weight
 import app.liftodroid.domain.WeightUnit
+import app.liftodroid.domain.Trends
 import app.liftodroid.ui.components.TrendChart
 import app.liftodroid.ui.components.TrendStyle
 import app.liftodroid.ui.components.flowCard
@@ -196,10 +197,19 @@ private fun summarize(sets: List<app.liftodroid.domain.LoggedSet>, detailed: Boo
 @Composable
 fun ProgressScreen(vm: InsightsViewModel, bottomInset: Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    ProgressContent(ui, bottomInset)
+}
+
+/** Stateless Progress, so it can be rendered in tests without a ViewModel. */
+@Composable
+fun ProgressContent(ui: InsightsUi, bottomInset: Dp) {
     val c = Flow.colors
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val label = selected ?: ui.exercises.firstOrNull()
     val progress = remember(ui.records, label, ui.unit) { label?.let { ProgressAnalytics.forExercise(ui.records, it, ui.unit) } }
+    val repRows = remember(ui.records, label, ui.unit) { label?.let { Trends.repTable(ui.records, it, ui.unit) }.orEmpty() }
+    val weekly = remember(ui.records, ui.unit) { Trends.weekly(ui.records, ui.unit, java.time.LocalDate.now()) }
+    val share = remember(ui.records, ui.unit) { Trends.liftShare(ui.records, ui.unit, java.time.Instant.now()) }
 
     LazyColumn(
         Modifier.fillMaxSize().background(c.bgBase).haze(LocalHazeState.current),
@@ -211,20 +221,12 @@ fun ProgressScreen(vm: InsightsViewModel, bottomInset: Dp) {
         verticalArrangement = Arrangement.spacedBy(FlowSpace.s16),
     ) {
         item { Text("Progress", style = Flow.type.titleLg, color = c.textPrimary) }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-                ui.exercises.take(12).forEach { ex ->
-                    val on = ex == label
-                    Box(
-                        Modifier
-                            .flowPressable(small = true) { selected = ex }
-                            .clip(FlowRadius.pill)
-                            .background(if (on) c.accent else c.accent.copy(alpha = 0.10f))
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) { Text(ex, style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
-                }
-            }
+        if (ui.records.isNotEmpty()) {
+            item { WeeklyCards(weekly, ui.unit) }
+            if (share.isNotEmpty()) item { LiftShareCard(share, ui.unit) }
+            item { Text("By lift", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s8)) }
         }
+        item { LiftChips(ui.exercises, label, onSelect = { selected = it }) }
         progress?.let { p ->
             item {
                 Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
@@ -241,18 +243,7 @@ fun ProgressScreen(vm: InsightsViewModel, bottomInset: Dp) {
                     TrendChart(p.volume, p.unit.suffix, style = TrendStyle.Bars)
                 }
             }
-            if (p.repPrs.isNotEmpty()) item {
-                Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-                    Text("Rep records", style = Flow.type.headline, color = c.textPrimary)
-                    Spacer(Modifier.height(FlowSpace.s8))
-                    p.repPrs.entries.take(10).forEach { (reps, w) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Text("$reps RM", style = Flow.type.bodyLg, color = c.textSecondary, modifier = Modifier.weight(1f))
-                            Text(w.display(), style = Flow.type.bodyLg, color = c.textPrimary)
-                        }
-                    }
-                }
-            }
+            if (p.repPrs.isNotEmpty()) item { RepTableCard(repRows, ui.unit) }
         }
         item {
             Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {

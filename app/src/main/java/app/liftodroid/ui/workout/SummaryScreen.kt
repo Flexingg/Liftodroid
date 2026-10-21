@@ -101,10 +101,11 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
             }
 
             Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-                Text("NEXT UP", style = Flow.type.caption, color = c.textSecondary)
+                Text(if (summary.oneOff) "ONE-OFF" else "NEXT UP", style = Flow.type.caption, color = c.textSecondary)
                 val next = saved?.nextDay
                 Text(
                     when {
+                        summary.oneOff -> "Goes to your Liftosaur history as a one-off (it waits for a connection if you have none). Your program stays on its current day."
                         next != null -> listOfNotNull(next.dayName, next.week?.let { "Week $it" }, next.dayInWeek?.let { "Day $it" }).joinToString(" · ")
                         saved != null -> "Saved to Liftosaur"
                         else -> "Saving to Liftosaur… your next day appears once it's saved"

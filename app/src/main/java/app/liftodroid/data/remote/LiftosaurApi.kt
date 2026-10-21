@@ -95,6 +95,10 @@ class LiftosaurApi(
         call<kotlinx.serialization.json.JsonElement> { delete("workout/current") { setBody(req) } }
     }
 
+    /** Save a finished workout as Liftohistory text. Without `program:` it's a one-off: progression doesn't run. */
+    suspend fun createHistory(text: String): HistoryRecordDto =
+        call<CreatedHistory> { post("history") { setBody(HistoryText(text)) } }.let { it.record ?: HistoryRecordDto(it.id ?: 0, it.text ?: text) }
+
     // ---- reads
     suspend fun history(limit: Int = 200, cursor: String? = null, startDate: String? = null): HistoryPage =
         call {

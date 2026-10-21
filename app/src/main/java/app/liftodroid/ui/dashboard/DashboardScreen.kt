@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,6 +84,8 @@ data class DashboardUi(
     val dayMessage: String? = null,
     /** Past workouts, for the records within reach on this day. Null until loaded. */
     val records: List<HistoryRecord>? = null,
+    /** Quick workouts not yet in Liftosaur, including any it refused. */
+    val adhocPending: List<app.liftodroid.data.PendingHistory> = emptyList(),
 ) {
     val isCustomDay: Boolean
         get() = next != null && scheduled != null &&
@@ -94,7 +97,13 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, UnitPref.AUTO)
     val ui = MutableStateFlow(DashboardUi(next = null))
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch { app.adhoc.pending.collect { p -> ui.update { it.copy(adhocPending = p) } } }
+    }
+
+    fun startQuick() = viewModelScope.launch { app.adhoc.start() }
+    fun dismissAdhoc(startTime: Long) = viewModelScope.launch { app.adhoc.dismiss(startTime) }
 
     fun refresh() = viewModelScope.launch {
         ui.update { it.copy(next = app.workouts.cachedNext() ?: it.next, lastFinished = app.workouts.lastFinished) }
@@ -150,6 +159,7 @@ fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: 
     DashboardContent(
         ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset, unitPref = pref,
         onOpenDays = { vm.loadDays() }, onPickDay = { vm.pickDay(it) }, onBackToScheduled = vm::backToScheduled,
+        onQuick = { vm.startQuick() }, onDismissAdhoc = { vm.dismissAdhoc(it) },
     )
 }
 
@@ -161,6 +171,8 @@ fun DashboardContent(
     onOpenDays: () -> Unit = {},
     onPickDay: (ProgramDay) -> Unit = {},
     onBackToScheduled: () -> Unit = {},
+    onQuick: () -> Unit = {},
+    onDismissAdhoc: (Long) -> Unit = {},
 ) {
     val c = Flow.colors
     var gymSheet by remember { mutableStateOf(false) }
@@ -186,6 +198,20 @@ fun DashboardContent(
                     "Saved ${f.dayName ?: "workout"}. Liftosaur has run your progression.",
                     style = Flow.type.body, color = c.success,
                 )
+            }
+            ui.adhocPending.forEach { p ->
+                Spacer(Modifier.height(FlowSpace.s12))
+                if (p.error == null) {
+                    Text("A quick workout is waiting to upload. It'll go as soon as you're online.", style = Flow.type.body, color = c.warning)
+                } else {
+                    Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = c.danger).padding(FlowSpace.s16)) {
+                        Text("Liftosaur didn't accept a quick workout", style = Flow.type.headline, color = c.danger)
+                        Text(p.error, style = Flow.type.caption, color = c.textSecondary)
+                        Text(p.text, style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = 6.dp))
+                        Spacer(Modifier.height(FlowSpace.s8))
+                        FlowButton("Dismiss", { onDismissAdhoc(p.startTime) }, style = FlowButtonStyle.Tonal, height = 44.dp)
+                    }
+                }
             }
             Spacer(Modifier.height(FlowSpace.s16))
             val next = ui.next
@@ -232,6 +258,15 @@ fun DashboardContent(
                     }
                 }
             }
+            Spacer(Modifier.height(FlowSpace.s16))
+            FlowButton(
+                "Quick workout", onQuick, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, icon = Icons.Rounded.Add,
+                height = FlowTargets.primary,
+            )
+            Text(
+                "Log anything, outside your program. Saved to your history; your program doesn't move.",
+                style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 6.dp),
+            )
         }
 
         ui.gyms?.let { g ->

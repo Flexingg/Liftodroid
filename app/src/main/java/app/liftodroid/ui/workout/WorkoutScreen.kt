@@ -380,6 +380,7 @@ private fun ExerciseCard(
                     }
                 }
             }
+            PlateTable(sets, currentSetId)
             if (!allDone) prTarget?.let { PrTargetLine(it, Modifier.padding(top = FlowSpace.s12)) }
             Spacer(Modifier.height(FlowSpace.s12))
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
@@ -389,6 +390,39 @@ private fun ExerciseCard(
         }
     }
 }
+
+/**
+ * What goes on each side of the bar for every weight in this exercise, in the order you'll lift them, so you can
+ * load while resting. The weight you're on now is highlighted. Hidden when the gym's equipment isn't known.
+ */
+@Composable
+private fun PlateTable(sets: List<SetTarget>, currentSetId: String?) {
+    val c = Flow.colors
+    val current = sets.firstOrNull { it.setId == currentSetId }
+    val rows = sets.filter { it.plates.isNotEmpty() && it.completed == null && (it.weight?.value ?: 0.0) > 0 }
+        .distinctBy { it.weight!!.value }
+    if (rows.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = FlowSpace.s12)) {
+        Text("PLATES PER SIDE", style = Flow.type.caption, color = c.textSecondary)
+        rows.forEach { s ->
+            val on = current != null && current.weight?.value == s.weight?.value
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp).semantics(mergeDescendants = true) {
+                    contentDescription = "${s.weight!!.display()}: per side " + s.plates.joinToString { "${it.num} of ${it.weight.display()}" }
+                },
+            ) {
+                Text(s.weight!!.display(), style = Flow.type.label, color = if (on) c.accent else c.textSecondary, modifier = Modifier.width(88.dp))
+                Text(plateText(s.plates), style = Flow.type.label, color = if (on) c.textPrimary else c.textSecondary)
+            }
+        }
+    }
+}
+
+/** "2×20 + 10 + 2.5": heaviest first, as you'd load them. */
+internal fun plateText(perSide: List<app.liftodroid.domain.PlateCount>): String =
+    perSide.sortedByDescending { it.weight.value }.joinToString(" + ") { p ->
+        (if (p.num > 1) "${p.num}×" else "") + Weight.formatNumber(p.weight.value)
+    }
 
 /** The record within reach on this exercise's top set, using the gym's loadable weights. */
 private fun prTargetFor(sets: List<SetTarget>, ui: WorkoutUi): PrTarget? {

@@ -25,9 +25,11 @@ import java.util.concurrent.TimeUnit
  */
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val repo = (applicationContext as LiftoDroidApp).container.workouts
-        return when (repo.drain()) {
-            DrainResult.Done -> Result.success()
+        val container = (applicationContext as LiftoDroidApp).container
+        // Quick workouts first: they're independent of the live workout's queue.
+        val adhocSent = container.adhoc.drain()
+        return when (container.workouts.drain()) {
+            DrainResult.Done -> if (adhocSent) Result.success() else Result.retry()
             DrainResult.Retry -> Result.retry()
             // Need the lifter: a sheet in the app takes over. Don't burn retries in the background.
             DrainResult.AuthRequired, is DrainResult.Conflict, is DrainResult.Blocked -> Result.success()

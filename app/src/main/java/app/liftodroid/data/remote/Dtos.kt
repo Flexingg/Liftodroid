@@ -164,6 +164,13 @@ data class HistoryPage(
 data class HistoryRecordDto(val id: Long, val text: String)
 
 @Serializable
+data class HistoryText(val text: String)
+
+/** The docs show `data: {id, text}`; accept a `{record: …}` wrapper too. */
+@Serializable
+data class CreatedHistory(val id: Long? = null, val text: String? = null, val record: HistoryRecordDto? = null)
+
+@Serializable
 data class ExerciseDataPayload(val exerciseData: List<ExerciseDataDto>)
 
 @Serializable

@@ -20,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.DrainResult
@@ -271,5 +273,92 @@ class NewScreensShotsTest {
         }
         compose.onNodeWithText("Record if you hit this").assertExists()
         compose.onNodeWithText("100 kg × 5 as planned is a record").assertExists()
+    }
+
+    private val trendHistory = (0 until 10).map { i ->
+        val day = java.time.LocalDate.now().minusDays(3L * i)
+        Liftohistory.parse(i.toLong(), "${day}T10:00:00Z / exercises: {\n  Squat, Barbell / 3x5 ${100 - i * 2.5}kg / warmup: 1x5 60kg\n  Bench Press, Barbell / 3x8 ${60 - i}kg\n  Bent Over Row, Barbell / 1x10 50kg\n}")
+    }
+
+    @Test fun adhocLogging() {
+        val w = app.liftodroid.domain.AdhocWorkout(
+            System.currentTimeMillis() - 900_000, exercises = listOf(
+                app.liftodroid.domain.AdhocExercise("Squat, Barbell", listOf(app.liftodroid.domain.AdhocSet(5, "60kg", true), app.liftodroid.domain.AdhocSet(5, "100kg"), app.liftodroid.domain.AdhocSet(5, "100kg"))),
+                app.liftodroid.domain.AdhocExercise("Bench Press, Dumbbell"),
+            ),
+            restEndsAt = System.currentTimeMillis() + 75_000, restTotalSec = 120,
+        )
+        val bar = app.liftodroid.domain.LoadingProfile(
+            bar = app.liftodroid.domain.Weight(20.0, WeightUnit.KG), multiplier = 2,
+            plates = listOf(20.0, 10.0, 5.0, 2.5, 1.25).map { app.liftodroid.domain.PlateCount(app.liftodroid.domain.Weight(it, WeightUnit.KG), 8) },
+            isFixed = false,
+        )
+        val ui = app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(102.5, WeightUnit.KG)), trendHistory, bar)
+        var logged = 0
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.adhoc.AdhocContent(ui, app.liftodroid.ui.adhoc.AdhocActions(onLog = { logged++ }), now = System.currentTimeMillis())
+            }
+        }
+        compose.onNodeWithText("Record if you hit this").assertExists() // 102.5 × 5 beats the 100 kg five
+        compose.onNodeWithText("1:15 · Skip").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/adhoc.png")
+        compose.onNodeWithTag("adhoc-log").performClick()
+        org.junit.Assert.assertEquals(1, logged)
+    }
+
+    @Test fun adhocPicker() {
+        val w = app.liftodroid.domain.AdhocWorkout(System.currentTimeMillis())
+        var picked: String? = null
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.adhoc.AdhocContent(app.liftodroid.ui.adhoc.AdhocUi(w, records = trendHistory), app.liftodroid.ui.adhoc.AdhocActions(onAdd = { picked = it }), now = 0)
+            }
+        }
+        compose.onNodeWithText("YOUR LIFTS").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/adhoc-picker.png")
+        compose.onNodeWithTag("exercise-search").performTextInput("bench dumb")
+        compose.onNodeWithText("Bench Press, Dumbbell").performClick()
+        org.junit.Assert.assertEquals("Bench Press, Dumbbell", picked)
+    }
+
+    @Test fun progressTrends() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.insights.ProgressContent(InsightsUi(loading = false, records = trendHistory, exercises = ProgressAnalytics.exerciseLabels(trendHistory)), 0.dp)
+            }
+        }
+        compose.onNodeWithText("Weekly tonnage").assertExists()
+        compose.onNodeWithText("Tonnage by lift").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/progress-trends.png")
+    }
+
+    @Test fun repTableTab() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.insights.RecordsContent(InsightsUi(loading = false, records = trendHistory, exercises = ProgressAnalytics.exerciseLabels(trendHistory)), 0.dp)
+            }
+        }
+        compose.onNodeWithText("Rep table").performClick()
+        compose.onNodeWithText("Rep records").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/rep-table.png")
+    }
+
+    @Test fun platesPerSideInTheList() {
+        val plated = workout.copy(entries = workout.entries.map { e ->
+            e.copy(sets = e.sets.map { it.copy(plates = listOf(app.liftodroid.data.remote.PlateDto("20kg", 2), app.liftodroid.data.remote.PlateDto("5kg", 1))) })
+        })
+        val active = ActiveWorkout(plated, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(plated, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(plated), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}))
+                }
+            }
+        }
+        compose.onNodeWithText("PLATES PER SIDE").assertExists()
+        compose.onNodeWithText("2×20 + 5").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/plates-list.png")
     }
 }
