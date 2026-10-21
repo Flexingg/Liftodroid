@@ -155,6 +155,8 @@ fun ActiveSetFlowCard(
     modifier: Modifier = Modifier,
     /** Show a "Start rest" button on the Ready card (Settings → rest doesn't start automatically). */
     manualRest: Boolean = false,
+    /** Would this weight × reps on this set be a record? Drives the live "Record" tag. */
+    isRecord: (SetTarget, Weight?, Int) -> Boolean = { _, _, _ -> false },
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -186,8 +188,11 @@ fun ActiveSetFlowCard(
             val shared = SharedScope(this@SharedTransitionLayout, this)
             Column(Modifier.fillMaxWidth().padding(FlowSpace.s20)) {
                 when (s) {
-                    is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest)
-                    is SetFlowState.Logging -> LoggingContent(s.target, s.draft, profile, shared, onEvent, s.adding)
+                    is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0))
+                    is SetFlowState.Logging -> LoggingContent(
+                        s.target, s.draft, profile, shared, onEvent, s.adding,
+                        record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
+                    )
                     is SetFlowState.Holding -> HoldingContent(s, onEvent)
                     is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
                     SetFlowState.Complete -> CompleteContent(onEvent)
@@ -208,9 +213,9 @@ private fun Modifier.shared(key: String, scope: SharedScope): Modifier = with(sc
 // ---------------------------------------------------------------- READY
 
 @Composable
-private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false) {
+private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false, record: Boolean = false) {
     val c = Flow.colors
-    SetHeader(t, shared, onEvent)
+    SetHeader(t, shared, onEvent, record)
     Spacer(Modifier.height(FlowSpace.s8))
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
@@ -250,9 +255,9 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
 // ---------------------------------------------------------------- LOGGING
 
 @Composable
-private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, adding: AddKind? = null) {
+private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, adding: AddKind? = null, record: Boolean = false) {
     val c = Flow.colors
-    SetHeader(t, shared, onEvent)
+    SetHeader(t, shared, onEvent, record)
     when (adding) {
         AddKind.SET -> Text("Extra set: saved to Liftosaur like any other", style = Flow.type.caption, color = c.textSecondary)
         AddKind.WARMUP -> Text("Extra warm-up: kept in this workout's notes, not counted as a work set", style = Flow.type.caption, color = c.warning)
@@ -516,7 +521,7 @@ private fun CompleteContent(onEvent: (SetFlowEvent) -> Unit) {
 // ---------------------------------------------------------------- pieces
 
 @Composable
-private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
+private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, record: Boolean = false) {
     val c = Flow.colors
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().shared("header:${t.setId}", shared)) {
         ExerciseImage(t.imageUrl, size = 48.dp, contentDescription = t.exerciseName)
@@ -530,6 +535,13 @@ private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent)
                 ).joinToString(" · "),
                 style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent,
             )
+            if (record) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                    Icon(Icons.Rounded.EmojiEvents, null, tint = c.record, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Record if you hit this", style = Flow.type.caption, color = c.record)
+                }
+            }
         }
         FlowTonalIconButton(Icons.Rounded.History, "Exercise history", { onEvent(SetFlowEvent.OpenHistory) })
         Spacer(Modifier.width(8.dp))

@@ -40,7 +40,13 @@ import app.liftodroid.AppContainer
 import app.liftodroid.data.remote.FinishedWorkoutDto
 import app.liftodroid.data.remote.GymsPayload
 import app.liftodroid.data.remote.WorkoutDto
+import app.liftodroid.domain.HistoryRecord
 import app.liftodroid.domain.PlateCalculator
+import app.liftodroid.domain.PrTargets
+import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.WeightUnit
+import app.liftodroid.domain.historyFor
+import app.liftodroid.ui.workout.PrTargetLine
 import app.liftodroid.domain.ProgramDay
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.Weight
@@ -75,6 +81,8 @@ data class DashboardUi(
     /** The program's days for the picker; null until loaded. */
     val days: List<ProgramDay>? = null,
     val dayMessage: String? = null,
+    /** Past workouts, for the records within reach on this day. Null until loaded. */
+    val records: List<HistoryRecord>? = null,
 ) {
     val isCustomDay: Boolean
         get() = next != null && scheduled != null &&
@@ -93,6 +101,8 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
         val next = runCatching { app.workouts.next() }.getOrNull()
         val gyms = runCatching { app.insights.gyms() }.getOrNull()
         ui.update { it.copy(next = next ?: it.next, scheduled = next ?: it.scheduled ?: it.next, gyms = gyms ?: it.gyms, loading = false) }
+        val records = runCatching { app.insights.history() }.getOrNull()
+        ui.update { it.copy(records = records ?: it.records) }
     }
 
     /** Load the program's days for the picker (from the program text; cached for offline). */
@@ -197,9 +207,17 @@ fun DashboardContent(
                         Text("Not your scheduled day. Liftosaur moves on from whichever day you finish.", style = Flow.type.caption, color = c.warning, modifier = Modifier.padding(top = 6.dp))
                     }
                     Spacer(Modifier.height(FlowSpace.s16))
-                    next.entries.forEach { e ->
+                    val shownUnit = unitPref.resolve(SetFlow.observedUnit(next))
+                    val targets = androidx.compose.runtime.remember(next, ui.records, shownUnit) { prTargets(next, ui.records, shownUnit) }
+                    val reachable = targets.count { it != null && PrTargets.describe(it) != null }
+                    if (reachable > 0) {
+                        Text(
+                            "$reachable ${if (reachable == 1) "record" else "records"} within reach today",
+                            style = Flow.type.label, color = c.record, modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    next.entries.forEachIndexed { i, e ->
                         val work = e.sets.filterNot { it.isWarmup }
-                        val shownUnit = unitPref.resolve(SetFlow.observedUnit(next))
                         val top = work.mapNotNull { Weight.parse(it.weight) }.maxOrNull()?.let { PlateCalculator.convert(it, shownUnit, null) }
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.FitnessCenter, null, tint = c.textTertiary, modifier = Modifier.size(20.dp))
@@ -210,6 +228,7 @@ fun DashboardContent(
                                 style = Flow.type.label, color = c.textSecondary,
                             )
                         }
+                        targets.getOrNull(i)?.let { PrTargetLine(it, Modifier.padding(start = 32.dp).padding(bottom = 6.dp)) }
                     }
                 }
             }
@@ -278,6 +297,19 @@ fun DashboardContent(
                 }
             }
         }
+    }
+}
+
+/** Per entry: the record within reach on its top set, in [unit]. Weights step by the standard 2.5 kg / 5 lb. */
+private fun prTargets(next: WorkoutDto, records: List<HistoryRecord>?, unit: WeightUnit): List<app.liftodroid.domain.PrTarget?> {
+    val recs = records ?: return next.entries.map { null }
+    val historyUnit = ProgressAnalytics.dominantUnit(recs) ?: unit
+    val rounding = if (unit == WeightUnit.KG) 2.5 else 5.0
+    return next.entries.map { e ->
+        val top = PrTargets.topSet(e.sets.filterNot { it.isWarmup }, { s -> Weight.parse(s.weight)?.let { PlateCalculator.convert(it, unit, null) } }, { it.reps })
+            ?: return@map null
+        val progress = ProgressAnalytics.historyFor(recs, e.name, e.equipment, historyUnit).progress
+        PrTargets.target(progress, top.first, top.second) { PlateCalculator.step(it, null, rounding, up = true) }
     }
 }
 

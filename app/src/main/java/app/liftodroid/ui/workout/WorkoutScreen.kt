@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -71,7 +72,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.data.DrainResult
 import app.liftodroid.data.ExtraWarmup
+import app.liftodroid.domain.PlateCalculator
+import app.liftodroid.domain.PrTarget
+import app.liftodroid.domain.PrTargets
 import app.liftodroid.domain.Weight
+import app.liftodroid.domain.WeightUnit
 import app.liftodroid.ui.components.ExerciseImage
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
@@ -173,7 +178,8 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 // The exercise you're on is open by default; tapping any row overrides that either way.
                 val open = userOpen[key] ?: (isCurrent || inCurrentSuperset)
                 val extras = ui.extraWarmups.filter { it.entryIndex == sets.first().entryIndex }
-                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory) { kind ->
+                val prTarget = remember(sets, ui.prProgress, ui.profiles) { prTargetFor(sets, ui) }
+                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory, prTarget) { kind ->
                     actions.onAdd(sets.first().entryIndex, kind)
                 }
             }
@@ -201,6 +207,7 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 profile = (flow as? SetFlowState.Logging)?.target?.equipment?.let { ui.profiles[it] },
                 onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
                 manualRest = !ui.rest.autoStart,
+                isRecord = { t, w, reps -> w != null && ui.prProgress[t.entryIndex]?.let { PrTargets.isPr(it, w, reps) } == true },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
@@ -282,6 +289,7 @@ private fun ExerciseCard(
     onFocus: (String) -> Unit,
     onUndo: (SetTarget) -> Unit,
     onOpenHistory: (ExerciseRef) -> Unit,
+    prTarget: PrTarget?,
     onAdd: (AddKind) -> Unit,
 ) {
     val c = Flow.colors
@@ -323,6 +331,10 @@ private fun ExerciseCard(
                             style = Flow.type.caption, color = c.textSecondary, maxLines = 1,
                         )
                     }
+                }
+                if (!open && !allDone && prTarget?.let(PrTargets::describe) != null) {
+                    Icon(Icons.Rounded.EmojiEvents, "Record within reach", tint = c.record, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                 }
                 Text(
                     if (allDone) "✓ $doneCount/${sets.size}" else "$doneCount/${sets.size}",
@@ -368,12 +380,33 @@ private fun ExerciseCard(
                     }
                 }
             }
+            if (!allDone) prTarget?.let { PrTargetLine(it, Modifier.padding(top = FlowSpace.s12)) }
             Spacer(Modifier.height(FlowSpace.s12))
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
                 FlowButton("+ Set", { onAdd(AddKind.SET) }, Modifier.semantics { contentDescription = "Add a set to ${first.exerciseName}" }, style = FlowButtonStyle.Tonal, height = 44.dp)
                 FlowButton("+ Warm-up", { onAdd(AddKind.WARMUP) }, Modifier.semantics { contentDescription = "Add a warm-up set to ${first.exerciseName}" }, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.warning)
             }
         }
+    }
+}
+
+/** The record within reach on this exercise's top set, using the gym's loadable weights. */
+private fun prTargetFor(sets: List<SetTarget>, ui: WorkoutUi): PrTarget? {
+    val progress = ui.prProgress[sets.first().entryIndex] ?: return null
+    val (weight, reps) = PrTargets.topSet(sets.filterNot { it.isWarmup }, { it.weight }, { it.reps }) ?: return null
+    val profile = sets.first().equipment?.let { ui.profiles[it] }
+    val rounding = if (weight.unit == WeightUnit.KG) 2.5 else 5.0
+    return PrTargets.target(progress, weight, reps) { PlateCalculator.step(it, profile, rounding, up = true) }
+}
+
+@Composable
+internal fun PrTargetLine(t: PrTarget, modifier: Modifier = Modifier) {
+    val c = Flow.colors
+    val text = PrTargets.describe(t) ?: return
+    Row(modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.EmojiEvents, null, tint = c.record, modifier = Modifier.size(16.dp).padding(top = 1.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (t.planIsPr) text else "Record: $text", style = Flow.type.caption, color = c.record)
     }
 }
 

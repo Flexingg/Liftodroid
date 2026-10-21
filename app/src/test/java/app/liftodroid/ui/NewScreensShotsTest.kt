@@ -217,4 +217,59 @@ class NewScreensShotsTest {
         }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/upnext-changed-day.png")
     }
+
+    private val prHistory = listOf(
+        Liftohistory.parse(1, "2026-10-01T10:00:00Z / exercises: {\n  Squat, Barbell / 3x5 95kg\n  Bench Press, Barbell / 3x5 70kg\n}"),
+        Liftohistory.parse(2, "2026-10-08T10:00:00Z / exercises: {\n  Squat, Barbell / 3x5 100kg\n  Bench Press, Barbell / 3x5 72.5kg\n}"),
+    )
+
+    @Test fun workoutWithPrTargets() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        val progress = workout.entries.mapIndexed { i, e -> i to ProgressAnalytics.historyFor(prHistory, e.name, e.equipment, WeightUnit.KG).progress }.toMap()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    WorkoutContent(
+                        WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done, prProgress = progress),
+                        WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Record: 102.5 kg × 5 or 100 kg × 6").assertExists()
+        compose.onNodeWithText("Record if you hit this").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/pr-targets-workout.png")
+    }
+
+    @Test fun upNextWithPrTargets() {
+        val next = WorkoutDto(programId = "p", programName = "GZCLP", dayName = "A1", dayData = app.liftodroid.data.remote.DayData(1, 1, 1), startTime = 1,
+            entries = listOf(
+                EntryDto("squat", "squat", "barbell", "Squat", sets = (0..2).map { SetDto(setId = "s$it", index = it, reps = 5, weight = "100kg") }),
+                EntryDto("bench", "bench_press", "barbell", "Bench Press", sets = (0..2).map { SetDto(setId = "b$it", index = it, reps = 5, weight = "75kg") }),
+                EntryDto("dl", "deadlift", "barbell", "Deadlift", sets = listOf(SetDto(setId = "d", index = 0, reps = 5, weight = "120kg"))),
+            ))
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.dashboard.DashboardContent(app.liftodroid.ui.dashboard.DashboardUi(next = next, loading = false, scheduled = next, records = prHistory), {}, {}, 104.dp)
+            }
+        }
+        compose.onNodeWithText("2 records within reach today").assertExists()
+        compose.onNodeWithText("75 kg × 5 as planned is a record").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/pr-targets-upnext.png")
+    }
+
+    @Test fun setCardTagsARecord() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        // Best squat five was 95 kg, so today's 100 × 5 is a record.
+        val progress = mapOf(0 to ProgressAnalytics.historyFor(prHistory.take(1), "Squat", "barbell", WeightUnit.KG).progress)
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done, prProgress = progress), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}))
+            }
+        }
+        compose.onNodeWithText("Record if you hit this").assertExists()
+        compose.onNodeWithText("100 kg × 5 as planned is a record").assertExists()
+    }
 }

@@ -64,6 +64,9 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   use the up/down buttons. The History button on an exercise shows its past sessions, estimated 1RM and volume trends,
   and rep records. The nav bar stays available, so you can look at History, Progress or Settings mid-workout and come
   back to the "Workout" tab.
+* **Records within reach**: Up next and each exercise card show what would set a record on the day's top set: one more
+  loadable weight step at the planned reps, or more reps at the planned weight (or "as planned is a record"). A trophy
+  marks collapsed exercises with one in reach, and the set card says "Record if you hit this" as you adjust the numbers.
 * **Adding sets**: each open exercise has "+ Set" (Liftosaur appends a copy of the last set) and "+ Warm-up". Liftosaur's
   API can't add a warm-up set, so extra warm-ups live on the phone, show as orange "W" chips, and are written into the
   workout notes when you finish ("Extra warm-ups: Squat 60 kg × 5, …").

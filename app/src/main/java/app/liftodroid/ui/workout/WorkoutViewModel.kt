@@ -48,6 +48,8 @@ data class WorkoutUi(
     /** Warm-ups added on this phone (not sent as sets; recorded in the notes on finish). */
     val extraWarmups: List<ExtraWarmup> = emptyList(),
     val rest: RestPrefs = RestPrefs(),
+    /** Each exercise's past records, by entry position, for the PR targets. Empty until history loads. */
+    val prProgress: Map<Int, ExerciseProgress> = emptyMap(),
 )
 
 /** The exercise whose history is being looked at. */
@@ -94,7 +96,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     private val warmups = repo.active.map { it?.workout?.startTime }.distinctUntilChanged()
         .flatMapLatest { st -> st?.let(repo::extraWarmups) ?: flowOf(emptyList()) }
 
-    val ui: StateFlow<WorkoutUi> = combine(repo.active, phase, focus, env, warmups) { active, ph, f, env, extras ->
+    private val baseUi = combine(repo.active, phase, focus, env, warmups) { active, ph, f, env, extras ->
         val workout = active?.workout
         val unit = env.pref.resolve(workout?.let(SetFlow::observedUnit))
         val profiles = env.equipment.mapValues { it.value.toProfile(unit) }
@@ -103,7 +105,20 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             SetFlow.resolve(it.workout, it.pendingRewriteSetIds, it.restEndsAtMs, it.restTotalSec, ph, f, env.lastWasPr, env.now, unit, profileFor)
         }
         WorkoutUi(active, flow, active?.let { SetFlow.targets(it.workout, it.pendingRewriteSetIds, unit, profileFor) }.orEmpty(), profiles, env.sync, unit, extras, restPrefs.value)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUi(null, null, emptyList(), emptyMap(), DrainResult.Done))
+    }
+
+    /** Recomputed only when the exercises, the history or the unit change, not on every tick. */
+    private val prProgress = combine(
+        repo.active.map { a -> a?.workout?.entries?.mapIndexed { i, e -> Triple(i, e.name, e.equipment) } }.distinctUntilChanged(),
+        records, unitPref,
+    ) { entries, recs, pref ->
+        val r = recs ?: return@combine emptyMap()
+        val list = entries ?: return@combine emptyMap()
+        val unit = pref.resolve(ProgressAnalytics.dominantUnit(r))
+        list.associate { (i, name, eq) -> i to ProgressAnalytics.historyFor(r, name, eq, unit).progress }
+    }.flowOn(Dispatchers.Default)
+
+    val ui: StateFlow<WorkoutUi> = combine(baseUi, prProgress) { u, p -> u.copy(prProgress = p) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUi(null, null, emptyList(), emptyMap(), DrainResult.Done))
 
     init {
         // A write the server refused (e.g. missing_set_input) gets parked; tell the lifter's hand too.
