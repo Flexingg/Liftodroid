@@ -66,6 +66,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.haze)
+    implementation(libs.coil.compose)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

@@ -20,9 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -51,6 +53,7 @@ import app.liftodroid.ui.dashboard.DashboardViewModel
 import app.liftodroid.ui.insights.HistoryScreen
 import app.liftodroid.ui.insights.InsightsViewModel
 import app.liftodroid.ui.insights.ProgressScreen
+import app.liftodroid.ui.settings.SettingsScreen
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
@@ -128,7 +131,8 @@ private fun Tabs(app: AppContainer) {
             when (t) {
                 0 -> DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
                 1 -> HistoryScreen(insights, islandSpace)
-                else -> ProgressScreen(insights, islandSpace)
+                2 -> ProgressScreen(insights, islandSpace)
+                else -> SettingsScreen(app, islandSpace)
             }
         }
         FloatingIsland(
@@ -136,6 +140,7 @@ private fun Tabs(app: AppContainer) {
                 IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
                 IslandTab("History", Icons.Outlined.History, Icons.Rounded.History),
                 IslandTab("Progress", Icons.Outlined.Insights, Icons.Rounded.Insights),
+                IslandTab("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
             ),
             selected = tab,
             onSelect = { tab = it },

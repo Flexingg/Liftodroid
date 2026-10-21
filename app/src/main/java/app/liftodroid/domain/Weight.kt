@@ -48,6 +48,9 @@ data class Weight(val value: Double, val unit: WeightUnit) : Comparable<Weight> 
 
         fun zero(unit: WeightUnit) = Weight(0.0, unit)
 
+        /** One decimal, for derived numbers (estimated 1RM, volume) where 125.42 is false precision. */
+        fun formatNumber1(v: Double): String = formatNumber(round(v * 10) / 10)
+
         fun formatNumber(v: Double): String {
             val rounded = round(v * 100) / 100
             return if (abs(rounded - rounded.toLong()) < 1e-9) rounded.toLong().toString()

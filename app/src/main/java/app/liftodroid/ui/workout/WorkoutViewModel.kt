@@ -5,13 +5,18 @@ import androidx.lifecycle.viewModelScope
 import app.liftodroid.AppContainer
 import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.DrainResult
+import app.liftodroid.domain.ExerciseHistory
 import app.liftodroid.domain.ExerciseProgress
+import app.liftodroid.domain.HistoryRecord
 import app.liftodroid.domain.LoadingProfile
 import app.liftodroid.domain.LoggedSet
 import app.liftodroid.domain.PlateCalculator
 import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.historyFor
 import app.liftodroid.domain.WeightUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +34,12 @@ data class WorkoutUi(
     val sync: DrainResult,
 )
 
+/** The exercise whose history is being looked at. */
+data class ExerciseRef(val name: String, val equipment: String?, val imageUrl: String?)
+
+/** [history] is null while the records are still loading. */
+data class HistorySheetState(val ref: ExerciseRef, val history: ExerciseHistory?)
+
 class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
 
     private val repo = app.workouts
@@ -37,6 +48,18 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     private val lastWasPr = MutableStateFlow(false)
     private val profiles = MutableStateFlow<Map<String, LoadingProfile>>(emptyMap())
     private var history: Map<String, ExerciseProgress> = emptyMap()
+
+    private val records = MutableStateFlow<List<HistoryRecord>?>(null)
+    private val unit = MutableStateFlow(WeightUnit.KG)
+    private val historyRef = MutableStateFlow<ExerciseRef?>(null)
+
+    /** Non-null while the exercise-history sheet is open. */
+    val historySheet: StateFlow<HistorySheetState?> = combine(historyRef, records, unit) { ref, recs, u ->
+        ref?.let { HistorySheetState(it, recs?.let { r -> ProgressAnalytics.historyFor(r, it.name, it.equipment, u) }) }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun openHistory(ref: ExerciseRef) { historyRef.value = ref }
+    fun closeHistory() { historyRef.value = null }
 
     // Re-resolve once a second so Rest → Ready happens on time even with nothing else changing.
     private val tick = flow { while (true) { emit(System.currentTimeMillis()); delay(1000) } }
@@ -62,9 +85,11 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             profiles.value = app.insights.loadingProfiles(gyms.currentGymId, app.insights.units())
         }
         viewModelScope.launch {
-            val records = runCatching { app.insights.history(maxPages = 2) }.getOrDefault(emptyList())
-            val unit = app.insights.units()
-            history = ProgressAnalytics.exerciseLabels(records).associateWith { ProgressAnalytics.forExercise(records, it, unit) }
+            val loaded = runCatching { app.insights.history() }.getOrDefault(emptyList())
+            val u = app.insights.units()
+            history = ProgressAnalytics.exerciseLabels(loaded).associateWith { ProgressAnalytics.forExercise(loaded, it, u) }
+            unit.value = u
+            records.value = loaded
         }
     }
 
@@ -112,6 +137,13 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             is SetFlowEvent.NudgeRest -> viewModelScope.launch { repo.adjustRest(e.deltaSec) }
             SetFlowEvent.SkipRest -> viewModelScope.launch { repo.skipRest() }
             SetFlowEvent.Finish -> viewModelScope.launch { repo.finish(notes = null) }
+            SetFlowEvent.OpenHistory -> when (state) {
+                is SetFlowState.Ready -> state.target
+                is SetFlowState.Logging -> state.target
+                is SetFlowState.Holding -> state.target
+                is SetFlowState.Resting -> state.next
+                SetFlowState.Complete, null -> null
+            }?.let { openHistory(ExerciseRef(it.exerciseName, it.equipment, it.imageUrl)) }
         }
     }
 

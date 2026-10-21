@@ -70,7 +70,7 @@ fun TrendChart(
     Column(modifier) {
         // Readout: text tokens only, never the series colour.
         Row {
-            Text("${Weight.formatNumber(shown.value)} $unitLabel", style = Flow.type.titleMd, color = c.textPrimary)
+            Text("${Weight.formatNumber1(shown.value)} $unitLabel", style = Flow.type.titleMd, color = c.textPrimary)
             Spacer(Modifier.padding(start = 8.dp))
             Text(fmt.format(shown.at), style = Flow.type.label, color = c.textSecondary, modifier = Modifier.padding(top = 6.dp))
         }

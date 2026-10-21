@@ -53,3 +53,41 @@ object ProgressAnalytics {
         return c > best + 1e-6
     }
 }
+
+private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+/** Workout entries say "barbell", history says "Barbell"; compare ignoring case and punctuation. */
+fun LoggedExercise.matches(name: String, equipment: String?): Boolean =
+    norm(this.name) == norm(name) &&
+        (equipment.isNullOrBlank() || this.equipment == null || norm(this.equipment) == norm(equipment))
+
+data class ExerciseSession(
+    val date: java.time.Instant?,
+    val dayName: String?,
+    val sets: List<LoggedSet>,
+    val warmups: List<LoggedSet>,
+    val note: String?,
+)
+
+data class ExerciseHistory(
+    val name: String,
+    val equipment: String?,
+    val unit: WeightUnit,
+    /** Newest first. */
+    val sessions: List<ExerciseSession>,
+    val progress: ExerciseProgress,
+) {
+    val isEmpty get() = sessions.isEmpty()
+    val lastSession get() = sessions.firstOrNull()
+}
+
+fun ProgressAnalytics.historyFor(records: List<HistoryRecord>, name: String, equipment: String?, unit: WeightUnit): ExerciseHistory {
+    val mine = records.mapNotNull { r ->
+        val ex = r.exercises.filter { it.matches(name, equipment) && (it.sets.isNotEmpty() || it.warmups.isNotEmpty()) }
+        if (ex.isEmpty()) null else r.copy(exercises = ex.map { it.copy(name = name, equipment = null) })
+    }
+    val sessions = mine.sortedByDescending { it.date }.map { r ->
+        ExerciseSession(r.date, r.dayName, r.exercises.flatMap { it.sets }, r.exercises.flatMap { it.warmups }, r.exercises.firstNotNullOfOrNull { it.note })
+    }
+    return ExerciseHistory(name, equipment, unit, sessions, forExercise(mine, name, unit))
+}

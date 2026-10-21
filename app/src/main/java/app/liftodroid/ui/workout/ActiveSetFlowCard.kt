@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
@@ -73,13 +74,17 @@ import app.liftodroid.domain.PlateCount
 import app.liftodroid.domain.Weight
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
+import app.liftodroid.ui.components.ExerciseImage
 import app.liftodroid.ui.components.FlowIconButton
+import app.liftodroid.ui.components.FlowTonalIconButton
+import app.liftodroid.ui.components.exerciseImageUrl
 import app.liftodroid.ui.components.flowCard
 import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.FlowTargets
+import app.liftodroid.ui.theme.LocalShowExerciseImages
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -99,6 +104,8 @@ sealed interface SetFlowEvent {
     data class NudgeRest(val deltaSec: Int) : SetFlowEvent
     data object SkipRest : SetFlowEvent
     data object Finish : SetFlowEvent
+    /** Show past sessions, e1RM and records for the exercise on the card. */
+    data object OpenHistory : SetFlowEvent
 }
 
 /**
@@ -175,7 +182,7 @@ private fun Modifier.shared(key: String, scope: SharedScope): Modifier = with(sc
 @Composable
 private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
     val c = Flow.colors
-    SetHeader(t, shared)
+    SetHeader(t, shared, onEvent)
     Spacer(Modifier.height(FlowSpace.s8))
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
@@ -216,7 +223,7 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
 @Composable
 private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
     val c = Flow.colors
-    SetHeader(t, shared)
+    SetHeader(t, shared, onEvent)
     Spacer(Modifier.height(FlowSpace.s16))
 
     Stepper(
@@ -406,15 +413,19 @@ private fun CompleteContent(onEvent: (SetFlowEvent) -> Unit) {
 // ---------------------------------------------------------------- pieces
 
 @Composable
-private fun SetHeader(t: SetTarget, shared: SharedScope) {
+private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
     val c = Flow.colors
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.shared("header:${t.setId}", shared)) {
-        Text(t.exerciseName, style = Flow.type.titleMd, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            (if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}"),
-            style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent,
-        )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().shared("header:${t.setId}", shared)) {
+        ExerciseImage(t.imageUrl, size = 48.dp, contentDescription = t.exerciseName)
+        if (exerciseImageUrl(t.imageUrl) != null && LocalShowExerciseImages.current) Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.exerciseName, style = Flow.type.titleMd, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}"),
+                style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent,
+            )
+        }
+        FlowTonalIconButton(Icons.Rounded.History, "Exercise history", { onEvent(SetFlowEvent.OpenHistory) })
     }
 }
 

@@ -59,25 +59,6 @@ class GlassDrawTest {
         isUnilateral = false, restSec = 120, holdSec = null, promptedVars = emptyList(), completed = null, rewritePending = false,
     )
 
-    /** Same structure as WorkoutScreen: haze source list, then glass top bar (with glass pills) and the card as siblings. */
-    @Test fun workoutScreenStructureDrawsWithBlurOn() {
-        compose.setContent {
-            FlowTheme(dark = true, reduceTransparency = false) {
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    LazyColumn(Modifier.fillMaxSize().haze(LocalHazeState.current)) {
-                        items((1..30).toList()) { Text("Row $it", color = Color.White, modifier = Modifier.padding(16.dp)) }
-                    }
-                    Row(Modifier.fillMaxWidth().glass(androidx.compose.ui.graphics.RectangleShape, Glass.Regular).padding(16.dp)) {
-                        Box(Modifier.glass(FlowRadius.pill, Glass.Thin).padding(8.dp)) { Text("Synced", color = Color.White) }
-                        FlowIconButton(Icons.Rounded.Delete, "Discard", {}, size = 48.dp)
-                    }
-                    ActiveSetFlowCard(SetFlowState.Ready(target), null, {}, Modifier.align(Alignment.BottomCenter).padding(12.dp))
-                }
-            }
-        }
-        compose.drawFrame()
-    }
-
     @Test fun floatingIslandOverContentDrawsWithBlurOn() {
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = false) {

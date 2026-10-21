@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -158,4 +159,30 @@ fun FlowIconButton(
     ) {
         content?.invoke(this) ?: Icon(icon, contentDescription = null, tint = if (tint.isSpecified) tint else Flow.colors.textPrimary)
     }
+}
+
+/**
+ * Round tonal icon button with NO glass. Use this anywhere inside a scrolling list that is a Modifier.haze
+ * source: Haze throws if a blurred (glass) element is a descendant of the container it blurs.
+ */
+@Composable
+fun FlowTonalIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = FlowTargets.min,
+    tint: Color = Color.Unspecified,
+) {
+    val c = Flow.colors
+    val fg = if (tint.isSpecified) tint else c.textPrimary
+    Box(
+        modifier
+            .defaultMinSize(size, size)
+            .flowPressable(small = true, onClick = onClick)
+            .clip(FlowRadius.pill)
+            .background(fg.copy(alpha = 0.10f))
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = fg) }
 }

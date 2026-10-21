@@ -15,7 +15,12 @@ data class HistoryRecord(
     val durationSec: Long?,
     val note: String?,
     val exercises: List<LoggedExercise>,
+    /** The record exactly as the API sent it. The UI falls back to this if nothing could be parsed. */
+    val raw: String = "",
 ) {
+    /** What the card should say when the header couldn't be understood. */
+    val rawTitle: String? get() = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("//") }?.take(80)
+
     val totalVolume: Map<WeightUnit, Double>
         get() = exercises.flatMap { it.sets }
             .mapNotNull { s -> s.weight?.let { it.unit to it.value * s.totalReps } }
@@ -28,6 +33,7 @@ data class LoggedExercise(
     val equipment: String?,
     val sets: List<LoggedSet>,
     val warmups: List<LoggedSet>,
+    val note: String? = null,
 ) {
     val label: String get() = if (equipment == null) name else "$name, $equipment"
 }
@@ -53,53 +59,72 @@ data class LoggedSet(
 
 object Liftohistory {
 
-    private val header = Regex("""^(\S+)\s*/(.*)exercises:\s*\{\s*$""")
-    private val quoted = Regex("""(\w+):\s*"([^"]*)"""")
-    private val bare = Regex("""(\w+):\s*([^/"]+)""")
+    private val keyValue = Regex("""^(\w+):\s*(.*)$""")
     private val setGroup = Regex("""^(\d+)x(\d+)(\+)?(?:\|(\d+))?$""")
+    private val segmentSplit = Regex("""\s+/\s+""")
 
+    /**
+     * Lenient by design: real records vary (optional header keys, key order, date formats, CRLF, a missing
+     * `exercises: {` wrapper, per-exercise notes). Anything not understood is skipped, never fatal, and the raw
+     * text is always kept so the UI can still show the lifter something real.
+     */
     fun parse(id: Long, text: String): HistoryRecord {
-        val lines = text.lines()
-        var note: String? = null
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        var i = 0
+        val noteLines = mutableListOf<String>()
+        while (i < lines.size && lines[i].startsWith("//")) { noteLines += lines[i].removePrefix("//").trim(); i++ }
+
         var date: Instant? = null
         var program: String? = null
         var dayName: String? = null
         var duration: Long? = null
-        val exercises = mutableListOf<LoggedExercise>()
-        var inBody = false
 
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            if (line.startsWith("//")) {
-                if (!inBody) note = line.removePrefix("//").trim()
-                continue
-            }
-            if (!inBody) {
-                val m = header.matchEntire(line) ?: continue
-                date = runCatching { Instant.parse(m.groupValues[1]) }.getOrNull()
-                val meta = m.groupValues[2]
-                quoted.findAll(meta).forEach {
-                    when (it.groupValues[1]) {
-                        "program" -> program = it.groupValues[2]
-                        "dayName" -> dayName = it.groupValues[2]
-                    }
+        if (i < lines.size && looksLikeHeader(lines[i])) {
+            val segments = lines[i].split(segmentSplit)
+            segments.forEachIndexed { idx, seg ->
+                if (idx == 0 && parseDate(seg) != null) { date = parseDate(seg); return@forEachIndexed }
+                val m = keyValue.matchEntire(seg.trim()) ?: return@forEachIndexed
+                val value = m.groupValues[2].trim().trim('"')
+                when (m.groupValues[1]) {
+                    "program" -> program = value
+                    "dayName" -> dayName = value
+                    "duration" -> duration = value.removeSuffix("s").trim().toLongOrNull()
+                    "date" -> date = date ?: parseDate(value)
                 }
-                bare.findAll(meta).forEach {
-                    if (it.groupValues[1] == "duration") duration = it.groupValues[2].trim().removeSuffix("s").toLongOrNull()
-                }
-                inBody = true
-                continue
             }
-            if (line == "}") break
-            parseExercise(line)?.let(exercises::add)
+            i++
         }
-        return HistoryRecord(id, date, program, dayName, duration, note, exercises)
+
+        val exercises = mutableListOf<LoggedExercise>()
+        var pendingNote: String? = null
+        while (i < lines.size) {
+            val line = lines[i++]
+            if (line.startsWith("}")) break
+            if (line.startsWith("//")) { pendingNote = line.removePrefix("//").trim(); continue }
+            parseExercise(line)?.let { exercises += it.copy(note = pendingNote) }
+            pendingNote = null
+        }
+        return HistoryRecord(id, date, program, dayName, duration, noteLines.joinToString("\n").ifEmpty { null }, exercises, raw = text)
+    }
+
+    private fun looksLikeHeader(line: String): Boolean {
+        val first = line.split(segmentSplit).first()
+        return parseDate(first) != null || line.contains("exercises:") || line.contains("program:") || line.contains("dayName:")
+    }
+
+    internal fun parseDate(token: String): Instant? {
+        val t = token.trim()
+        return runCatching { Instant.parse(t) }.getOrNull()
+            ?: runCatching { java.time.OffsetDateTime.parse(t).toInstant() }.getOrNull()
+            ?: runCatching { java.time.LocalDateTime.parse(t).toInstant(java.time.ZoneOffset.UTC) }.getOrNull()
+            ?: runCatching { java.time.LocalDate.parse(t).atStartOfDay().toInstant(java.time.ZoneOffset.UTC) }.getOrNull()
+            ?: t.toLongOrNull()?.takeIf { it > 1_000_000_000L }?.let { if (it > 100_000_000_000L) Instant.ofEpochMilli(it) else Instant.ofEpochSecond(it) }
     }
 
     internal fun parseExercise(line: String): LoggedExercise? {
-        val segments = line.split(" / ").map { it.trim() }
-        if (segments.isEmpty() || segments[0].isEmpty()) return null
+        val segments = line.split(segmentSplit).map { it.trim() }
+        // A real exercise line is "Name[, Equipment] / sets / ..."; without a separator it's just text.
+        if (segments.size < 2 || segments[0].isEmpty() || segments[0].startsWith("exercises:")) return null
         val nameParts = segments[0].split(", ", limit = 2)
         var completed = emptyList<LoggedSet>()
         var warmups = emptyList<LoggedSet>()
@@ -110,7 +135,7 @@ object Liftohistory {
                 else -> completed = parseSets(seg)
             }
         }
-        return LoggedExercise(nameParts[0], nameParts.getOrNull(1), completed, warmups)
+        return LoggedExercise(nameParts[0].trim(), nameParts.getOrNull(1)?.trim(), completed, warmups)
     }
 
     internal fun parseSets(segment: String): List<LoggedSet> =
@@ -119,7 +144,7 @@ object Liftohistory {
     private fun parseGroup(group: String): List<LoggedSet> {
         val tokens = group.split(" ").filter { it.isNotBlank() }
         val head = tokens.firstOrNull()?.let(setGroup::matchEntire) ?: return emptyList()
-        val count = head.groupValues[1].toInt()
+        val count = head.groupValues[1].toInt().coerceAtMost(200)
         val reps = head.groupValues[2].toInt()
         val isAmrap = head.groupValues[3].isNotEmpty()
         val repsLeft = head.groupValues[4].toIntOrNull()
@@ -134,5 +159,21 @@ object Liftohistory {
             }
         }
         return List(count) { LoggedSet(reps, repsLeft, weight, rpe, isAmrap, hold) }
+    }
+}
+
+/** "3×5 @ 100 kg, 1×8+ @ 90 kg RPE 9": consecutive identical sets collapse into one group. */
+fun List<LoggedSet>.describe(): String {
+    if (isEmpty()) return "—"
+    val groups = mutableListOf<Pair<LoggedSet, Int>>()
+    for (s in this) {
+        val last = groups.lastOrNull()
+        if (last != null && last.first == s) groups[groups.lastIndex] = last.first to (last.second + 1) else groups += s to 1
+    }
+    return groups.joinToString(", ") { (s, n) ->
+        val reps = if (s.holdSec != null && s.reps <= 1) "${s.holdSec}s" else "${s.reps}${if (s.isAmrap) "+" else ""}${s.repsLeft?.let { "|$it" }.orEmpty()}"
+        val load = s.weight?.takeIf { it.value > 0 }?.display()?.let { " @ $it" }.orEmpty()
+        val rpe = s.rpe?.let { " RPE ${Weight.formatNumber(it)}" }.orEmpty()
+        "${if (n > 1) "${n}×" else ""}$reps$load$rpe"
     }
 }

@@ -1,0 +1,139 @@
+package app.liftodroid.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import app.liftodroid.data.ActiveWorkout
+import app.liftodroid.data.DrainResult
+import app.liftodroid.data.remote.CompletedSet
+import app.liftodroid.data.remote.EntryDto
+import app.liftodroid.data.remote.SetDto
+import app.liftodroid.data.remote.WorkoutDto
+import app.liftodroid.domain.Liftohistory
+import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.WeightUnit
+import app.liftodroid.domain.historyFor
+import app.liftodroid.ui.settings.SettingsContent
+import app.liftodroid.ui.theme.FlowTheme
+import app.liftodroid.ui.theme.LocalShowExerciseImages
+import app.liftodroid.ui.workout.ExerciseHistorySheet
+import app.liftodroid.ui.workout.ExerciseRef
+import app.liftodroid.ui.workout.HistorySheetState
+import app.liftodroid.ui.workout.LocalPhase
+import app.liftodroid.ui.workout.SetFlow
+import app.liftodroid.ui.workout.WorkoutActions
+import app.liftodroid.ui.workout.WorkoutContent
+import app.liftodroid.ui.workout.WorkoutUi
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class WorkoutScreensTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun set(id: String, done: Boolean = false) =
+        SetDto(setId = id, index = 0, reps = 5, weight = "100kg", timer = 120, completed = if (done) CompletedSet(reps = 5, weight = "100kg") else null)
+
+    // Two entries sharing an entryId + name would have collided as list keys before: keep that case covered.
+    private val workout = WorkoutDto(
+        programName = "GZCLP", dayName = "A1", startTime = System.currentTimeMillis() - 600_000,
+        entries = listOf(
+            EntryDto("squat", "squat", "barbell", "Squat", imageUrl = "/externalimages/exercises/single/small/squat_barbell_single_small.png", sets = listOf(set("a1", done = true), set("a2"), set("a3"))),
+            EntryDto("bench", "bench_press", "barbell", "Bench Press", sets = listOf(set("b1"), set("b2"))),
+            EntryDto("bench", "bench_press", "barbell", "Bench Press", sets = listOf(set("c1"))),
+        ),
+    )
+
+    private fun ui(): WorkoutUi {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        return WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done)
+    }
+
+    private val noop = WorkoutActions({}, {}, {}, {}, {}, {}, {})
+
+    /** The real screen, blur ON, with images ON: draws the list (a Haze source), the slim header and the card. */
+    @Test fun workoutScreenDrawsWithBlurAndImages() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = false) { WorkoutContent(ui(), noop) } }
+        compose.drawFrame()
+        compose.onNodeWithText("A1", substring = true).assertExists() // slim header is there
+        compose.onAllNodesWithText("Squat", useUnmergedTree = true).assertCountEquals(2) // list card + active set card
+    }
+
+    @Test fun tappingAnExerciseTitleAsksForItsHistory() {
+        var asked: ExerciseRef? = null
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, { asked = it }, {}, {}))
+            }
+        }
+        compose.onAllNodesWithText("Squat", useUnmergedTree = true)[0].performClick() // the list card, not the active card
+        assertEquals(ExerciseRef("Squat", "barbell", "/externalimages/exercises/single/small/squat_barbell_single_small.png"), asked)
+    }
+
+    @Test fun settingsTogglesReportTheirNewValue() {
+        var images = true
+        var transparency = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(images, transparency, { images = it }, { transparency = it }, {}, 80.dp)
+            }
+        }
+        compose.onNodeWithText("Exercise images").performClick()
+        compose.onNodeWithText("Reduce transparency").performClick()
+        assertEquals(false, images)
+        assertEquals(true, transparency)
+        compose.onNodeWithText("Disconnect").performClick()
+        compose.onNodeWithText("Disconnect from Liftosaur?").assertIsDisplayed()
+    }
+
+    @Test fun historySheetShowsRealStatsAndSessions() {
+        val records = listOf(
+            Liftohistory.parse(1, "2026-01-01T10:00:00Z / dayName: \"A\" / exercises: {\n  Squat, Barbell / 3x5 100kg\n}"),
+            Liftohistory.parse(2, "2026-01-08T10:00:00Z / dayName: \"B\" / exercises: {\n  Squat, Barbell / 3x5 105kg, 1x8 90kg\n}"),
+        )
+        val h = ProgressAnalytics.historyFor(records, "Squat", "barbell", WeightUnit.KG)
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    ExerciseHistorySheet(HistorySheetState(ExerciseRef("Squat", "barbell", null), h)) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("BEST E1RM").assertExists()
+        // LazyColumn only composes what's visible, so scroll the sessions into view first.
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("3×5 @ 105 kg, 8 @ 90 kg")) // newest session, sets grouped
+        compose.onNodeWithText("3×5 @ 105 kg, 8 @ 90 kg").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("3×5 @ 100 kg"))
+        compose.onNodeWithText("3×5 @ 100 kg").assertExists()
+        assertTrue(h.sessions.size == 2)
+    }
+
+    @Test fun historySheetExplainsAnEmptyHistory() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                ExerciseHistorySheet(HistorySheetState(ExerciseRef("Deadlift", "barbell", null), ProgressAnalytics.historyFor(emptyList(), "Deadlift", "barbell", WeightUnit.KG))) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("No past sessions", substring = true).assertExists()
+    }
+}

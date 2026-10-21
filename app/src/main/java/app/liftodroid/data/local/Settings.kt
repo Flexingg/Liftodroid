@@ -25,6 +25,7 @@ data class UserPrefs(
     val hasApiKey: Boolean,
     val reduceTransparency: Boolean,
     val units: String,
+    val showExerciseImages: Boolean = true,
 )
 
 class SettingsStore(private val context: Context, private val clientVersion: String) {
@@ -36,6 +37,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             hasApiKey = it[API_KEY] != null,
             reduceTransparency = it[REDUCE_TRANSPARENCY] ?: false,
             units = it[UNITS] ?: "kg",
+            showExerciseImages = it[SHOW_IMAGES] ?: true,
         )
     }
 
@@ -46,6 +48,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     }
 
     suspend fun setReduceTransparency(on: Boolean) = ds.edit { it[REDUCE_TRANSPARENCY] = on }
+    suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnits(units: String) = ds.edit { it[UNITS] = units }
 
     /** Stable for the life of the installation; the API uses it to attribute writes. */
@@ -60,6 +63,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val DEVICE_ID = stringPreferencesKey("device_id")
         val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val UNITS = stringPreferencesKey("units")
+        val SHOW_IMAGES = booleanPreferencesKey("show_exercise_images")
     }
 }
 

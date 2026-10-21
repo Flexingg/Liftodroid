@@ -55,6 +55,14 @@ Requires JDK 17 and an Android SDK with platform 35 (set `sdk.dir` in `local.pro
 
 On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur → Settings.
 
+## Using it
+
+* **Up next**: start the day's workout in one tap; switch gym from the chip in the corner.
+* **During a workout**: the exercise list is up top, the set card is in your thumb zone. Tap an exercise's name, or the
+  history button on the set card, to see that lift's past sessions, estimated 1RM and volume trends, and rep records.
+* **History / Progress**: every past workout with its sets, and per-exercise charts.
+* **Settings**: show or hide exercise pictures, reduce transparency (solid backgrounds), disconnect your API key.
+
 ## Download & releases
 
 Grab the latest APK from the [Releases page](../../releases/latest) and sideload it (allow "install

@@ -37,6 +37,7 @@ data class SetTarget(
     val completed: CompletedSet?,
     /** An update script may still rewrite this target once queued writes reach the server. */
     val rewritePending: Boolean,
+    val imageUrl: String? = null,
 ) {
     val isTimed get() = holdSec != null
     /** Sets the API won't accept without lifter input. Mirrors the `missing_set_input` table. */
@@ -174,5 +175,6 @@ object SetFlow {
         },
         completed = completed,
         rewritePending = setId in rewrite,
+        imageUrl = e.imageUrl,
     )
 }

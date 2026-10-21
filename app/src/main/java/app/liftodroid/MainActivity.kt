@@ -8,10 +8,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.ui.shell.AppShell
 import app.liftodroid.ui.theme.FlowTheme
+import app.liftodroid.ui.theme.LocalShowExerciseImages
 
 class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -30,7 +32,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
             FlowTheme(reduceTransparency = prefs?.reduceTransparency == true) {
-                AppShell(app)
+                CompositionLocalProvider(LocalShowExerciseImages provides (prefs?.showExerciseImages ?: true)) {
+                    AppShell(app)
+                }
             }
         }
     }

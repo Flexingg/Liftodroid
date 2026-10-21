@@ -18,6 +18,8 @@ val LocalFlowMotion = staticCompositionLocalOf { FlowMotion(reduced = false) }
 /** Glass is enabled only when the OS can blur (API 31+) and the user hasn't asked for opacity. */
 val LocalGlassEnabled = staticCompositionLocalOf { true }
 /** Backdrop source for floating chrome. Content opts in with Modifier.haze(state). */
+/** User setting (Settings → Exercise images). Read by every place that would show an exercise picture. */
+val LocalShowExerciseImages = staticCompositionLocalOf { true }
 val LocalHazeState = staticCompositionLocalOf { HazeState() }
 
 object Flow {
