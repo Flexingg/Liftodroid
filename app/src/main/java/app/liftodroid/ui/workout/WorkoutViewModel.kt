@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.liftodroid.AppContainer
 import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.DrainResult
+import app.liftodroid.data.ExtraWarmup
 import app.liftodroid.data.remote.EquipmentDto
 import app.liftodroid.data.toProfile
 import app.liftodroid.domain.ExerciseHistory
@@ -15,12 +16,15 @@ import app.liftodroid.domain.LoggedSet
 import app.liftodroid.domain.PlateCalculator
 import app.liftodroid.domain.ProgressAnalytics
 import app.liftodroid.domain.historyFor
+import app.liftodroid.domain.RestPrefs
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.Weight
 import app.liftodroid.domain.WeightUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +45,9 @@ data class WorkoutUi(
     val sync: DrainResult,
     /** The unit weights are shown and logged in: the Settings choice, or the workout's own unit on Auto. */
     val unit: WeightUnit = WeightUnit.KG,
+    /** Warm-ups added on this phone (not sent as sets; recorded in the notes on finish). */
+    val extraWarmups: List<ExtraWarmup> = emptyList(),
+    val rest: RestPrefs = RestPrefs(),
 )
 
 /** The exercise whose history is being looked at. */
@@ -63,6 +70,8 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     private val historyRef = MutableStateFlow<ExerciseRef?>(null)
     private val unitPref: StateFlow<UnitPref> = app.settings.prefs.map { it.unitPref }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, UnitPref.AUTO)
+    private val restPrefs: StateFlow<RestPrefs> = app.settings.prefs.map { it.rest }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RestPrefs())
 
     /** Non-null while the exercise-history sheet is open. */
     val historySheet: StateFlow<HistorySheetState?> = combine(historyRef, records, unitPref) { ref, recs, pref ->
@@ -81,7 +90,11 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
 
     private val env = combine(lastWasPr, equipment, repo.syncState, tick, unitPref, ::Env)
 
-    val ui: StateFlow<WorkoutUi> = combine(repo.active, phase, focus, env) { active, ph, f, env ->
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val warmups = repo.active.map { it?.workout?.startTime }.distinctUntilChanged()
+        .flatMapLatest { st -> st?.let(repo::extraWarmups) ?: flowOf(emptyList()) }
+
+    val ui: StateFlow<WorkoutUi> = combine(repo.active, phase, focus, env, warmups) { active, ph, f, env, extras ->
         val workout = active?.workout
         val unit = env.pref.resolve(workout?.let(SetFlow::observedUnit))
         val profiles = env.equipment.mapValues { it.value.toProfile(unit) }
@@ -89,7 +102,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         val flow = active?.takeUnless { it.finishing }?.let {
             SetFlow.resolve(it.workout, it.pendingRewriteSetIds, it.restEndsAtMs, it.restTotalSec, ph, f, env.lastWasPr, env.now, unit, profileFor)
         }
-        WorkoutUi(active, flow, active?.let { SetFlow.targets(it.workout, it.pendingRewriteSetIds, unit, profileFor) }.orEmpty(), profiles, env.sync, unit)
+        WorkoutUi(active, flow, active?.let { SetFlow.targets(it.workout, it.pendingRewriteSetIds, unit, profileFor) }.orEmpty(), profiles, env.sync, unit, extras, restPrefs.value)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUi(null, null, emptyList(), emptyMap(), DrainResult.Done))
 
     init {
@@ -148,7 +161,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             is SetFlowEvent.SetUserVar -> editDraft { d -> d.copy(userVars = d.userVars + (e.name to e.value)) }
             is SetFlowEvent.Rpe -> editDraft { it.copy(rpe = e.value) }
             is SetFlowEvent.UserVar -> editDraft { d -> d.copy(userVars = d.userVars + (e.name to (d.userVars[e.name] ?: 0.0) + e.delta)) }
-            SetFlowEvent.Save -> (state as? SetFlowState.Logging)?.let { save(it.target, it.draft) }
+            SetFlowEvent.Save -> (state as? SetFlowState.Logging)?.let { if (it.adding != null) saveAdded(it) else save(it.target, it.draft) }
             SetFlowEvent.StartHold -> (state as? SetFlowState.Ready)?.target?.let {
                 phase.value = LocalPhase.Holding(it.setId, System.currentTimeMillis())
             }
@@ -166,7 +179,10 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             }
             is SetFlowEvent.NudgeRest -> viewModelScope.launch { repo.adjustRest(e.deltaSec) }
             SetFlowEvent.SkipRest -> viewModelScope.launch { repo.skipRest() }
-            SetFlowEvent.Finish -> viewModelScope.launch { repo.finish(notes = null) }
+            SetFlowEvent.StartRest -> (state as? SetFlowState.Ready)?.target?.let { t ->
+                viewModelScope.launch { repo.startRest(restPrefs.value.restFor(t.restSec)) }
+            }
+            SetFlowEvent.Finish -> finish(null)
             SetFlowEvent.RequestFinish -> Unit // the screen asks for confirmation, then calls finish(notes)
             SetFlowEvent.OpenHistory -> when (state) {
                 is SetFlowState.Ready -> state.target
@@ -179,7 +195,48 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     private fun editDraft(f: (SetDraft) -> SetDraft) = phase.update { p ->
-        if (p is LocalPhase.Logging) p.copy(draft = f(p.draft)) else p
+        when (p) {
+            is LocalPhase.Logging -> p.copy(draft = f(p.draft))
+            is LocalPhase.Adding -> p.copy(draft = f(p.draft))
+            else -> p
+        }
+    }
+
+    /**
+     * "+ Set" / "+ Warm-up" on an exercise: open the logging card for a new set, prefilled from what you just did.
+     * A warm-up with no earlier warm-up to copy starts at half the working weight for 5.
+     */
+    fun startAdding(entryIndex: Int, kind: AddKind) {
+        val targets = ui.value.targets
+        val t = SetFlow.addTarget(targets, entryIndex, kind) ?: return
+        val copiedFromWarmup = kind == AddKind.WARMUP && targets.any { it.entryIndex == entryIndex && it.isWarmup }
+        val last = targets.lastOrNull { it.entryIndex == entryIndex && it.isWarmup == copiedFromWarmup && it.completed != null }
+        var draft = SetDraft.from(last ?: t).copy(rpe = null, userVars = emptyMap())
+        if (kind == AddKind.WARMUP && !copiedFromWarmup) {
+            val step = if (ui.value.unit == WeightUnit.KG) 2.5 else 5.0
+            draft = draft.copy(reps = 5, weight = draft.weight?.let { Weight(kotlin.math.floor(it.value / 2 / step) * step, it.unit) })
+        }
+        focus.value = null
+        phase.value = LocalPhase.Adding(entryIndex, kind, draft)
+    }
+
+    private fun saveAdded(state: SetFlowState.Logging) {
+        val t = state.target
+        val d = state.draft
+        phase.value = LocalPhase.Idle
+        when (state.adding) {
+            AddKind.WARMUP -> {
+                app.haptics.setLogged()
+                viewModelScope.launch { repo.addExtraWarmup(ExtraWarmup(t.entryIndex, t.exerciseName, d.reps, d.weight?.toApi())) }
+            }
+            AddKind.SET, null -> {
+                val pr = ProgressAnalytics.isE1rmPr(history[labelFor(t)], LoggedSet(reps = d.reps, repsLeft = d.repsLeft, weight = d.weight, rpe = d.rpe))
+                lastWasPr.value = pr
+                if (pr) app.haptics.personalRecord() else app.haptics.setLogged()
+                // Appended through the API: the server copies the exercise's last set and records what you did.
+                viewModelScope.launch { repo.appendSet(t.entryId, d.toCompleted(), restSec = restPrefs.value.autoRestFor(t.restSec)) }
+            }
+        }
     }
 
     private fun save(t: SetTarget, d: SetDraft) {
@@ -191,7 +248,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         focus.value = null
         viewModelScope.launch {
             // Fire-and-forget into Room: the UI is already in Rest from the optimistic snapshot.
-            repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = t.restSec)
+            repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = restPrefs.value.autoRestFor(t.restSec))
         }
     }
 
@@ -200,7 +257,17 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         history.keys.firstOrNull { it.equals(t.exerciseName, ignoreCase = true) || it.startsWith("${t.exerciseName},", ignoreCase = true) }
             ?: t.exerciseName
 
-    fun finish(notes: String?) = viewModelScope.launch { repo.finish(notes) }
+    /** Finish now. The summary is built here, on the device, from what was logged, so it shows even offline. */
+    fun finish(notes: String?) = viewModelScope.launch {
+        val u = ui.value
+        val a = u.active ?: return@launch
+        val summary = Summaries.build(
+            u.targets, u.extraWarmups, records.value.orEmpty(), u.unit,
+            a.workout.dayName, a.workout.programName, a.workout.startTime, System.currentTimeMillis(), notes,
+        )
+        repo.finish(notes)
+        app.summary.value = summary
+    }
     fun undo(setId: String, entryId: String) = viewModelScope.launch { repo.uncomplete(setId, entryId) }
     fun discard() = viewModelScope.launch { repo.discard() }
     fun keepRemote() = viewModelScope.launch { (ui.value.sync as? DrainResult.Conflict)?.remote?.let { repo.adoptRemote(it) } }

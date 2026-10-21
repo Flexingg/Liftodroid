@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.DrainResult
@@ -139,5 +142,79 @@ class NewScreensShotsTest {
             }
         }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/workout-with-island.png")
+    }
+
+    @Test fun summary() {
+        val w = WorkoutDto(
+            startTime = 1_700_000_000_000, dayName = "A1", programName = "GZCLP",
+            entries = listOf(
+                EntryDto("squat", "squat", "barbell", "Squat", sets = (1..3).map { SetDto(setId = "s$it", index = it, reps = 5, weight = "110kg", completed = CompletedSet(reps = 5, weight = "110kg")) }),
+                EntryDto("bench", "bench", "barbell", "Bench Press", sets = (1..3).map { SetDto(setId = "b$it", index = it, reps = 8, weight = "60kg", completed = CompletedSet(reps = 8, weight = "60kg")) }),
+            ),
+        )
+        val sm = app.liftodroid.ui.workout.Summaries.build(
+            SetFlow.targets(w), listOf(app.liftodroid.data.ExtraWarmup(0, "Squat", 5, "60kg")), records, WeightUnit.KG, "A1", "GZCLP",
+            w.startTime, w.startTime + 52 * 60_000, "felt strong",
+        )
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.workout.SummaryScreen(sm, app.liftodroid.data.remote.FinishedWorkoutDto(1, w.startTime, nextDay = app.liftodroid.data.remote.NextDayDto(2, 1, 2, "A2"))) {}
+            }
+        }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/summary.png")
+    }
+
+    private val records2 = listOf(
+        Liftohistory.parse(10, "2026-10-01T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 100kg\n  Bench Press, Barbell / 3x8 60kg\n}"),
+        Liftohistory.parse(11, "2026-10-06T10:00:00Z / dayName: \"A2\" / exercises: {\n  Squat, Barbell / 3x5 105kg\n  Bench Press, Barbell / 3x8 62.5kg\n}"),
+        Liftohistory.parse(12, "2026-10-13T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 107.5kg, 1x3 115kg\n}"),
+        Liftohistory.parse(13, "2026-10-15T10:00:00Z / dayName: \"A2\" / exercises: {\n  Bench Press, Barbell / 3x8 65kg\n}"),
+        Liftohistory.parse(14, "2026-10-20T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 110kg\n}"),
+    )
+
+    @Test fun recordsTab() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { app.liftodroid.ui.insights.RecordsContent(app.liftodroid.ui.insights.InsightsUi(false, records2, unit = WeightUnit.KG), 80.dp, java.time.LocalDate.parse("2026-10-21")) } }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/records.png")
+    }
+
+    @Test fun calendarTab() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { app.liftodroid.ui.insights.RecordsContent(app.liftodroid.ui.insights.InsightsUi(false, records2, unit = WeightUnit.KG), 80.dp, java.time.LocalDate.parse("2026-10-21")) } }
+        compose.onNodeWithText("Calendar").performClick()
+        compose.onNodeWithContentDescription("13, trained").performClick()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/calendar.png")
+    }
+
+    @Test fun supersetWorkoutWithAddButtons() {
+        fun e(id: String, name: String, ss: String?, done: Int) = EntryDto(
+            id, id, "barbell", name, superset = ss?.let { kotlinx.serialization.json.JsonPrimitive(it) },
+            sets = (1..3).map { SetDto(setId = "$id$it", index = it, reps = 8, weight = "60kg", completed = if (it <= done) CompletedSet(reps = 8, weight = "60kg") else null) },
+        )
+        val w = WorkoutDto(startTime = System.currentTimeMillis() - 1_200_000, dayName = "Upper", programName = "PPL",
+            entries = listOf(e("squat", "Squat", null, 3), e("bench", "Bench Press", "x", 1), e("row", "Bent Over Row", "x", 1), e("curl", "Bicep Curl", null, 0)))
+        val active = ActiveWorkout(w, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(w, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    WorkoutContent(
+                        WorkoutUi(active, flow, SetFlow.targets(w), emptyMap(), DrainResult.Done, extraWarmups = listOf(app.liftodroid.data.ExtraWarmup(1, "Bench Press", 10, "20kg"))),
+                        WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}),
+                    )
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/superset.png")
+    }
+
+    @Test fun upNextWithDayPicker() {
+        val next = WorkoutDto(programId = "p", programName = "GZCLP", dayName = "A2", dayData = app.liftodroid.data.remote.DayData(2, 1, 2), startTime = 1,
+            entries = listOf(EntryDto("squat", "squat", "barbell", "Squat", sets = listOf(SetDto(setId = "a", index = 0, reps = 5, weight = "100kg")))))
+        val scheduled = next.copy(dayName = "A1", dayData = app.liftodroid.data.remote.DayData(1, 1, 1))
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.dashboard.DashboardContent(app.liftodroid.ui.dashboard.DashboardUi(next = next, loading = false, scheduled = scheduled), {}, {}, 104.dp)
+            }
+        }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/upnext-changed-day.png")
     }
 }

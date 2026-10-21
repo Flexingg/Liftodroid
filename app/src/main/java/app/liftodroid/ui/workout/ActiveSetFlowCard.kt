@@ -125,6 +125,8 @@ sealed interface SetFlowEvent {
     data object StopHold : SetFlowEvent
     data class NudgeRest(val deltaSec: Int) : SetFlowEvent
     data object SkipRest : SetFlowEvent
+    /** Start the rest countdown by hand (auto-start is off in Settings). */
+    data object StartRest : SetFlowEvent
     data object Finish : SetFlowEvent
     /** Show past sessions, e1RM and records for the exercise on the card. */
     data object OpenHistory : SetFlowEvent
@@ -151,6 +153,8 @@ fun ActiveSetFlowCard(
     profile: LoadingProfile?,
     onEvent: (SetFlowEvent) -> Unit,
     modifier: Modifier = Modifier,
+    /** Show a "Start rest" button on the Ready card (Settings → rest doesn't start automatically). */
+    manualRest: Boolean = false,
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -182,8 +186,8 @@ fun ActiveSetFlowCard(
             val shared = SharedScope(this@SharedTransitionLayout, this)
             Column(Modifier.fillMaxWidth().padding(FlowSpace.s20)) {
                 when (s) {
-                    is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent)
-                    is SetFlowState.Logging -> LoggingContent(s.target, s.draft, profile, shared, onEvent)
+                    is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest)
+                    is SetFlowState.Logging -> LoggingContent(s.target, s.draft, profile, shared, onEvent, s.adding)
                     is SetFlowState.Holding -> HoldingContent(s, onEvent)
                     is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
                     SetFlowState.Complete -> CompleteContent(onEvent)
@@ -204,7 +208,7 @@ private fun Modifier.shared(key: String, scope: SharedScope): Modifier = with(sc
 // ---------------------------------------------------------------- READY
 
 @Composable
-private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
+private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent)
     Spacer(Modifier.height(FlowSpace.s8))
@@ -234,6 +238,7 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
     // Thumb zone: the primary action spans the card's full width at the very bottom of the screen.
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12), verticalAlignment = Alignment.CenterVertically) {
         FlowIconButton(Icons.Rounded.Tune, "Adjust set", onClick = { onEvent(SetFlowEvent.OpenLogging) }, size = FlowTargets.primary)
+        if (manualRest) FlowIconButton(Icons.Rounded.Timer, "Start rest", onClick = { onEvent(SetFlowEvent.StartRest) }, size = FlowTargets.primary)
         when {
             t.isTimed -> FlowButton("Start hold", { onEvent(SetFlowEvent.StartHold) }, Modifier.weight(1f), icon = Icons.Rounded.Timer, height = FlowTargets.primary)
             t.needsInput -> FlowButton(if (t.isAmrap) "Log reps" else "Log set", { onEvent(SetFlowEvent.OpenLogging) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary)
@@ -245,9 +250,14 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
 // ---------------------------------------------------------------- LOGGING
 
 @Composable
-private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit) {
+private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, adding: AddKind? = null) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent)
+    when (adding) {
+        AddKind.SET -> Text("Extra set: saved to Liftosaur like any other", style = Flow.type.caption, color = c.textSecondary)
+        AddKind.WARMUP -> Text("Extra warm-up: kept in this workout's notes, not counted as a work set", style = Flow.type.caption, color = c.warning)
+        null -> Unit
+    }
     Spacer(Modifier.height(FlowSpace.s16))
 
     Stepper(
@@ -299,7 +309,7 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
         FlowIconButton(Icons.Rounded.Close, "Cancel", onClick = { onEvent(SetFlowEvent.CancelLogging) }, size = FlowTargets.primary)
         FlowButton(
-            "Save set", { onEvent(SetFlowEvent.Save) }, Modifier.weight(1f), icon = Icons.Rounded.Check,
+            if (adding == AddKind.WARMUP) "Save warm-up" else "Save set", { onEvent(SetFlowEvent.Save) }, Modifier.weight(1f), icon = Icons.Rounded.Check,
             enabled = !(t.logRpe && d.rpe == null),
         )
     }
@@ -514,7 +524,10 @@ private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent)
         Column(Modifier.weight(1f)) {
             Text(t.exerciseName, style = Flow.type.titleMd, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                (if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}"),
+                listOfNotNull(
+                    if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}",
+                    t.supersetLabel?.let { "Superset $it" },
+                ).joinToString(" · "),
                 style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent,
             )
         }

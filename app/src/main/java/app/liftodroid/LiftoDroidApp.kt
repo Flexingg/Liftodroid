@@ -24,6 +24,8 @@ class AppContainer(context: Context) {
     val workouts = WorkoutRepository(api, db.workoutDao(), db.cacheDao(), WorkManagerSyncScheduler(context))
     val insights = InsightsRepository(api, db.cacheDao())
     val haptics = Haptics(context)
+    /** The summary of the workout just finished; the shell shows it until dismissed. */
+    val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
 }
 
 class LiftoDroidApp : Application() {

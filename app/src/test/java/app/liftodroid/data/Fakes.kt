@@ -59,6 +59,7 @@ class FakeCacheDao : CacheDao {
 class FakeServer {
     var online = true
     val requests = mutableListOf<Pair<String, String>>()
+    val urls = mutableListOf<String>()
     val headers = mutableListOf<Map<String, String>>()
     var handler: suspend MockRequestHandleScope.(path: String, body: String) -> HttpResponseData = { _, _ -> error("no handler") }
 
@@ -67,6 +68,7 @@ class FakeServer {
         val path = req.url.encodedPath.removePrefix("/api/v1/")
         val body = req.bodyText()
         requests += "${req.method.value} $path" to body
+        urls += req.url.toString()
         headers += req.headers.names().associateWith { req.headers[it]!! }
         handler(path, body)
     }

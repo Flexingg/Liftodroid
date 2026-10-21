@@ -22,10 +22,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.encodeToJsonElement
+
+/**
+ * A warm-up the lifter added that the program didn't prescribe. The API can't append a set as a warm-up (an appended
+ * set is always a work set, which could skew progression), so these stay on the device and are written into the
+ * workout notes on finish, which keeps them in Liftosaur's history.
+ */
+@kotlinx.serialization.Serializable
+data class ExtraWarmup(val entryIndex: Int, val exercise: String, val reps: Int, val weight: String?)
 
 /** The live workout as the UI should render it. */
 data class ActiveWorkout(
@@ -167,9 +176,25 @@ class WorkoutRepository(
         dao.upsertActive(a.copy(restEndsAtMs = (a.restEndsAtMs + deltaSec * 1000L).coerceAtLeast(now()), restTotalSec = (a.restTotalSec + deltaSec).coerceAtLeast(1), updatedAtMs = now()))
     }
 
+    /** Start a rest countdown by hand (when auto-start is off in Settings). */
+    suspend fun startRest(sec: Int) = stateLock.withLock {
+        val a = dao.active() ?: return@withLock
+        dao.upsertActive(a.copy(restEndsAtMs = now() + sec * 1000L, restTotalSec = sec, updatedAtMs = now()))
+    }
+
     suspend fun skipRest() = stateLock.withLock {
         val a = dao.active() ?: return@withLock
         dao.upsertActive(a.copy(restEndsAtMs = 0, restTotalSec = 0, updatedAtMs = now()))
+    }
+
+    fun extraWarmups(startTime: Long): Flow<List<ExtraWarmup>> =
+        cache.observe(warmupKey(startTime)).map { e -> e?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty() }
+
+    suspend fun addExtraWarmup(w: ExtraWarmup) = stateLock.withLock {
+        val a = dao.active() ?: return@withLock
+        val key = warmupKey(a.startTime)
+        val current = cache.get(key)?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty()
+        cache.put(CacheEntity(key, LiftoJson.encodeToString(warmupList, current + w), now()))
     }
 
     /** endTime is captured at the tap, not when the request finally goes out after the drive home. */
@@ -178,7 +203,9 @@ class WorkoutRepository(
             val a = dao.active() ?: return
             if (a.finishRequestedAtMs > 0) return
             val tap = now()
-            val req = FinishRequest(startTime = a.startTime, endTime = tap, notes = notes?.takeIf { it.isNotBlank() }, intervals = intervals)
+            val warmups = cache.get(warmupKey(a.startTime))?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty()
+            val allNotes = listOfNotNull(warmupNote(warmups), notes?.takeIf { it.isNotBlank() }).joinToString("\n").ifEmpty { null }
+            val req = FinishRequest(startTime = a.startTime, endTime = tap, notes = allNotes, intervals = intervals)
             dao.replaceActiveAndEnqueue(
                 a.copy(finishRequestedAtMs = tap, restEndsAtMs = 0, updatedAtMs = tap),
                 OutboxEntity(kind = OutboxKind.FINISH, startTime = a.startTime, payloadJson = LiftoJson.encodeToString(FinishRequest.serializer(), req), createdAtMs = tap),
@@ -214,8 +241,10 @@ class WorkoutRepository(
 
     // ------------------------------------------------------------------ drain
 
-    @Volatile var lastFinished: FinishedWorkoutDto? = null
-        private set
+    private val _finished = MutableStateFlow<FinishedWorkoutDto?>(null)
+    /** The server's answer to the last finish: the saved record and the program's next day. */
+    val finished: StateFlow<FinishedWorkoutDto?> = _finished
+    val lastFinished: FinishedWorkoutDto? get() = _finished.value
 
     fun requestSync() = scheduler.schedule()
 
@@ -315,7 +344,7 @@ class WorkoutRepository(
             if (e.code != "no_active_workout") throw e
             null // Already finished (a retry after a lost response). Nothing left to do.
         }
-        lastFinished = summary
+        _finished.value = summary
         stateLock.withLock {
             dao.ack(listOf(op.seq))
             if (dao.active()?.startTime == op.startTime) dao.clearActive()
@@ -389,6 +418,16 @@ class WorkoutRepository(
 
     internal companion object {
         const val KEY_NEXT = "workout_next"
+        private val warmupList = kotlinx.serialization.builtins.ListSerializer(ExtraWarmup.serializer())
+        private fun warmupKey(startTime: Long) = "extra_warmups_$startTime"
+
+        /** "Extra warm-ups: Squat 95lb × 5, 135lb × 3; Bench Press 45lb × 10" */
+        fun warmupNote(warmups: List<ExtraWarmup>): String? {
+            if (warmups.isEmpty()) return null
+            return "Extra warm-ups: " + warmups.groupBy { it.exercise }.entries.joinToString("; ") { (name, ws) ->
+                "$name " + ws.joinToString(", ") { w -> listOfNotNull(w.weight, "× ${w.reps}").joinToString(" ") }
+            }
+        }
 
         /**
          * Adjacent writes to the same set collapse to the last one: last-writer-wins makes that

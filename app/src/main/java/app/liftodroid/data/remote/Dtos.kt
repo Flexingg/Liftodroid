@@ -45,7 +45,11 @@ data class EntryDto(
     val equipment: String? = null,
     val name: String,
     val imageUrl: String? = null,
-    val superset: String? = null,
+    /**
+     * Undocumented shape (the docs only ever show null), so it's read as raw JSON and reduced to a grouping key by
+     * [supersetKey]. Entries sharing a key are done as a superset.
+     */
+    val superset: JsonElement? = null,
     val notes: String? = null,
     val description: String? = null,
     /** True: completing a set may rewrite the remaining sets. Adopt the server's list, don't guess. */
@@ -223,3 +227,15 @@ data class SettingsPayload(val settings: SettingsDto? = null)
 
 @Serializable
 data class SettingsDto(val units: String? = null, @SerialName("timers") val timers: JsonElement? = null)
+
+/** A stable grouping key for [EntryDto.superset] whatever its JSON shape: a name, a number, or an object with a name/id. */
+val EntryDto.supersetKey: String?
+    get() = when (val v = superset) {
+        null, is kotlinx.serialization.json.JsonNull -> null
+        is kotlinx.serialization.json.JsonPrimitive -> v.content.takeIf { it.isNotBlank() && it != "false" && it != "null" }
+        is JsonObject -> (v["name"] ?: v["id"] ?: v["key"])?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: v.toString()
+        else -> v.toString()
+    }
+
+@Serializable
+data class ProgramDto(val id: String? = null, val name: String? = null, val text: String = "", val isCurrent: Boolean = false)

@@ -17,10 +17,12 @@ import app.liftodroid.LiftoDroidApp
 import app.liftodroid.MainActivity
 import app.liftodroid.R
 import app.liftodroid.data.ActiveWorkout
+import app.liftodroid.domain.RestAlert
 import app.liftodroid.domain.Weight
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -77,13 +79,14 @@ class WorkoutSessionService : LifecycleService() {
             while (true) {
                 val leftMs = endsAt - System.currentTimeMillis()
                 val left = ((leftMs + 999) / 1000).toInt()
+                val rest = container.settings.prefs.first().rest
                 if (leftMs <= 0) {
-                    haptics.restOver()
+                    if (rest.alert != RestAlert.SILENT) haptics.restOver()
                     container.workouts.skipRest()
-                    alertRestOver()
+                    alertRestOver(rest.alert)
                     break
                 }
-                if (left in 1..3 && left != lastTick) {
+                if (rest.countdownTicks && rest.alert != RestAlert.SILENT && left in 1..3 && left != lastTick) {
                     haptics.countdownTick(left)
                     lastTick = left
                 }
@@ -124,10 +127,11 @@ class WorkoutSessionService : LifecycleService() {
         nm.notify(NOTIF_ID, b.build())
     }
 
-    private fun alertRestOver() {
+    private fun alertRestOver(alert: RestAlert) {
         getSystemService(NotificationManager::class.java).notify(
             ALERT_ID,
-            NotificationCompat.Builder(this, CHANNEL_ALERT)
+            // Channels can't change their sound after creation, so the quiet styles use a second, soundless channel.
+            NotificationCompat.Builder(this, if (alert == RestAlert.SOUND) CHANNEL_ALERT else CHANNEL_ALERT_QUIET)
                 .setSmallIcon(R.drawable.ic_stat_liftodroid)
                 .setContentTitle(getString(R.string.rest_over))
                 .setContentIntent(openApp())
@@ -163,6 +167,7 @@ class WorkoutSessionService : LifecycleService() {
     companion object {
         const val CHANNEL_SESSION = "session"
         const val CHANNEL_ALERT = "rest_alert"
+        const val CHANNEL_ALERT_QUIET = "rest_alert_quiet"
         private const val NOTIF_ID = 17
         private const val ALERT_ID = 18
         private const val ACTION_ADD_30 = "app.liftodroid.REST_ADD_30"
@@ -183,6 +188,13 @@ class WorkoutSessionService : LifecycleService() {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ALERT, context.getString(R.string.channel_alert), NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(false) // Haptics plays our own pattern; avoid a double buzz.
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ALERT_QUIET, context.getString(R.string.channel_alert_quiet), NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             )

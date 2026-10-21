@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.data.DrainResult
+import app.liftodroid.data.ExtraWarmup
 import app.liftodroid.domain.Weight
 import app.liftodroid.ui.components.ExerciseImage
 import app.liftodroid.ui.components.FlowButton
@@ -97,6 +98,8 @@ class WorkoutActions(
     val onReplaceRemote: () -> Unit,
     /** Finish now, with optional notes, whether or not every set was logged. */
     val onFinish: (String?) -> Unit,
+    /** "+ Set" / "+ Warm-up" on the exercise at entryIndex. */
+    val onAdd: (entryIndex: Int, kind: AddKind) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -105,7 +108,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
     WorkoutContent(
         ui,
-        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish),
+        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding),
         bottomInset,
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
@@ -130,6 +133,8 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
     val groups = remember(ui.targets) { ui.targets.groupBy { it.entryIndex }.values.toList() }
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val currentTarget = (ui.flow as? SetFlowState.Ready)?.target ?: (ui.flow as? SetFlowState.Resting)?.next
+    val currentSuperset = currentTarget?.supersetKey
     val currentSetId = (ui.flow as? SetFlowState.Ready)?.target?.setId ?: (ui.flow as? SetFlowState.Resting)?.next?.setId
 
     // When the lifter moves on to another exercise, bring it into view instead of leaving it off-screen.
@@ -163,9 +168,14 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
             items(groups, key = { it.first().setId }) { sets ->
                 val key = sets.first().setId
                 val isCurrent = sets.any { it.setId == currentSetId }
+                // In a superset you bounce between its exercises, so all of them open together.
+                val inCurrentSuperset = currentSuperset != null && sets.first().supersetKey == currentSuperset
                 // The exercise you're on is open by default; tapping any row overrides that either way.
-                val open = userOpen[key] ?: isCurrent
-                ExerciseCard(sets, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory)
+                val open = userOpen[key] ?: (isCurrent || inCurrentSuperset)
+                val extras = ui.extraWarmups.filter { it.entryIndex == sets.first().entryIndex }
+                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory) { kind ->
+                    actions.onAdd(sets.first().entryIndex, kind)
+                }
             }
         }
 
@@ -190,6 +200,7 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 state = flow,
                 profile = (flow as? SetFlowState.Logging)?.target?.equipment?.let { ui.profiles[it] },
                 onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
+                manualRest = !ui.rest.autoStart,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
@@ -264,12 +275,14 @@ private fun WorkoutHeader(
 @Composable
 private fun ExerciseCard(
     sets: List<SetTarget>,
+    extraWarmups: List<ExtraWarmup>,
     currentSetId: String?,
     open: Boolean,
     onToggle: () -> Unit,
     onFocus: (String) -> Unit,
     onUndo: (SetTarget) -> Unit,
     onOpenHistory: (ExerciseRef) -> Unit,
+    onAdd: (AddKind) -> Unit,
 ) {
     val c = Flow.colors
     val first = sets.first()
@@ -289,6 +302,11 @@ private fun ExerciseCard(
             // Tapping the picture opens it full screen (handled inside ExerciseImage); the rest of the row toggles.
             ExerciseImage(first.imageUrl, size = if (open) 44.dp else 36.dp, contentDescription = first.exerciseName)
             if (exerciseImageUrl(first.imageUrl) != null && LocalShowExerciseImages.current) Spacer(Modifier.width(12.dp))
+            if (first.supersetLabel != null) {
+                // A colored edge ties the members of a superset together down the list.
+                Box(Modifier.width(4.dp).height(40.dp).clip(FlowRadius.pill).background(c.rest))
+                Spacer(Modifier.width(10.dp))
+            }
             Row(
                 Modifier
                     .weight(1f)
@@ -297,6 +315,7 @@ private fun ExerciseCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
+                    first.supersetLabel?.let { Text("SUPERSET $it", style = Flow.type.caption, color = c.rest) }
                     Text(first.exerciseName, style = if (open) Flow.type.headline else Flow.type.bodyLg, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!open) {
                         Text(
@@ -317,6 +336,13 @@ private fun ExerciseCard(
         if (open) {
             Spacer(Modifier.height(FlowSpace.s12))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                // Warm-ups you added on this phone: done, and marked W.
+                extraWarmups.forEach { w ->
+                    Box(
+                        Modifier.clip(FlowRadius.pill).background(c.warning.copy(alpha = 0.16f)).padding(horizontal = 14.dp, vertical = 12.dp)
+                            .semantics { contentDescription = "Extra warm-up, ${w.reps} reps${w.weight?.let { " at $it" } ?: ""}, done" },
+                    ) { Text("W " + listOfNotNull(w.weight?.let { Weight.parse(it)?.let { x -> Weight.formatNumber(x.value) } ?: it }, "${w.reps}").joinToString(" × "), style = Flow.type.label, color = c.warning) }
+                }
                 sets.forEach { s ->
                     val done = s.completed != null
                     val selected = s.setId == currentSetId
@@ -341,6 +367,11 @@ private fun ExerciseCard(
                         Text(listOfNotNull(w, reps).joinToString(" × "), style = Flow.type.label, color = if (s.rewritePending) c.warning else fg)
                     }
                 }
+            }
+            Spacer(Modifier.height(FlowSpace.s12))
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                FlowButton("+ Set", { onAdd(AddKind.SET) }, Modifier.semantics { contentDescription = "Add a set to ${first.exerciseName}" }, style = FlowButtonStyle.Tonal, height = 44.dp)
+                FlowButton("+ Warm-up", { onAdd(AddKind.WARMUP) }, Modifier.semantics { contentDescription = "Add a warm-up set to ${first.exerciseName}" }, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.warning)
             }
         }
     }

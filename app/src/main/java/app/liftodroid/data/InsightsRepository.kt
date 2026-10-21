@@ -50,6 +50,14 @@ class InsightsRepository(
             api.measurementSeries("weight").values
         }.orEmpty().mapNotNull { v -> Weight.parse(v.value)?.let { v.timestamp to it } }.sortedBy { it.first }
 
+    /** The days of a program, from its Liftoscript headings. Cached, so the day picker works offline once seen. */
+    suspend fun programDays(programId: String?): List<app.liftodroid.domain.ProgramDay> =
+        cached("program_${programId ?: "current"}", app.liftodroid.data.remote.ProgramDto.serializer()) { api.program(programId ?: "current") }
+            ?.let { app.liftodroid.domain.ProgramDays.parse(it.text) }.orEmpty()
+
+    /** Preview one day of the program (needs a connection). */
+    suspend fun previewDay(programId: String?, week: Int, dayInWeek: Int) = api.next(programId, week, dayInWeek)
+
     suspend fun gyms(): GymsPayload? = cached("gyms", GymsPayload.serializer()) { api.gyms() }
 
     /** Switching gyms re-rounds every target to the new equipment, so callers must refetch the workout. */

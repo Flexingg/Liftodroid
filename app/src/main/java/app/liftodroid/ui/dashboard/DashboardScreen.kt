@@ -41,10 +41,12 @@ import app.liftodroid.data.remote.FinishedWorkoutDto
 import app.liftodroid.data.remote.GymsPayload
 import app.liftodroid.data.remote.WorkoutDto
 import app.liftodroid.domain.PlateCalculator
+import app.liftodroid.domain.ProgramDay
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.Weight
 import app.liftodroid.ui.workout.SetFlow
 import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.components.FlowButtonStyle
 import app.liftodroid.ui.components.Glass
 import app.liftodroid.ui.components.flowCard
 import app.liftodroid.ui.components.flowPressable
@@ -68,7 +70,16 @@ data class DashboardUi(
     val gyms: GymsPayload? = null,
     val lastFinished: FinishedWorkoutDto? = null,
     val starting: Boolean = false,
-)
+    /** The day Liftosaur has scheduled; [next] differs from it when another day was picked. */
+    val scheduled: WorkoutDto? = null,
+    /** The program's days for the picker; null until loaded. */
+    val days: List<ProgramDay>? = null,
+    val dayMessage: String? = null,
+) {
+    val isCustomDay: Boolean
+        get() = next != null && scheduled != null &&
+            (next.dayData?.week != scheduled.dayData?.week || next.dayData?.dayInWeek != scheduled.dayData?.dayInWeek)
+}
 
 class DashboardViewModel(private val app: AppContainer) : ViewModel() {
     val unitPref = app.settings.prefs.map { it.unitPref }.distinctUntilChanged()
@@ -81,8 +92,26 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
         ui.update { it.copy(next = app.workouts.cachedNext() ?: it.next, lastFinished = app.workouts.lastFinished) }
         val next = runCatching { app.workouts.next() }.getOrNull()
         val gyms = runCatching { app.insights.gyms() }.getOrNull()
-        ui.update { it.copy(next = next ?: it.next, gyms = gyms ?: it.gyms, loading = false) }
+        ui.update { it.copy(next = next ?: it.next, scheduled = next ?: it.scheduled ?: it.next, gyms = gyms ?: it.gyms, loading = false) }
     }
+
+    /** Load the program's days for the picker (from the program text; cached for offline). */
+    fun loadDays() = viewModelScope.launch {
+        if (ui.value.days != null) return@launch
+        val days = runCatching { app.insights.programDays(ui.value.scheduled?.programId ?: ui.value.next?.programId) }.getOrDefault(emptyList())
+        ui.update { it.copy(days = days, dayMessage = if (days.isEmpty()) "Couldn't load this program's days. Check your connection and try again." else null) }
+    }
+
+    /** Preview a different day; Start then starts that day instead of the scheduled one. */
+    fun pickDay(day: ProgramDay) = viewModelScope.launch {
+        ui.update { it.copy(dayMessage = null) }
+        val programId = ui.value.scheduled?.programId ?: ui.value.next?.programId
+        runCatching { app.insights.previewDay(programId, day.week, day.dayInWeek) }
+            .onSuccess { w -> ui.update { it.copy(next = w ?: it.next) } }
+            .onFailure { ui.update { it.copy(dayMessage = "Couldn't load ${day.name}. Picking a day needs a connection.") } }
+    }
+
+    fun backToScheduled() = ui.update { it.copy(next = it.scheduled ?: it.next) }
 
     fun start(onStarted: () -> Unit) {
         val preview = ui.value.next ?: return
@@ -108,7 +137,10 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
 fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val pref by vm.unitPref.collectAsStateWithLifecycle()
-    DashboardContent(ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset, unitPref = pref)
+    DashboardContent(
+        ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset, unitPref = pref,
+        onOpenDays = { vm.loadDays() }, onPickDay = { vm.pickDay(it) }, onBackToScheduled = vm::backToScheduled,
+    )
 }
 
 /** Stateless Up Next, so it can be rendered (and drawn) in tests without a ViewModel. */
@@ -116,9 +148,13 @@ fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: 
 fun DashboardContent(
     ui: DashboardUi, onStart: () -> Unit, onSwitchGym: (String) -> Unit, bottomInset: androidx.compose.ui.unit.Dp,
     unitPref: UnitPref = UnitPref.AUTO,
+    onOpenDays: () -> Unit = {},
+    onPickDay: (ProgramDay) -> Unit = {},
+    onBackToScheduled: () -> Unit = {},
 ) {
     val c = Flow.colors
     var gymSheet by remember { mutableStateOf(false) }
+    var daySheet by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(c.bgBase)) {
         Column(
@@ -151,6 +187,14 @@ fun DashboardContent(
                     Text(next.dayName ?: "Day ${next.dayData?.day ?: ""}", style = Flow.type.display, color = c.textPrimary)
                     next.dayData?.let { d ->
                         Text(listOfNotNull(d.week?.let { "Week $it" }, d.dayInWeek?.let { "Day $it" }).joinToString(" · "), style = Flow.type.label, color = c.textSecondary)
+                    }
+                    Spacer(Modifier.height(FlowSpace.s12))
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
+                        FlowButton("Change day", { daySheet = true; onOpenDays() }, style = FlowButtonStyle.Tonal, height = 44.dp)
+                        if (ui.isCustomDay) FlowButton("Use scheduled", onBackToScheduled, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.warning)
+                    }
+                    if (ui.isCustomDay) {
+                        Text("Not your scheduled day. Liftosaur moves on from whichever day you finish.", style = Flow.type.caption, color = c.warning, modifier = Modifier.padding(top = 6.dp))
                     }
                     Spacer(Modifier.height(FlowSpace.s16))
                     next.entries.forEach { e ->
@@ -202,6 +246,12 @@ fun DashboardContent(
         )
     }
 
+    if (daySheet) {
+        ModalBottomSheet(onDismissRequest = { daySheet = false }, containerColor = c.surfaceSolid, shape = FlowRadius.sheet) {
+            DayPicker(ui, onPick = { onPickDay(it); daySheet = false })
+        }
+    }
+
     if (gymSheet) {
         ModalBottomSheet(onDismissRequest = { gymSheet = false }, containerColor = c.glassThick, shape = FlowRadius.sheet) {
             Column(Modifier.padding(horizontal = FlowSpace.screenMargin).padding(bottom = FlowSpace.s32), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
@@ -224,6 +274,50 @@ fun DashboardContent(
                             Text("${g.equipmentCount} equipment", style = Flow.type.caption, color = c.textSecondary)
                         }
                         if (on) Icon(Icons.Rounded.Check, "Current gym", tint = c.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every day of the program, grouped by week; the scheduled day and the one being previewed are marked. */
+@Composable
+private fun DayPicker(ui: DashboardUi, onPick: (ProgramDay) -> Unit) {
+    val c = Flow.colors
+    val days = ui.days
+    androidx.compose.foundation.lazy.LazyColumn(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = FlowSpace.screenMargin, end = FlowSpace.screenMargin, bottom = FlowSpace.s32),
+        verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+    ) {
+        item { Text("Pick a day", style = Flow.type.titleMd, color = c.textPrimary) }
+        ui.dayMessage?.let { msg -> item { Text(msg, style = Flow.type.body, color = c.warning) } }
+        if (days == null) item { Text("Loading your program…", style = Flow.type.body, color = c.textSecondary) }
+        else {
+            val multiWeek = days.map { it.week }.distinct().size > 1
+            days.groupBy { it.week }.forEach { (week, inWeek) ->
+                if (multiWeek) item(key = "w$week") {
+                    Text((inWeek.first().weekName ?: "Week $week").uppercase(), style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8))
+                }
+                inWeek.forEach { d ->
+                    item(key = "d${d.day}") {
+                        val scheduled = ui.scheduled?.dayData?.let { it.week == d.week && it.dayInWeek == d.dayInWeek } == true
+                        val showing = ui.next?.dayData?.let { it.week == d.week && it.dayInWeek == d.dayInWeek } == true
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(FlowTargets.stepper)
+                                .flowPressable { onPick(d) }
+                                .flowCard(FlowRadius.card, glow = if (showing) c.accent else androidx.compose.ui.graphics.Color.Unspecified)
+                                .padding(horizontal = FlowSpace.s20),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.name, style = Flow.type.headline, color = c.textPrimary)
+                                Text("Week ${d.week} · Day ${d.dayInWeek}", style = Flow.type.caption, color = c.textSecondary)
+                            }
+                            if (scheduled) Text("Scheduled", style = Flow.type.label, color = c.accent)
+                        }
                     }
                 }
             }

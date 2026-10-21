@@ -209,4 +209,50 @@ class WorkoutRepositoryTest {
         assertTrue(out[1].completed.toString().contains("9"))
         assertFalse(out[0].completed.toString().contains("5"))
     }
+
+    @Test fun `an added set is appended through the API and extra warm-ups go into the finish notes`() = runTest {
+        val st = clock
+        server.handler = { path, body ->
+            when (path) {
+                "workout/start" -> json(workout(st, listOf("aaaaaa", "bbbbbb", "cccccc")))
+                "workout/set" -> json(workout(st, listOf("aaaaaa", "bbbbbb", "cccccc"), extraSet = Regex("\"setId\":\"([a-z]{6})\"").find(body)!!.groupValues[1]))
+                "workout/finish" -> json("""{"data":{"workout":{"id":$st,"startTime":$st,"dayName":"A1"}}}""")
+                "workout/next" -> json("""{"data":{"workout":null}}""")
+                else -> error(path)
+            }
+        }
+        repo.start(preview())
+        repo.drain()
+
+        repo.addExtraWarmup(ExtraWarmup(0, "Squat", 5, "60kg"))
+        repo.addExtraWarmup(ExtraWarmup(0, "Squat", 3, "80kg"))
+        val appendedId = repo.appendSet("squat", CompletedSet(reps = 8, weight = "90kg"), restSec = 120)
+        repo.drain()
+
+        val append = LiftoJson.parseToJsonElement(server.requests.single { it.first == "POST workout/set" }.second).jsonObject
+        assertEquals("true", append["append"]!!.jsonPrimitive.content)
+        assertEquals(appendedId, append["setId"]!!.jsonPrimitive.content)
+        assertTrue(app.liftodroid.domain.SetIds.isValid(appendedId))
+        // Warm-ups never became set writes...
+        assertEquals(1, server.requests.count { it.first == "POST workout/set" || it.first == "POST workout/sets" })
+
+        repo.finish(notes = "felt good")
+        repo.drain()
+        val notes = LiftoJson.parseToJsonElement(server.requests.single { it.first == "POST workout/finish" }.second).jsonObject["notes"]!!.jsonPrimitive.content
+        // ...they are recorded in the notes instead, ahead of the lifter's own note.
+        assertEquals("Extra warm-ups: Squat 60kg × 5, 80kg × 3\nfelt good", notes)
+    }
+
+    @Test fun `program text is read whether or not the API wraps it, and a day preview asks for that day`() = runTest {
+        val api = server.api()
+        server.handler = { path, _ -> json("""{"data":{"id":"p1","name":"GZCLP","text":"# Week 1\n## A1\n## A2","isCurrent":true}}""") }
+        assertEquals("# Week 1\n## A1\n## A2", api.program().text)
+        server.handler = { path, _ -> json("""{"data":{"program":{"id":"p1","name":"GZCLP","text":"## A1"}}}""") }
+        assertEquals("## A1", api.program("p1").text)
+
+        server.handler = { _, _ -> json(workout(0, listOf("aaaaaa"))) }
+        api.next("p1", week = 2, dayInWeek = 3)
+        val url = server.urls.last()
+        assertTrue(url, url.contains("week=2") && url.contains("dayInWeek=3") && url.contains("programId=p1"))
+    }
 }

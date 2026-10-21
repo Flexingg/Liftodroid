@@ -26,6 +26,7 @@ data class UserPrefs(
     val reduceTransparency: Boolean,
     val units: String,
     val showExerciseImages: Boolean = true,
+    val rest: app.liftodroid.domain.RestPrefs = app.liftodroid.domain.RestPrefs(),
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -40,6 +41,13 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             reduceTransparency = it[REDUCE_TRANSPARENCY] ?: false,
             units = it[UNITS] ?: "auto",
             showExerciseImages = it[SHOW_IMAGES] ?: true,
+            rest = app.liftodroid.domain.RestPrefs(
+                source = app.liftodroid.domain.RestSource.entries.firstOrNull { s -> s.key == it[REST_SOURCE] } ?: app.liftodroid.domain.RestSource.PROGRAM,
+                defaultSec = it[REST_DEFAULT] ?: 120,
+                autoStart = it[REST_AUTOSTART] ?: true,
+                alert = app.liftodroid.domain.RestAlert.entries.firstOrNull { a -> a.key == it[REST_ALERT] } ?: app.liftodroid.domain.RestAlert.SOUND,
+                countdownTicks = it[REST_TICKS] ?: true,
+            ),
         )
     }
 
@@ -50,6 +58,14 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     }
 
     suspend fun setReduceTransparency(on: Boolean) = ds.edit { it[REDUCE_TRANSPARENCY] = on }
+    suspend fun setRest(r: app.liftodroid.domain.RestPrefs) = ds.edit {
+        it[REST_SOURCE] = r.source.key
+        it[REST_DEFAULT] = r.defaultSec
+        it[REST_AUTOSTART] = r.autoStart
+        it[REST_ALERT] = r.alert.key
+        it[REST_TICKS] = r.countdownTicks
+    }
+
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
 
@@ -66,6 +82,11 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val UNITS = stringPreferencesKey("units")
         val SHOW_IMAGES = booleanPreferencesKey("show_exercise_images")
+        val REST_SOURCE = stringPreferencesKey("rest_source")
+        val REST_DEFAULT = androidx.datastore.preferences.core.intPreferencesKey("rest_default_sec")
+        val REST_AUTOSTART = booleanPreferencesKey("rest_autostart")
+        val REST_ALERT = stringPreferencesKey("rest_alert")
+        val REST_TICKS = booleanPreferencesKey("rest_ticks")
     }
 }
 

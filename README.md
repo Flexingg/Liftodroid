@@ -57,17 +57,27 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
 
 ## Using it
 
-* **Up next**: start the day's workout in one tap; switch gym from the chip in the corner.
+* **Up next**: start the day's workout in one tap; switch gym from the chip in the corner. "Change day" lists every day
+  of your program (read from its `# Week` / `## Day` headings) so you can do a different one; "Use scheduled" goes back.
 * **During a workout**: the exercise you're on is expanded and the rest are compact rows (tap one to open it). Tap an
   exercise picture to see it full screen. The set card sits in your thumb zone: tap a weight or rep count to type it, or
   use the up/down buttons. The History button on an exercise shows its past sessions, estimated 1RM and volume trends,
   and rep records. The nav bar stays available, so you can look at History, Progress or Settings mid-workout and come
   back to the "Workout" tab.
+* **Adding sets**: each open exercise has "+ Set" (Liftosaur appends a copy of the last set) and "+ Warm-up". Liftosaur's
+  API can't add a warm-up set, so extra warm-ups live on the phone, show as orange "W" chips, and are written into the
+  workout notes when you finish ("Extra warm-ups: Squat 60 kg × 5, …").
+* **Supersets**: exercises in the same superset open together with a "Superset A" badge, and the set card alternates
+  between them (warm-ups first, then work sets round-robin). Rest times still come from your program.
 * **Finishing**: "Finish" (top of the list, or the flag on the set card) works any time. Sets you didn't log are
-  skipped, and you can add notes. Liftosaur runs your progression on what you did.
+  skipped, and you can add notes. Liftosaur runs your progression on what you did. A summary follows: time, sets, reps,
+  volume, new records, what you did, and your next day once Liftosaur has saved it.
 * **History / Progress**: every past workout with its sets, and per-exercise charts.
-* **Settings**: weight units (Auto follows your program; or force kg or lb), exercise pictures on/off, reduce
-  transparency, disconnect your API key.
+* **Records**: every PR you've set (best estimated 1RM, or the heaviest weight for a rep count you'd done before), your
+  current bests per lift, and a calendar of training days with your week streak. Tap a day to see its workout.
+* **Settings**: weight units (Auto follows your program; or force kg or lb), exercise pictures on/off, rest timer
+  (program's rest or always your own length, auto-start or a manual "Start rest" button, sound / vibrate / silent,
+  countdown ticks), reduce transparency, disconnect your API key.
 
 ## Download & releases
 
@@ -110,8 +120,6 @@ Not yet verified (needs a device or emulator):
 
 ## Roadmap
 
-* Settings screen: reduce-transparency toggle (the preference and theme plumbing exist), units override, sign out
 * "Needs attention" sheet listing parked writes, with fix and resend
-* Superset-aware set ordering
 * Pause / resume with `intervals` on finish (the repository already accepts them)
 * Wear OS tile mirroring the rest ring

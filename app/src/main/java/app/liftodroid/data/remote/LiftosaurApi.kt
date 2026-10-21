@@ -66,6 +66,22 @@ class LiftosaurApi(
 
     // ---- workout cycle
     suspend fun next(): WorkoutDto? = call<WorkoutPayload> { get("workout/next") }.workout
+    /** Preview a specific day (week + dayInWeek must be given together). */
+    suspend fun next(programId: String?, week: Int, dayInWeek: Int): WorkoutDto? = call<WorkoutPayload> {
+        get("workout/next") {
+            programId?.let { parameter("programId", it) }
+            parameter("week", week)
+            parameter("dayInWeek", dayInWeek)
+        }
+    }.workout
+
+    /** A program and its Liftoscript text. The docs don't say whether it's wrapped as {program: …}, so accept both. */
+    suspend fun program(id: String = "current"): ProgramDto {
+        val data = call<kotlinx.serialization.json.JsonObject> { get("programs/$id") }
+        val obj = (data["program"] as? kotlinx.serialization.json.JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(ProgramDto.serializer(), obj)
+    }
+
     suspend fun current(): WorkoutDto? = call<WorkoutPayload> { get("workout/current") }.workout
     suspend fun start(req: StartRequest): WorkoutDto =
         call<WorkoutPayload> { post("workout/start") { setBody(req) } }.workout!!

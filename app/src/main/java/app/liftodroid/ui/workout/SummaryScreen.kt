@@ -1,0 +1,159 @@
+package app.liftodroid.ui.workout
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.liftodroid.data.remote.FinishedWorkoutDto
+import app.liftodroid.domain.Weight
+import app.liftodroid.domain.describe
+import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.components.flowCard
+import app.liftodroid.ui.theme.Flow
+import app.liftodroid.ui.theme.FlowRadius
+import app.liftodroid.ui.theme.FlowSpace
+import app.liftodroid.ui.theme.FlowTargets
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM").withZone(ZoneId.systemDefault())
+
+/**
+ * Shown when a workout is finished. Everything except "next up" is computed on the phone at the moment of finishing,
+ * so it appears instantly and offline. [saved] is Liftosaur's answer once the finish reaches it (null until then).
+ */
+@Composable
+fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: () -> Unit) {
+    val c = Flow.colors
+    BackHandler(onBack = onDone)
+    Box(Modifier.fillMaxSize().background(c.bgBase)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .padding(horizontal = FlowSpace.screenMargin)
+                .padding(bottom = FlowTargets.hero + 48.dp),
+            verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
+        ) {
+            Spacer(Modifier.height(FlowSpace.s24))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = c.success, modifier = Modifier.size(36.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Workout complete", style = Flow.type.titleLg, color = c.textPrimary)
+            }
+            Text(
+                listOfNotNull(summary.dayName, summary.programName, dateFmt.format(Instant.ofEpochMilli(summary.startTime))).joinToString(" · "),
+                style = Flow.type.label, color = c.textSecondary,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Stat("Time", "${summary.durationMin} min", Modifier.weight(1f))
+                Stat("Sets", summary.totalSets.toString(), Modifier.weight(1f))
+                Stat("Volume", volumeLabel(summary.volume, summary.unit.suffix), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Stat("Reps", summary.totalReps.toString(), Modifier.weight(1f))
+                Stat("Records", summary.prs.size.toString(), Modifier.weight(1f), highlight = summary.prs.isNotEmpty())
+                Stat("Exercises", summary.exercises.size.toString(), Modifier.weight(1f))
+            }
+
+            if (summary.prs.isNotEmpty()) {
+                Text("New records", style = Flow.type.headline, color = c.record, modifier = Modifier.padding(top = FlowSpace.s8))
+                summary.prs.forEach { pr -> PrRow(pr) }
+            }
+
+            Text("What you did", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s8))
+            summary.exercises.forEach { e ->
+                Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
+                    Text(e.name, style = Flow.type.bodyLg, color = c.textPrimary)
+                    if (e.sets.isNotEmpty()) Text(e.sets.describe(), style = Flow.type.label, color = c.textSecondary)
+                    if (e.warmups.isNotEmpty()) Text("Warm-up: ${e.warmups.describe()}", style = Flow.type.caption, color = c.textTertiary)
+                }
+            }
+            summary.notes?.let {
+                Text("“$it”", style = Flow.type.body, color = c.textSecondary, modifier = Modifier.padding(top = FlowSpace.s4))
+            }
+
+            Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
+                Text("NEXT UP", style = Flow.type.caption, color = c.textSecondary)
+                val next = saved?.nextDay
+                Text(
+                    when {
+                        next != null -> listOfNotNull(next.dayName, next.week?.let { "Week $it" }, next.dayInWeek?.let { "Day $it" }).joinToString(" · ")
+                        saved != null -> "Saved to Liftosaur"
+                        else -> "Saving to Liftosaur… your next day appears once it's saved"
+                    },
+                    style = Flow.type.bodyLg, color = if (next != null) c.textPrimary else c.textSecondary,
+                )
+            }
+        }
+        FlowButton(
+            "Done", onDone,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(FlowSpace.screenMargin),
+            height = FlowTargets.hero, color = c.success,
+        )
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier, highlight: Boolean = false) {
+    val c = Flow.colors
+    Column(modifier.flowCard(FlowRadius.card, glow = if (highlight) c.record else Color.Unspecified).padding(FlowSpace.s12)) {
+        Text(label.uppercase(), style = Flow.type.caption, color = c.textSecondary, maxLines = 1)
+        Text(value, style = Flow.type.titleMd, color = if (highlight) c.record else c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PrRow(pr: PrEvent) {
+    val c = Flow.colors
+    Row(
+        Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = c.record).padding(FlowSpace.s16),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.EmojiEvents, null, tint = c.record)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(pr.exercise, style = Flow.type.bodyLg, color = c.textPrimary)
+            Text(
+                when (pr.kind) {
+                    PrEvent.Kind.E1RM -> "Estimated 1RM ${Weight.formatNumber1(pr.value.value)} ${pr.value.unit.suffix}"
+                    PrEvent.Kind.REPS -> "${pr.reps} reps at ${pr.value.display()}"
+                },
+                style = Flow.type.label, color = c.record,
+            )
+        }
+        pr.previous?.let { prev ->
+            Text("+${Weight.formatNumber1(pr.value.value - prev.to(pr.value.unit).value)} ${pr.value.unit.suffix}", style = Flow.type.label, color = c.textSecondary)
+        }
+    }
+}
+
+internal fun volumeLabel(v: Double, unit: String): String =
+    if (v >= 10_000) "${Weight.formatNumber1(v / 1000)}k $unit" else "${Weight.formatNumber(kotlin.math.round(v))} $unit"

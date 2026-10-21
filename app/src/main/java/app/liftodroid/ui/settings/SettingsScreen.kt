@@ -7,6 +7,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import app.liftodroid.domain.RestAlert
+import app.liftodroid.domain.RestPrefs
+import app.liftodroid.domain.RestSource
 import app.liftodroid.domain.UnitPref
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +44,7 @@ import app.liftodroid.AppContainer
 import app.liftodroid.BuildConfig
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
+import app.liftodroid.ui.components.FlowSegmented
 import app.liftodroid.ui.components.flowCard
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
@@ -61,6 +65,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onReduceTransparency = { scope.launch { app.settings.setReduceTransparency(it) } },
         onDisconnect = { scope.launch { app.settings.setApiKey(null) } },
         bottomInset = bottomInset,
+        rest = prefs?.rest ?: RestPrefs(),
+        onRest = { scope.launch { app.settings.setRest(it) } },
     )
 }
 
@@ -74,6 +80,8 @@ fun SettingsContent(
     onReduceTransparency: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     bottomInset: Dp,
+    rest: RestPrefs = RestPrefs(),
+    onRest: (RestPrefs) -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -102,6 +110,27 @@ fun SettingsContent(
                 },
                 style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8),
             )
+        }
+
+        Section("Rest timer")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+            Column(Modifier.padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Segmented(listOf(RestSource.PROGRAM to "Program's rest", RestSource.CUSTOM to "Always mine"), rest.source) { onRest(rest.copy(source = it)) }
+                Text(
+                    if (rest.source == RestSource.PROGRAM) "Uses the rest Liftosaur sets for each exercise. Sets without one use this length:"
+                    else "Every set rests this long, whatever the program says:",
+                    style = Flow.type.caption, color = c.textSecondary,
+                )
+                RestLengthPicker(rest.defaultSec) { onRest(rest.copy(defaultSec = it)) }
+            }
+            SwitchRow("Start rest automatically", "Begin the countdown when you log a set. Off: tap the timer on the set card.", rest.autoStart) { onRest(rest.copy(autoStart = it)) }
+            Column(Modifier.padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Text("When rest is over", style = Flow.type.bodyLg, color = c.textPrimary)
+                Segmented(listOf(RestAlert.SOUND to "Sound", RestAlert.VIBRATE to "Vibrate", RestAlert.SILENT to "Silent"), rest.alert) { onRest(rest.copy(alert = it)) }
+            }
+            SwitchRow("Countdown ticks", "Three short vibrations at 3, 2, 1 seconds left.", rest.countdownTicks && rest.alert != RestAlert.SILENT) {
+                onRest(rest.copy(countdownTicks = it))
+            }
         }
 
         Section("Display")
@@ -140,26 +169,30 @@ fun SettingsContent(
     }
 }
 
-/** Three big segments: Auto / Kilograms / Pounds. */
 @Composable
-private fun UnitSelector(selected: UnitPref, onSelect: (UnitPref) -> Unit) {
+private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = FlowSegmented(options, selected, onSelect)
+
+@Composable
+private fun UnitSelector(selected: UnitPref, onSelect: (UnitPref) -> Unit) =
+    Segmented(listOf(UnitPref.AUTO to "Auto", UnitPref.KG to "Kilograms", UnitPref.LB to "Pounds"), selected, onSelect)
+
+/** Rest length choices as pills: 1:00 … 5:00. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RestLengthPicker(selected: Int, onSelect: (Int) -> Unit) {
     val c = Flow.colors
-    Row(
-        Modifier.fillMaxWidth().clip(FlowRadius.pill).background(c.accent.copy(alpha = 0.10f)).padding(4.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        listOf(UnitPref.AUTO to "Auto", UnitPref.KG to "Kilograms", UnitPref.LB to "Pounds").forEach { (pref, label) ->
-            val on = pref == selected
-            val bg by animateColorAsState(if (on) c.accent else Color.Transparent, Flow.motion.gentle(), label = "unit")
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+        RestPrefs.CHOICES.forEach { sec ->
+            val on = sec == selected
             Box(
                 Modifier
-                    .weight(1f)
                     .height(FlowTargets.min)
                     .clip(FlowRadius.pill)
-                    .background(bg)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(pref) }),
+                    .background(if (on) c.accent else c.accent.copy(alpha = 0.10f))
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(sec) })
+                    .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(label, style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
+            ) { Text("%d:%02d".format(sec / 60, sec % 60), style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
         }
     }
 }

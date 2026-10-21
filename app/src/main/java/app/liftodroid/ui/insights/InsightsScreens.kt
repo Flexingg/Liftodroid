@@ -124,7 +124,7 @@ fun HistoryContent(ui: InsightsUi, bottomInset: Dp) {
 }
 
 @Composable
-private fun HistoryCard(r: HistoryRecord) {
+internal fun HistoryCard(r: HistoryRecord) {
     val c = Flow.colors
     var open by rememberSaveable(r.id) { mutableStateOf(false) }
     Column(

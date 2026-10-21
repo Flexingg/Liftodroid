@@ -4,6 +4,7 @@ import app.liftodroid.data.remote.CompletedSet
 import app.liftodroid.data.remote.EntryDto
 import app.liftodroid.data.remote.SetDto
 import app.liftodroid.data.remote.WorkoutDto
+import app.liftodroid.data.remote.supersetKey
 import app.liftodroid.domain.LoadingProfile
 import app.liftodroid.domain.PlateCalculator
 import app.liftodroid.domain.PlateCount
@@ -43,6 +44,10 @@ data class SetTarget(
     val imageUrl: String? = null,
     /** Position of the entry in the workout. entryId is not unique, so cards group by this, never by entryId. */
     val entryIndex: Int = 0,
+    /** Entries sharing a key are a superset; null = a normal, standalone exercise. */
+    val supersetKey: String? = null,
+    /** "A", "B"… in order of appearance, for display. */
+    val supersetLabel: String? = null,
 ) {
     val isTimed get() = holdSec != null
     /** Sets the API won't accept without lifter input. Mirrors the `missing_set_input` table. */
@@ -92,7 +97,11 @@ sealed interface LocalPhase {
     data object Idle : LocalPhase
     data class Logging(val setId: String, val draft: SetDraft) : LocalPhase
     data class Holding(val setId: String, val startedAtMs: Long, val leftSideDoneSec: Int? = null) : LocalPhase
+    /** Logging a set the program didn't prescribe, for the exercise at [entryIndex]. */
+    data class Adding(val entryIndex: Int, val kind: AddKind, val draft: SetDraft) : LocalPhase
 }
+
+enum class AddKind { SET, WARMUP }
 
 sealed interface SetFlowState {
     /** AnimatedContent key: changes only when the card should morph, not on every stepper tap. */
@@ -102,8 +111,8 @@ sealed interface SetFlowState {
         override val phaseKey get() = "ready:${target.setId}"
     }
 
-    data class Logging(val target: SetTarget, val draft: SetDraft) : SetFlowState {
-        override val phaseKey get() = "logging:${target.setId}"
+    data class Logging(val target: SetTarget, val draft: SetDraft, val adding: AddKind? = null) : SetFlowState {
+        override val phaseKey get() = "logging:${target.setId}:$adding"
     }
 
     data class Holding(val target: SetTarget, val startedAtMs: Long, val leftSideDoneSec: Int?) : SetFlowState {
@@ -135,12 +144,57 @@ object SetFlow {
         rewritePending: Set<String> = emptySet(),
         unit: WeightUnit? = null,
         profileFor: (String?) -> LoadingProfile? = { null },
-    ): List<SetTarget> =
-        workout.entries.flatMapIndexed { idx, e ->
+    ): List<SetTarget> {
+        // Letter supersets in order of first appearance: A, B, C…
+        val letters = workout.entries.mapNotNull { it.supersetKey }.distinct().withIndex().associate { (i, k) -> k to ('A' + i).toString() }
+        return workout.entries.flatMapIndexed { idx, e ->
             val warm = e.warmupSets.mapIndexed { i, s -> s.toTarget(e, idx, i + 1, e.warmupSets.size, rewritePending, unit, profileFor) }
             val work = e.sets.mapIndexed { i, s -> s.toTarget(e, idx, i + 1, e.sets.size, rewritePending, unit, profileFor) }
-            warm + work
+            (warm + work).map { it.copy(supersetKey = e.supersetKey, supersetLabel = e.supersetKey?.let(letters::get)) }
         }
+    }
+
+    /** Id of the not-yet-existing set being added; the real id is generated when it's saved. */
+    const val NEW_SET_ID = "new-set"
+
+    /** The set being added, shaped like the exercise's last set (or last warm-up) and numbered after it. */
+    fun addTarget(all: List<SetTarget>, entryIndex: Int, kind: AddKind): SetTarget? {
+        val sets = all.filter { it.entryIndex == entryIndex }
+        val warm = sets.filter { it.isWarmup }
+        val work = sets.filterNot { it.isWarmup }
+        val template = (if (kind == AddKind.WARMUP) warm.lastOrNull() else null) ?: work.lastOrNull() ?: sets.lastOrNull() ?: return null
+        val n = (if (kind == AddKind.WARMUP) warm.size else work.size) + 1
+        return template.copy(
+            setId = NEW_SET_ID, number = n, count = n, isWarmup = kind == AddKind.WARMUP,
+            completed = null, isAmrap = false, logRpe = false, askWeight = false, promptedVars = emptyList(), rewritePending = false,
+        )
+    }
+
+    /**
+     * The order sets are actually done in. Standalone exercises: all their sets, in order. A superset: each member's
+     * warm-ups first, then work sets alternating round by round (A1, B1, A2, B2…), so the next set is always the
+     * other exercise. Rest times are left as Liftosaur sends them; it already applies its superset timer per set.
+     */
+    fun executionOrder(all: List<SetTarget>): List<SetTarget> {
+        val byEntry = all.groupBy { it.entryIndex }
+        val out = ArrayList<SetTarget>(all.size)
+        val placed = HashSet<Int>()
+        for ((idx, sets) in byEntry) {
+            if (idx in placed) continue
+            val key = sets.first().supersetKey
+            if (key == null) {
+                out += sets
+                placed += idx
+                continue
+            }
+            val members = byEntry.filterValues { it.first().supersetKey == key }
+            placed += members.keys
+            members.values.forEach { m -> out += m.filter { it.isWarmup } }
+            val work = members.values.map { m -> m.filterNot { it.isWarmup } }
+            for (round in 0 until (work.maxOfOrNull { it.size } ?: 0)) work.forEach { w -> w.getOrNull(round)?.let(out::add) }
+        }
+        return out
+    }
 
     /**
      * The single source of truth for what the bottom card shows.
@@ -163,9 +217,10 @@ object SetFlow {
         when (phase) {
             is LocalPhase.Logging -> byId[phase.setId]?.let { return SetFlowState.Logging(it, phase.draft) }
             is LocalPhase.Holding -> byId[phase.setId]?.let { return SetFlowState.Holding(it, phase.startedAtMs, phase.leftSideDoneSec) }
+            is LocalPhase.Adding -> addTarget(all, phase.entryIndex, phase.kind)?.let { return SetFlowState.Logging(it, phase.draft, phase.kind) }
             LocalPhase.Idle -> Unit
         }
-        val next = focusSetId?.let(byId::get)?.takeIf { it.completed == null } ?: all.firstOrNull { it.completed == null }
+        val next = focusSetId?.let(byId::get)?.takeIf { it.completed == null } ?: executionOrder(all).firstOrNull { it.completed == null }
         if (restEndsAtMs > now) return SetFlowState.Resting(restEndsAtMs, restTotalSec, next, lastWasPr)
         return next?.let { SetFlowState.Ready(it) } ?: SetFlowState.Complete
     }

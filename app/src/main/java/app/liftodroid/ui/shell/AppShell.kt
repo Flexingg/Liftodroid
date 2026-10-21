@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Insights
@@ -58,10 +60,12 @@ import app.liftodroid.ui.dashboard.DashboardViewModel
 import app.liftodroid.ui.insights.HistoryScreen
 import app.liftodroid.ui.insights.InsightsViewModel
 import app.liftodroid.ui.insights.ProgressScreen
+import app.liftodroid.ui.insights.RecordsScreen
 import app.liftodroid.ui.settings.SettingsScreen
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
+import app.liftodroid.ui.workout.SummaryScreen
 import app.liftodroid.ui.workout.WorkoutScreen
 import app.liftodroid.ui.workout.WorkoutViewModel
 import kotlinx.coroutines.launch
@@ -108,6 +112,9 @@ fun AppShell(app: AppContainer) {
         )
     }
 
+    val summary by app.summary.collectAsStateWithLifecycle()
+    val saved by app.workouts.finished.collectAsStateWithLifecycle()
+
     AnimatedContent(
         root,
         transitionSpec = { (fadeIn(motion.gentle()) + scaleIn(motion.morph(), 0.92f)) togetherWith (fadeOut(motion.gentle()) + scaleOut(motion.morph(), 1.04f)) },
@@ -117,6 +124,11 @@ fun AppShell(app: AppContainer) {
             Root.Onboarding -> ApiKeyScreen(app)
             Root.Tabs -> Tabs(app, workoutLive = active != null && active?.finishing != true)
         }
+    }
+
+    // The summary of the workout just finished sits over everything until dismissed.
+    summary?.let { sm ->
+        SummaryScreen(sm, saved?.takeIf { it.startTime == sm.startTime }) { app.summary.value = null }
     }
 }
 
@@ -142,6 +154,7 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean) {
                      else DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
                 1 -> HistoryScreen(insights, islandSpace)
                 2 -> ProgressScreen(insights, islandSpace)
+                3 -> RecordsScreen(insights, islandSpace)
                 else -> SettingsScreen(app, islandSpace)
             }
         }
@@ -151,6 +164,7 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean) {
                 else IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
                 IslandTab("History", Icons.Outlined.History, Icons.Rounded.History),
                 IslandTab("Progress", Icons.Outlined.Insights, Icons.Rounded.Insights),
+                IslandTab("Records", Icons.Outlined.EmojiEvents, Icons.Rounded.EmojiEvents),
                 IslandTab("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
             ),
             selected = tab,

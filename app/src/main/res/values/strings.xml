@@ -10,4 +10,5 @@
     <string name="syncing">Syncing your sets</string>
     <string name="channel_session">Active workout</string>
     <string name="channel_alert">Rest timer alerts</string>
+    <string name="channel_alert_quiet">Rest timer alerts (silent)</string>
 </resources>

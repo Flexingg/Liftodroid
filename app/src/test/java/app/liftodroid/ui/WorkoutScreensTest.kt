@@ -5,7 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -28,6 +30,9 @@ import app.liftodroid.data.remote.SetDto
 import app.liftodroid.data.remote.WorkoutDto
 import app.liftodroid.domain.Liftohistory
 import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.RestAlert
+import app.liftodroid.domain.RestPrefs
+import app.liftodroid.domain.RestSource
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.WeightUnit
 import app.liftodroid.domain.historyFor
@@ -35,6 +40,7 @@ import app.liftodroid.ui.settings.SettingsContent
 import app.liftodroid.ui.theme.FlowTheme
 import app.liftodroid.ui.theme.LocalShowExerciseImages
 import app.liftodroid.ui.workout.ActiveSetFlowCard
+import app.liftodroid.ui.workout.AddKind
 import app.liftodroid.ui.workout.ExerciseHistorySheet
 import app.liftodroid.ui.workout.SetDraft
 import app.liftodroid.ui.workout.SetFlowEvent
@@ -126,11 +132,11 @@ class WorkoutScreensTest {
                 SettingsContent(images, transparency, UnitPref.AUTO, {}, { images = it }, { transparency = it }, {}, 80.dp)
             }
         }
-        compose.onNodeWithText("Exercise images").performClick()
-        compose.onNodeWithText("Reduce transparency").performClick()
+        compose.onNodeWithText("Exercise images").performScrollTo().performClick()
+        compose.onNodeWithText("Reduce transparency").performScrollTo().performClick()
         assertEquals(false, images)
         assertEquals(true, transparency)
-        compose.onNodeWithText("Disconnect").performClick()
+        compose.onNodeWithText("Disconnect").performScrollTo().performClick()
         compose.onNodeWithText("Disconnect from Liftosaur?").assertIsDisplayed()
     }
 
@@ -265,5 +271,67 @@ class WorkoutScreensTest {
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Exercise 12, 0 of 2 sets done", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun addButtonsAskForTheRightExerciseAndKind() {
+        val asked = mutableListOf<Pair<Int, AddKind>>()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}, onAdd = { i, k -> asked += i to k }))
+            }
+        }
+        compose.onNodeWithContentDescription("Add a set to Squat").performClick()
+        compose.onNodeWithContentDescription("Add a warm-up set to Squat").performClick()
+        assertEquals(listOf(0 to AddKind.SET, 0 to AddKind.WARMUP), asked)
+    }
+
+    @Test fun restSettingsReportTheirChoices() {
+        var rest = RestPrefs()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(true, false, UnitPref.AUTO, {}, {}, {}, {}, 80.dp, rest = rest, onRest = { rest = it })
+            }
+        }
+        compose.onNodeWithText("Always mine").performScrollTo().performClick()
+        assertEquals(RestSource.CUSTOM, rest.source)
+        compose.onNodeWithText("3:00").performScrollTo().performClick()
+        assertEquals(180, rest.defaultSec)
+        compose.onNodeWithText("Vibrate").performScrollTo().performClick()
+        assertEquals(RestAlert.VIBRATE, rest.alert)
+    }
+
+    @Test fun withAutoStartOffTheReadyCardOffersStartRest() {
+        val events = mutableListOf<SetFlowEvent>()
+        val t = lbTarget()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) { ActiveSetFlowCard(SetFlowState.Ready(t), null, { events += it }, manualRest = true) }
+        }
+        compose.onNodeWithContentDescription("Start rest").performClick()
+        assertEquals(listOf<SetFlowEvent>(SetFlowEvent.StartRest), events)
+    }
+
+    private val recordsUi = app.liftodroid.ui.insights.InsightsUi(
+        loading = false,
+        records = listOf(
+            Liftohistory.parse(1, "2026-01-05T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 100kg\n}"),
+            Liftohistory.parse(2, "2026-01-12T10:00:00Z / dayName: \"A2\" / exercises: {\n  Squat, Barbell / 3x5 105kg\n}"),
+        ),
+        unit = WeightUnit.KG,
+    )
+
+    @Test fun recordsTabListsBeatenRecordsAndBestsOpenTheirHistory() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { app.liftodroid.ui.insights.RecordsContent(recordsUi, 80.dp, today = java.time.LocalDate.parse("2026-01-20")) } }
+        compose.onNodeWithText("5 reps at 105 kg").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Squat: best estimated 1RM", substring = true))
+        compose.onNodeWithContentDescription("Squat: best estimated 1RM", substring = true).performClick()
+        compose.onNodeWithText("BEST E1RM").assertExists() // the exercise history sheet
+    }
+
+    @Test fun calendarShowsTheWorkoutForATappedDay() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { app.liftodroid.ui.insights.RecordsContent(recordsUi, 80.dp, today = java.time.LocalDate.parse("2026-01-20")) } }
+        compose.onNodeWithText("Calendar").performClick()
+        compose.onNodeWithContentDescription("12, trained").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("A2"))
+        compose.onNodeWithText("A2").assertExists()
     }
 }
