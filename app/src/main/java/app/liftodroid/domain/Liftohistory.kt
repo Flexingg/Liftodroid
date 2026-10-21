@@ -104,7 +104,15 @@ object Liftohistory {
             parseExercise(line)?.let { exercises += it.copy(note = pendingNote) }
             pendingNote = null
         }
+        // A record's id IS its start time (ms). Real records often carry no date we can read, so use it.
+        date = date ?: dateFromId(id)
         return HistoryRecord(id, date, program, dayName, duration, noteLines.joinToString("\n").ifEmpty { null }, exercises, raw = text)
+    }
+
+    internal fun dateFromId(id: Long): Instant? = when {
+        id > 100_000_000_000L -> Instant.ofEpochMilli(id)
+        id > 1_000_000_000L -> Instant.ofEpochSecond(id)
+        else -> null
     }
 
     private fun looksLikeHeader(line: String): Boolean {

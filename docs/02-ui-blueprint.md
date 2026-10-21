@@ -14,7 +14,7 @@ branding, and tunes it for one hostile environment: **a gym floor**.
 | Glass on floating chrome | Glass costs legibility and battery | Glass only on chrome (top bar, island, pills, steppers). **Content and the set card are near-opaque cards.** |
 | Dark: true-black base | 60–90 minute sessions | OLED black is the dark default |
 | Glow = state | A glance from across the rack | Card contour glow: **accent** = lift, **rest-blue** = rest, **gold** = PR, **green** = done. State reads by colour *and* by text and shape. |
-| Primary nav: floating island | No tab should be one mis-tap away mid-set | The island is **hidden during a workout**. A live workout owns the whole screen. |
+| Primary nav: floating island | Mid-workout you still want History and Progress, but a mis-tap must not cost a set | The island stays, and the live workout is its first tab ("Workout"). It hides while the keyboard is up. The workout lives in Room and the view model, so switching tabs loses nothing. |
 
 ## Layers (never more than three)
 

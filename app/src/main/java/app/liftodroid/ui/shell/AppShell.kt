@@ -8,6 +8,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,10 +19,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -40,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,11 +66,12 @@ import app.liftodroid.ui.workout.WorkoutScreen
 import app.liftodroid.ui.workout.WorkoutViewModel
 import kotlinx.coroutines.launch
 
-private enum class Root { Onboarding, Tabs, Workout }
+private enum class Root { Onboarding, Tabs }
 
 /**
- * Root. A live workout takes the whole screen (no tabs, no island: nothing to mis-tap mid-set).
- * Entering or leaving it is a container morph (scale + fade on spring.morph), not a navigation push.
+ * Root. A live workout is the first tab: it replaces "Up next" while it runs, so you can still browse History,
+ * Progress and Settings mid-workout and come back to exactly where you were. The workout state lives in Room
+ * and the view model, so nothing is lost by switching tabs.
  */
 @Composable
 fun AppShell(app: AppContainer) {
@@ -87,7 +93,6 @@ fun AppShell(app: AppContainer) {
     val root = when {
         prefs == null -> null
         prefs?.hasApiKey != true -> Root.Onboarding
-        active != null && active?.finishing != true -> Root.Workout
         else -> Root.Tabs
     } ?: return
 
@@ -110,14 +115,13 @@ fun AppShell(app: AppContainer) {
     ) { r ->
         when (r) {
             Root.Onboarding -> ApiKeyScreen(app)
-            Root.Workout -> WorkoutScreen(viewModel { WorkoutViewModel(app) })
-            Root.Tabs -> Tabs(app)
+            Root.Tabs -> Tabs(app, workoutLive = active != null && active?.finishing != true)
         }
     }
 }
 
 @Composable
-private fun Tabs(app: AppContainer) {
+private fun Tabs(app: AppContainer, workoutLive: Boolean) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val dashboard = viewModel { DashboardViewModel(app) }
     val insights = viewModel { InsightsViewModel(app) }
@@ -125,19 +129,26 @@ private fun Tabs(app: AppContainer) {
     // Back from a workout: the server just advanced the program, so Up Next must refetch.
     LaunchedEffect(Unit) { dashboard.refresh() }
 
+    // The keyboard (typing a weight) owns the bottom of the screen; the island gets out of its way.
+    val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // A workout starting (or being resumed from the phone) brings you to it.
+    LaunchedEffect(workoutLive) { if (workoutLive) tab = 0 }
+
     val motion = Flow.motion
     Box(Modifier.fillMaxSize().background(Flow.colors.bgBase)) {
         AnimatedContent(tab, transitionSpec = { fadeIn(motion.gentle()) togetherWith fadeOut(motion.gentle()) }, label = "tab") { t ->
             when (t) {
-                0 -> DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
+                0 -> if (workoutLive) WorkoutScreen(viewModel { WorkoutViewModel(app) }, bottomInset = islandSpace)
+                     else DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
                 1 -> HistoryScreen(insights, islandSpace)
                 2 -> ProgressScreen(insights, islandSpace)
                 else -> SettingsScreen(app, islandSpace)
             }
         }
-        FloatingIsland(
+        if (!imeUp) FloatingIsland(
             tabs = listOf(
-                IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
+                if (workoutLive) IslandTab("Workout", Icons.Outlined.FitnessCenter, Icons.Rounded.FitnessCenter)
+                else IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
                 IslandTab("History", Icons.Outlined.History, Icons.Rounded.History),
                 IslandTab("Progress", Icons.Outlined.Insights, Icons.Rounded.Insights),
                 IslandTab("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),

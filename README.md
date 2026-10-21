@@ -58,10 +58,16 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
 ## Using it
 
 * **Up next**: start the day's workout in one tap; switch gym from the chip in the corner.
-* **During a workout**: the exercise list is up top, the set card is in your thumb zone. Tap an exercise's name, or the
-  history button on the set card, to see that lift's past sessions, estimated 1RM and volume trends, and rep records.
+* **During a workout**: the exercise you're on is expanded and the rest are compact rows (tap one to open it). Tap an
+  exercise picture to see it full screen. The set card sits in your thumb zone: tap a weight or rep count to type it, or
+  use the up/down buttons. The History button on an exercise shows its past sessions, estimated 1RM and volume trends,
+  and rep records. The nav bar stays available, so you can look at History, Progress or Settings mid-workout and come
+  back to the "Workout" tab.
+* **Finishing**: "Finish" (top of the list, or the flag on the set card) works any time. Sets you didn't log are
+  skipped, and you can add notes. Liftosaur runs your progression on what you did.
 * **History / Progress**: every past workout with its sets, and per-exercise charts.
-* **Settings**: show or hide exercise pictures, reduce transparency (solid backgrounds), disconnect your API key.
+* **Settings**: weight units (Auto follows your program; or force kg or lb), exercise pictures on/off, reduce
+  transparency, disconnect your API key.
 
 ## Download & releases
 
@@ -79,11 +85,15 @@ or run **Actions → Release → Run workflow** and enter a version (it creates 
 `release.yml` then runs the tests, builds the APK with the version taken from the tag, and creates the
 GitHub release with the APK attached.
 
-**Signing.** Without secrets the release APK is debug-signed: it installs fine, but a later
-release-signed build can't update it in place (uninstall first). For proper signing, add these
-repository secrets and the workflow switches to a minified release build automatically:
-`KEYSTORE_BASE64` (`base64 -w0 release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
-The minified build hasn't been tested on a device yet, so try it before relying on it.
+**Updating.** Every release is signed with the same key (`keystore/liftodroid.jks`), so a newer APK installs
+over the old one and keeps your data. Android refuses an update signed with a *different* key, which is why installs
+from before this was set up (v1.1.0 and earlier) had to be uninstalled once.
+
+**About that key.** It is committed to the repo with a known password, which is fine for a private repo you sideload
+from, and wrong for a public one: anyone with the key could publish an APK that installs as an "update" to yours. If
+the repo ever goes public, generate a new keystore, store it as the secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+`KEY_ALIAS`, `KEY_PASSWORD` (the workflow then builds a minified, release-signed APK), and tell people to reinstall once.
+The minified build hasn't been tested on a device yet.
 
 ## Status
 

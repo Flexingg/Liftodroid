@@ -3,8 +3,14 @@ package app.liftodroid.ui.workout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,7 +23,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -25,17 +32,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,11 +63,14 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.data.DrainResult
 import app.liftodroid.domain.Weight
 import app.liftodroid.ui.components.ExerciseImage
+import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.components.FlowButtonStyle
 import app.liftodroid.ui.components.FlowTonalIconButton
 import app.liftodroid.ui.components.exerciseImageUrl
 import app.liftodroid.ui.components.flowCard
@@ -64,6 +78,7 @@ import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
+import app.liftodroid.ui.theme.FlowTargets
 import app.liftodroid.ui.theme.LocalHazeState
 import app.liftodroid.ui.theme.LocalShowExerciseImages
 import dev.chrisbanes.haze.haze
@@ -77,15 +92,18 @@ class WorkoutActions(
     val onOpenHistory: (ExerciseRef) -> Unit,
     val onKeepRemote: () -> Unit,
     val onReplaceRemote: () -> Unit,
+    /** Finish now, with optional notes, whether or not every set was logged. */
+    val onFinish: (String?) -> Unit,
 )
 
 @Composable
-fun WorkoutScreen(vm: WorkoutViewModel) {
+fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
     WorkoutContent(
         ui,
-        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote),
+        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish),
+        bottomInset,
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
 }
@@ -98,11 +116,13 @@ fun WorkoutScreen(vm: WorkoutViewModel) {
  * Nothing inside the list may be glass: Haze throws if a blurred element is a descendant of its source.
  */
 @Composable
-fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions) {
+fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.dp) {
     val active = ui.active ?: return
     val c = Flow.colors
     var cardHeight by remember { mutableStateOf(0) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var confirmFinish by remember { mutableStateOf(false) }
+    val userOpen = remember { mutableStateMapOf<String, Boolean>() }
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val currentSetId = (ui.flow as? SetFlowState.Ready)?.target?.setId ?: (ui.flow as? SetFlowState.Resting)?.next?.setId
@@ -117,12 +137,19 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions) {
             verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
         ) {
             item(key = "header") {
-                WorkoutHeader(active.workout.dayName, active.workout.programName, active.workout.startTime, active.queuedWrites, active.startConfirmed, ui.sync) { confirmDiscard = true }
+                WorkoutHeader(
+                    active.workout.dayName, active.workout.programName, active.workout.startTime, active.queuedWrites, active.startConfirmed, ui.sync,
+                    onFinish = { confirmFinish = true }, onDiscard = { confirmDiscard = true },
+                )
             }
-            val groups = ui.targets.groupBy { it.entryId to it.exerciseName }.values.toList()
+            val groups = ui.targets.groupBy { it.entryIndex }.values.toList()
             // Keyed by the first set's id: entryId is not unique within a workout, and a duplicate key crashes.
             items(groups, key = { it.first().setId }) { sets ->
-                ExerciseCard(sets, currentSetId, actions.onFocus, actions.onUndo, actions.onOpenHistory)
+                val key = sets.first().setId
+                val isCurrent = sets.any { it.setId == currentSetId }
+                // The exercise you're on is open by default; tapping any row overrides that either way.
+                val open = userOpen[key] ?: isCurrent
+                ExerciseCard(sets, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory)
             }
         }
 
@@ -134,17 +161,33 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions) {
                 .background(Brush.verticalGradient(listOf(c.bgBase.copy(alpha = 0.92f), Color.Transparent))),
         )
 
-        // Thumb zone.
+        // Thumb zone. Sits above the floating nav island, or above the keyboard while typing a weight.
+        val imePx = WindowInsets.ime.getBottom(density)
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val lift = when {
+            imePx > 0 -> with(density) { imePx.toDp() }
+            bottomInset > 0.dp -> bottomInset
+            else -> navBottom
+        }
         ui.flow?.let { flow ->
             ActiveSetFlowCard(
                 state = flow,
                 profile = (flow as? SetFlowState.Logging)?.target?.equipment?.let { ui.profiles[it] },
-                onEvent = actions.onEvent,
+                onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(FlowSpace.s12)
+                    .padding(start = FlowSpace.s12, end = FlowSpace.s12, top = FlowSpace.s12, bottom = lift + FlowSpace.s8)
                     .onSizeChanged { cardHeight = it.height },
+            )
+        }
+
+        if (confirmFinish) {
+            val work = ui.targets.filterNot { it.isWarmup }
+            FinishPanel(
+                logged = work.count { it.completed != null }, total = work.size,
+                onConfirm = { notes -> confirmFinish = false; actions.onFinish(notes) },
+                onDiscard = { confirmFinish = false; confirmDiscard = true },
+                onDismiss = { confirmFinish = false },
             )
         }
     }
@@ -173,7 +216,10 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions) {
 
 /** One line: "A1 · GZCLP · 23m", sync state, discard. Part of the list, so it scrolls out of the way. */
 @Composable
-private fun WorkoutHeader(dayName: String?, program: String?, startTime: Long, queued: Int, startConfirmed: Boolean, sync: DrainResult, onDiscard: () -> Unit) {
+private fun WorkoutHeader(
+    dayName: String?, program: String?, startTime: Long, queued: Int, startConfirmed: Boolean, sync: DrainResult,
+    onFinish: () -> Unit, onDiscard: () -> Unit,
+) {
     val c = Flow.colors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -185,15 +231,23 @@ private fun WorkoutHeader(dayName: String?, program: String?, startTime: Long, q
         )
         SyncPill(queued, startConfirmed, sync)
         Spacer(Modifier.width(FlowSpace.s8))
+        FlowButton("Finish", onFinish, style = FlowButtonStyle.Tonal, height = 40.dp, color = c.success)
+        Spacer(Modifier.width(FlowSpace.s8))
         FlowTonalIconButton(Icons.Rounded.Delete, "Discard workout", onDiscard, size = 40.dp)
     }
 }
 
+/**
+ * Collapsed: one 56 dp row (picture, name, "2/4" progress, top set). Expanded (the exercise you're on, or any you
+ * tapped open): the full set chips. Opening one never closes another, so you can keep an eye on two lifts.
+ */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ExerciseCard(
     sets: List<SetTarget>,
     currentSetId: String?,
+    open: Boolean,
+    onToggle: () -> Unit,
     onFocus: (String) -> Unit,
     onUndo: (SetTarget) -> Unit,
     onOpenHistory: (ExerciseRef) -> Unit,
@@ -201,44 +255,72 @@ private fun ExerciseCard(
     val c = Flow.colors
     val first = sets.first()
     val isCurrent = sets.any { it.setId == currentSetId }
-    Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = if (isCurrent) c.accent.copy(alpha = 0.6f) else Color.Unspecified).padding(FlowSpace.s16)) {
-        // The whole title row opens the exercise's history: past sessions, e1RM, records.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .flowPressable(small = true) { onOpenHistory(ExerciseRef(first.exerciseName, first.equipment, first.imageUrl)) }
-                .semantics { contentDescription = "${first.exerciseName}. Open exercise history" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ExerciseImage(first.imageUrl, size = 44.dp)
+    val doneCount = sets.count { it.completed != null }
+    val allDone = doneCount == sets.size
+    val workSets = sets.filterNot { it.isWarmup }
+    val top = workSets.mapNotNull { (Weight.parse(it.completed?.weight) ?: it.weight) }.maxOrNull()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .flowCard(FlowRadius.card, glow = if (isCurrent) c.accent.copy(alpha = 0.6f) else Color.Unspecified)
+            .animateContentSize(Flow.motion.morph())
+            .padding(horizontal = FlowSpace.s16, vertical = if (open) FlowSpace.s16 else FlowSpace.s8),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
+            // Tapping the picture opens it full screen (handled inside ExerciseImage); the rest of the row toggles.
+            ExerciseImage(first.imageUrl, size = if (open) 44.dp else 36.dp, contentDescription = first.exerciseName)
             if (exerciseImageUrl(first.imageUrl) != null && LocalShowExerciseImages.current) Spacer(Modifier.width(12.dp))
-            Text(first.exerciseName, style = Flow.type.headline, color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
-        }
-        Spacer(Modifier.height(FlowSpace.s12))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-            sets.forEach { s ->
-                val done = s.completed != null
-                val selected = s.setId == currentSetId
-                val bg by animateColorAsState(
-                    when {
-                        done -> c.success.copy(alpha = 0.18f)
-                        selected -> c.accent
-                        else -> c.accent.copy(alpha = 0.08f)
-                    }, Flow.motion.gentle(), label = "chip",
+            Row(
+                Modifier
+                    .weight(1f)
+                    .flowPressable(small = true, onClick = onToggle)
+                    .semantics { contentDescription = "${first.exerciseName}, $doneCount of ${sets.size} sets done. ${if (open) "Collapse" else "Expand"}" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(first.exerciseName, style = if (open) Flow.type.headline else Flow.type.bodyLg, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!open) {
+                        Text(
+                            listOfNotNull(top?.takeIf { it.value > 0 }?.display(), workSets.firstOrNull()?.repsLabel?.let { "× $it" }).joinToString(" "),
+                            style = Flow.type.caption, color = c.textSecondary, maxLines = 1,
+                        )
+                    }
+                }
+                Text(
+                    if (allDone) "✓ $doneCount/${sets.size}" else "$doneCount/${sets.size}",
+                    style = Flow.type.label, color = if (allDone) c.success else c.textSecondary,
                 )
-                val fg = when { done -> c.success; selected -> c.onAccent; else -> c.textPrimary }
-                val reps = s.completed?.reps?.toString() ?: s.repsLabel
-                val w = (Weight.parse(s.completed?.weight) ?: s.weight)?.let { Weight.formatNumber(it.value) }
-                Box(
-                    Modifier
-                        .clip(FlowRadius.pill)
-                        .background(bg)
-                        .combinedClickable(onClick = { if (!done) onFocus(s.setId) }, onLongClick = { if (done) onUndo(s) })
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .semantics { contentDescription = "${if (s.isWarmup) "Warm-up" else "Set"} ${s.number}, $reps reps${w?.let { " at $it" } ?: ""}${if (done) ", done. Long-press to undo" else ""}" },
-                ) {
-                    Text(listOfNotNull(w, reps).joinToString(" × "), style = Flow.type.label, color = if (s.rewritePending) c.warning else fg)
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = c.textTertiary)
+            }
+            Spacer(Modifier.width(4.dp))
+            FlowTonalIconButton(Icons.Rounded.History, "${first.exerciseName} history", { onOpenHistory(ExerciseRef(first.exerciseName, first.equipment, first.imageUrl)) }, size = 40.dp)
+        }
+        if (open) {
+            Spacer(Modifier.height(FlowSpace.s12))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                sets.forEach { s ->
+                    val done = s.completed != null
+                    val selected = s.setId == currentSetId
+                    val bg by animateColorAsState(
+                        when {
+                            done -> c.success.copy(alpha = 0.18f)
+                            selected -> c.accent
+                            else -> c.accent.copy(alpha = 0.08f)
+                        }, Flow.motion.gentle(), label = "chip",
+                    )
+                    val fg = when { done -> c.success; selected -> c.onAccent; else -> c.textPrimary }
+                    val reps = s.completed?.reps?.toString() ?: s.repsLabel
+                    val w = (Weight.parse(s.completed?.weight) ?: s.weight)?.let { Weight.formatNumber(it.value) }
+                    Box(
+                        Modifier
+                            .clip(FlowRadius.pill)
+                            .background(bg)
+                            .combinedClickable(onClick = { if (!done) onFocus(s.setId) }, onLongClick = { if (done) onUndo(s) })
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .semantics { contentDescription = "${if (s.isWarmup) "Warm-up" else "Set"} ${s.number}, $reps reps${w?.let { " at $it" } ?: ""}${if (done) ", done. Long-press to undo" else ""}" },
+                    ) {
+                        Text(listOfNotNull(w, reps).joinToString(" × "), style = Flow.type.label, color = if (s.rewritePending) c.warning else fg)
+                    }
                 }
             }
         }
@@ -268,4 +350,62 @@ private fun SyncPill(queued: Int, startConfirmed: Boolean, sync: DrainResult) {
 private fun elapsed(start: Long): String {
     val min = ((System.currentTimeMillis() - start) / 60_000).coerceAtLeast(0)
     return if (min < 60) "${min}m" else "${min / 60}h ${min % 60}m"
+}
+
+/**
+ * Finishing is always allowed: sets you didn't log are simply skipped, and Liftosaur runs progression on what you did.
+ * With nothing logged, the honest options are an empty save or discarding, so say so.
+ *
+ * An in-screen panel rather than a dialog window: the keyboard for the notes field lifts it correctly, and it stays
+ * part of the same composition. Solid (not glass): this is a decision, and it must be readable.
+ */
+@Composable
+private fun FinishPanel(logged: Int, total: Int, onConfirm: (String?) -> Unit, onDiscard: () -> Unit, onDismiss: () -> Unit) {
+    val c = Flow.colors
+    var notes by remember { mutableStateOf("") }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(c.scrim)
+            // pointerInput, not clickable: clickable merges every child into one semantics node, which would hide
+            // the panel's buttons from screen readers.
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .imePadding()
+                .padding(FlowSpace.s24)
+                .fillMaxWidth()
+                // Swallow taps so touching the panel doesn't dismiss it.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .clip(FlowRadius.dialog)
+                .background(c.surfaceSolid)
+                .padding(FlowSpace.s24),
+            verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
+        ) {
+            Text("Finish workout?", style = Flow.type.titleMd, color = c.textPrimary)
+            Text(
+                when {
+                    logged == 0 -> "You haven't logged any sets. Discarding throws this session away; finishing saves an empty workout."
+                    logged < total -> "$logged of $total sets logged. The rest are skipped, and Liftosaur updates your program from what you did."
+                    else -> "All $total sets logged. Liftosaur will update your program from this session."
+                },
+                style = Flow.type.body, color = c.textSecondary,
+            )
+            OutlinedTextField(
+                value = notes, onValueChange = { notes = it }, label = { Text("Notes (optional)") },
+                modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4,
+            )
+            Spacer(Modifier.height(FlowSpace.s4))
+            FlowButton(
+                if (logged == 0) "Finish anyway" else "Finish", { onConfirm(notes.trim().ifEmpty { null }) },
+                Modifier.fillMaxWidth().testTag("finish-confirm"), color = c.success, height = FlowTargets.primary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                FlowButton("Keep lifting", onDismiss, Modifier.weight(1f), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp)
+                if (logged == 0) FlowButton("Discard", onDiscard, Modifier.weight(1f), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp, color = c.danger)
+            }
+        }
+    }
 }

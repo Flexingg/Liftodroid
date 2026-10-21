@@ -62,6 +62,18 @@ object PlateCalculator {
         return PlateBreakdown(loaded, Weight(bar.value + perSideTotal * sides, unit), target)
     }
 
+    /**
+     * A prescribed weight in another unit, made loadable: 45 lb → 20.41 kg is useless on a bar, so snap to what the
+     * gym can actually load (or, with no equipment info, to a 2.5 kg / 5 lb step). Zero (bodyweight) stays zero.
+     */
+    fun convert(w: Weight, to: WeightUnit, profile: LoadingProfile?): Weight {
+        if (w.unit == to || w.value <= 0.0) return if (w.unit == to) w else Weight(0.0, to)
+        val raw = w.to(to)
+        if (profile != null) return breakdown(raw, profile).achieved
+        val step = if (to == WeightUnit.KG) 2.5 else 5.0
+        return Weight(kotlin.math.round(raw.value / step) * step, to)
+    }
+
     /** Next loadable weight above/below [current], used by the +/- steppers. */
     fun step(current: Weight, profile: LoadingProfile?, rounding: Double, up: Boolean): Weight {
         val delta = if (up) rounding else -rounding

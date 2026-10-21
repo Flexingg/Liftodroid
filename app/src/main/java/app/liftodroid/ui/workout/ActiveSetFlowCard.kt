@@ -16,6 +16,23 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +52,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
@@ -95,6 +113,10 @@ sealed interface SetFlowEvent {
     data object OpenLogging : SetFlowEvent
     data class Reps(val delta: Int, val left: Boolean = false) : SetFlowEvent
     data class WeightStep(val up: Boolean) : SetFlowEvent
+    /** Typed in instead of stepped: exactly what the lifter entered, not snapped to a loadable weight. */
+    data class SetReps(val value: Int, val left: Boolean = false) : SetFlowEvent
+    data class SetWeight(val value: Double) : SetFlowEvent
+    data class SetUserVar(val name: String, val value: Double) : SetFlowEvent
     data class Rpe(val value: Double?) : SetFlowEvent
     data class UserVar(val name: String, val delta: Double) : SetFlowEvent
     data object Save : SetFlowEvent
@@ -106,6 +128,8 @@ sealed interface SetFlowEvent {
     data object Finish : SetFlowEvent
     /** Show past sessions, e1RM and records for the exercise on the card. */
     data object OpenHistory : SetFlowEvent
+    /** Ask to finish the whole workout now, even with sets left. The screen shows the confirmation. */
+    data object RequestFinish : SetFlowEvent
 }
 
 /**
@@ -232,10 +256,14 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
         onMinus = { onEvent(SetFlowEvent.Reps(-1)) },
         onPlus = { onEvent(SetFlowEvent.Reps(+1)) },
         valueModifier = Modifier.shared("reps:${t.setId}", shared),
+        typeIn = TypeIn(d.reps.toString(), decimal = false) { v -> v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetReps(it.toInt())) } },
     )
     if (t.isUnilateral && d.repsLeft != null) {
         Spacer(Modifier.height(FlowSpace.s12))
-        Stepper("Reps · left", d.repsLeft.toString(), { onEvent(SetFlowEvent.Reps(-1, left = true)) }, { onEvent(SetFlowEvent.Reps(+1, left = true)) })
+        Stepper(
+            "Reps · left", d.repsLeft.toString(), { onEvent(SetFlowEvent.Reps(-1, left = true)) }, { onEvent(SetFlowEvent.Reps(+1, left = true)) },
+            typeIn = TypeIn(d.repsLeft.toString(), decimal = false) { v -> v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetReps(it.toInt(), left = true)) } },
+        )
     }
     if (d.weight != null) {
         Spacer(Modifier.height(FlowSpace.s12))
@@ -246,6 +274,9 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
             onPlus = { onEvent(SetFlowEvent.WeightStep(up = true)) },
             valueModifier = Modifier.shared("load:${t.setId}", shared),
             repeatOnHold = true,
+            typeIn = TypeIn(Weight.formatNumber(d.weight.value), decimal = true, suffix = d.weight.unit.suffix) { v ->
+                v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetWeight(it)) }
+            },
         )
         profile?.let { PlateCalculator.breakdown(d.weight, it) }?.let { b ->
             Spacer(Modifier.height(FlowSpace.s8))
@@ -255,7 +286,10 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
     }
     t.promptedVars.forEach { name ->
         Spacer(Modifier.height(FlowSpace.s12))
-        Stepper(name, Weight.formatNumber(d.userVars[name] ?: 0.0), { onEvent(SetFlowEvent.UserVar(name, -1.0)) }, { onEvent(SetFlowEvent.UserVar(name, 1.0)) })
+        Stepper(
+            name, Weight.formatNumber(d.userVars[name] ?: 0.0), { onEvent(SetFlowEvent.UserVar(name, -1.0)) }, { onEvent(SetFlowEvent.UserVar(name, 1.0)) },
+            typeIn = TypeIn(Weight.formatNumber(d.userVars[name] ?: 0.0), decimal = true) { v -> v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetUserVar(name, it)) } },
+        )
     }
     if (t.logRpe || d.rpe != null) {
         Spacer(Modifier.height(FlowSpace.s16))
@@ -271,6 +305,9 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
     }
 }
 
+/** What a stepper needs to let the lifter type the value: the plain number to edit, and what to do with the text. */
+private class TypeIn(val text: String, val decimal: Boolean, val suffix: String? = null, val onCommit: (String) -> Unit)
+
 @Composable
 private fun Stepper(
     label: String,
@@ -279,18 +316,74 @@ private fun Stepper(
     onPlus: () -> Unit,
     valueModifier: Modifier = Modifier,
     repeatOnHold: Boolean = false,
+    typeIn: TypeIn? = null,
 ) {
     val c = Flow.colors
+    var editing by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         FlowIconButton(Icons.Rounded.Remove, "Decrease $label", onMinus, onLongPress = if (repeatOnHold) onMinus else null)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label.uppercase(), style = Flow.type.caption, color = c.textSecondary)
-            Text(
-                value, style = Flow.type.display, color = c.textPrimary, textAlign = TextAlign.Center,
-                modifier = valueModifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "$label $value" },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label.uppercase(), style = Flow.type.caption, color = c.textSecondary)
+                if (typeIn != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(12.dp))
+                }
+            }
+            if (editing && typeIn != null) {
+                TypeInField(typeIn, label) { editing = false }
+            } else {
+                Text(
+                    value, style = Flow.type.display, color = c.textPrimary, textAlign = TextAlign.Center,
+                    modifier = valueModifier
+                        .then(if (typeIn != null) Modifier.clickable(onClickLabel = "Type $label") { editing = true } else Modifier)
+                        .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "$label $value" },
+                )
+            }
         }
         FlowIconButton(Icons.Rounded.Add, "Increase $label", onPlus, onLongPress = if (repeatOnHold) onPlus else null)
+    }
+}
+
+/** Inline numeric entry: all text selected so typing replaces it, committed on Done or when focus leaves. */
+@Composable
+private fun TypeInField(typeIn: TypeIn, label: String, onClose: () -> Unit) {
+    val c = Flow.colors
+    var field by remember { mutableStateOf(TextFieldValue(typeIn.text, TextRange(0, typeIn.text.length))) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var committed by remember { mutableStateOf(false) }
+    var hadFocus by remember { mutableStateOf(false) }
+    fun commit() {
+        if (committed) return
+        committed = true
+        typeIn.onCommit(field.text.replace(',', '.').trim())
+        onClose()
+    }
+    LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.Center) {
+        BasicTextField(
+            value = field,
+            onValueChange = { field = it },
+            singleLine = true,
+            textStyle = Flow.type.display.copy(color = c.textPrimary, textAlign = TextAlign.Center),
+            cursorBrush = SolidColor(c.accent),
+            keyboardOptions = KeyboardOptions(keyboardType = if (typeIn.decimal) KeyboardType.Decimal else KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { commit() }),
+            modifier = Modifier
+                .width(IntrinsicSize.Min)
+                .defaultMinSize(minWidth = 96.dp)
+                .focusRequester(focus)
+                .onFocusChanged { if (it.isFocused) hadFocus = true else if (hadFocus) commit() }
+                .semantics { contentDescription = "Type $label" },
+            decorationBox = { inner ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    inner()
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(c.accent))
+                }
+            },
+        )
+        typeIn.suffix?.let { Text(" $it", style = Flow.type.titleMd, color = c.textSecondary, modifier = Modifier.padding(bottom = 6.dp)) }
     }
 }
 
@@ -426,6 +519,8 @@ private fun SetHeader(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent)
             )
         }
         FlowTonalIconButton(Icons.Rounded.History, "Exercise history", { onEvent(SetFlowEvent.OpenHistory) })
+        Spacer(Modifier.width(8.dp))
+        FlowTonalIconButton(Icons.Rounded.Flag, "Finish workout early", { onEvent(SetFlowEvent.RequestFinish) }, tint = c.success)
     }
 }
 

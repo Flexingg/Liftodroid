@@ -26,7 +26,9 @@ data class UserPrefs(
     val reduceTransparency: Boolean,
     val units: String,
     val showExerciseImages: Boolean = true,
-)
+) {
+    val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
+}
 
 class SettingsStore(private val context: Context, private val clientVersion: String) {
 
@@ -36,7 +38,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         UserPrefs(
             hasApiKey = it[API_KEY] != null,
             reduceTransparency = it[REDUCE_TRANSPARENCY] ?: false,
-            units = it[UNITS] ?: "kg",
+            units = it[UNITS] ?: "auto",
             showExerciseImages = it[SHOW_IMAGES] ?: true,
         )
     }
@@ -49,7 +51,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
 
     suspend fun setReduceTransparency(on: Boolean) = ds.edit { it[REDUCE_TRANSPARENCY] = on }
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
-    suspend fun setUnits(units: String) = ds.edit { it[UNITS] = units }
+    suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
 
     /** Stable for the life of the installation; the API uses it to attribute writes. */
     suspend fun identity(): ClientIdentity {

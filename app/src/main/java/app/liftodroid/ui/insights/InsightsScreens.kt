@@ -51,6 +51,12 @@ import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.LocalHazeState
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -65,15 +71,27 @@ data class InsightsUi(
 )
 
 class InsightsViewModel(private val app: AppContainer) : ViewModel() {
-    val ui = MutableStateFlow(InsightsUi())
+    private class Loaded(val records: List<HistoryRecord>, val bodyweight: List<Pair<Long, Weight>>)
+
+    private val loaded = MutableStateFlow<Loaded?>(null)
+
+    /** Charts and totals are shown in the Settings unit, or on Auto in whatever unit the history is written in. */
+    val ui: StateFlow<InsightsUi> = combine(loaded, app.settings.prefs.map { it.unitPref }.distinctUntilChanged()) { l, pref ->
+        if (l == null) InsightsUi()
+        else {
+            val unit = pref.resolve(ProgressAnalytics.dominantUnit(l.records) ?: l.bodyweight.lastOrNull()?.second?.unit)
+            InsightsUi(
+                loading = false, records = l.records, exercises = ProgressAnalytics.exerciseLabels(l.records),
+                bodyweight = l.bodyweight.map { (ts, w) -> ProgressPoint(Instant.ofEpochMilli(ts), w.to(unit).value) }, unit = unit,
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, InsightsUi())
 
     init {
         viewModelScope.launch {
-            val unit = app.insights.units()
             val records = runCatching { app.insights.history() }.getOrDefault(emptyList())
             val bw = runCatching { app.insights.bodyweight() }.getOrDefault(emptyList())
-                .map { (ts, w) -> ProgressPoint(Instant.ofEpochMilli(ts), w.to(unit).value) }
-            ui.value = InsightsUi(false, records, ProgressAnalytics.exerciseLabels(records), bw, unit)
+            loaded.value = Loaded(records, bw)
         }
     }
 }

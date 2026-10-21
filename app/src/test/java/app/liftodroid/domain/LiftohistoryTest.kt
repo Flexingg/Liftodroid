@@ -123,3 +123,27 @@ class ExerciseHistoryTest {
         assertEquals("3×5 @ 100 kg, 8+ @ 90 kg RPE 9", sets.describe())
     }
 }
+
+class HistoryDateAndUnitTest {
+    @Test fun `no readable date falls back to the record id (start time in ms)`() {
+        val r = Liftohistory.parse(1_772_359_200_000L, "program: \"X\" / exercises: {\n  Squat / 3x5 100lb\n}")
+        assertEquals(Instant.ofEpochMilli(1_772_359_200_000L), r.date)
+    }
+
+    @Test fun `a readable date wins over the id`() {
+        val r = Liftohistory.parse(1_772_359_200_000L, "2026-01-01T10:00:00Z / exercises: {\n  Squat / 3x5 100lb\n}")
+        assertEquals(Instant.parse("2026-01-01T10:00:00Z"), r.date)
+    }
+
+    @Test fun `tiny ids like the docs example are not mistaken for dates`() {
+        assertEquals(null, Liftohistory.parse(1, "program: \"X\" / exercises: {\n  Squat / 3x5 100lb\n}").date)
+    }
+
+    @Test fun `e1rm and charts keep working for records whose date came from the id`() {
+        val a = Liftohistory.parse(1_772_000_000_000L, "program: \"X\" / exercises: {\n  Squat, Barbell / 3x5 225lb\n}")
+        val b = Liftohistory.parse(1_772_600_000_000L, "program: \"X\" / exercises: {\n  Squat, Barbell / 3x5 235lb\n}")
+        val p = ProgressAnalytics.forExercise(listOf(b, a), "Squat, Barbell", WeightUnit.LB)
+        assertEquals(2, p.e1rm.size)
+        assertEquals(WeightUnit.LB, ProgressAnalytics.dominantUnit(listOf(a, b)))
+    }
+}

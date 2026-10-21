@@ -4,8 +4,11 @@ import app.liftodroid.data.remote.CompletedSet
 import app.liftodroid.data.remote.EntryDto
 import app.liftodroid.data.remote.SetDto
 import app.liftodroid.data.remote.WorkoutDto
+import app.liftodroid.domain.LoadingProfile
+import app.liftodroid.domain.PlateCalculator
 import app.liftodroid.domain.PlateCount
 import app.liftodroid.domain.Weight
+import app.liftodroid.domain.WeightUnit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -38,6 +41,8 @@ data class SetTarget(
     /** An update script may still rewrite this target once queued writes reach the server. */
     val rewritePending: Boolean,
     val imageUrl: String? = null,
+    /** Position of the entry in the workout. entryId is not unique, so cards group by this, never by entryId. */
+    val entryIndex: Int = 0,
 ) {
     val isTimed get() = holdSec != null
     /** Sets the API won't accept without lifter input. Mirrors the `missing_set_input` table. */
@@ -116,10 +121,24 @@ sealed interface SetFlowState {
 
 object SetFlow {
 
-    fun targets(workout: WorkoutDto, rewritePending: Set<String> = emptySet()): List<SetTarget> =
-        workout.entries.flatMap { e ->
-            val warm = e.warmupSets.mapIndexed { i, s -> s.toTarget(e, i + 1, e.warmupSets.size, rewritePending) }
-            val work = e.sets.mapIndexed { i, s -> s.toTarget(e, i + 1, e.sets.size, rewritePending) }
+    /** The unit the workout's own weights are written in: what "Auto" means. */
+    fun observedUnit(workout: WorkoutDto): WeightUnit? =
+        workout.entries.asSequence().flatMap { it.warmupSets.asSequence() + it.sets.asSequence() }
+            .mapNotNull { Weight.parse(it.weight)?.unit }.firstOrNull()
+
+    /**
+     * [unit] = the unit to show and log in. Targets written in another unit are converted and snapped to what the
+     * gym's bar can load ([profileFor] gives that equipment's plates, already in [unit]).
+     */
+    fun targets(
+        workout: WorkoutDto,
+        rewritePending: Set<String> = emptySet(),
+        unit: WeightUnit? = null,
+        profileFor: (String?) -> LoadingProfile? = { null },
+    ): List<SetTarget> =
+        workout.entries.flatMapIndexed { idx, e ->
+            val warm = e.warmupSets.mapIndexed { i, s -> s.toTarget(e, idx, i + 1, e.warmupSets.size, rewritePending, unit, profileFor) }
+            val work = e.sets.mapIndexed { i, s -> s.toTarget(e, idx, i + 1, e.sets.size, rewritePending, unit, profileFor) }
             warm + work
         }
 
@@ -136,8 +155,10 @@ object SetFlow {
         focusSetId: String?,
         lastWasPr: Boolean,
         now: Long,
+        unit: WeightUnit? = null,
+        profileFor: (String?) -> LoadingProfile? = { null },
     ): SetFlowState {
-        val all = targets(workout, rewritePending)
+        val all = targets(workout, rewritePending, unit, profileFor)
         val byId = all.associateBy { it.setId }
         when (phase) {
             is LocalPhase.Logging -> byId[phase.setId]?.let { return SetFlowState.Logging(it, phase.draft) }
@@ -149,7 +170,25 @@ object SetFlow {
         return next?.let { SetFlowState.Ready(it) } ?: SetFlowState.Complete
     }
 
-    private fun SetDto.toTarget(e: EntryDto, number: Int, count: Int, rewrite: Set<String>) = SetTarget(
+    private fun SetDto.toTarget(
+        e: EntryDto, entryIndex: Int, number: Int, count: Int, rewrite: Set<String>, unit: WeightUnit?, profileFor: (String?) -> LoadingProfile?,
+    ): SetTarget {
+        val original = Weight.parse(weight)
+        val profile = profileFor(e.equipment)
+        val shown = if (unit != null && original != null) PlateCalculator.convert(original, unit, profile) else original
+        val converted = shown != null && original != null && shown.unit != original.unit
+        val plates = when {
+            // Server plates are in the server's unit; once converted, recompute them for the unit we show.
+            converted && profile != null -> PlateCalculator.breakdown(shown!!, profile).perSide
+            converted -> emptyList()
+            else -> this.plates.orEmpty().mapNotNull { p -> Weight.parse(p.weight)?.let { PlateCount(it, p.num) } }
+        }
+        return toTargetInternal(e, entryIndex, number, count, rewrite, shown, plates)
+    }
+
+    private fun SetDto.toTargetInternal(
+        e: EntryDto, entryIndex: Int, number: Int, count: Int, rewrite: Set<String>, shownWeight: Weight?, shownPlates: List<PlateCount>,
+    ) = SetTarget(
         entryId = e.entryId,
         exerciseName = e.name,
         exerciseKey = listOfNotNull(e.exerciseId, e.equipment).joinToString("_"),
@@ -161,9 +200,9 @@ object SetFlow {
         reps = reps,
         minReps = minReps,
         isAmrap = isAmrap,
-        weight = Weight.parse(weight),
+        weight = shownWeight,
         originalWeight = originalWeight,
-        plates = plates.orEmpty().mapNotNull { p -> Weight.parse(p.weight)?.let { PlateCount(it, p.num) } },
+        plates = shownPlates,
         targetRpe = rpe,
         logRpe = logRpe,
         askWeight = askWeight,
@@ -176,5 +215,6 @@ object SetFlow {
         completed = completed,
         rewritePending = setId in rewrite,
         imageUrl = e.imageUrl,
+        entryIndex = entryIndex,
     )
 }

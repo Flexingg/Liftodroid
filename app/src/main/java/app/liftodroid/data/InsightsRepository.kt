@@ -58,14 +58,12 @@ class InsightsRepository(
         cache.put(CacheEntity("gyms", "", 0)) // invalidate
     }
 
-    suspend fun loadingProfiles(gymId: String, unit: WeightUnit): Map<String, LoadingProfile> =
+    /** Raw equipment for a gym, keyed by id. A [LoadingProfile] is built per unit at the point of use. */
+    suspend fun equipment(gymId: String): Map<String, EquipmentDto> =
         cached("equipment_$gymId", ListSerializer(EquipmentDto.serializer())) { api.equipment(gymId) }
             .orEmpty()
             .filterNot { it.isDeleted }
-            .associate { it.id to it.toProfile(unit) }
-
-    suspend fun units(): WeightUnit =
-        runCatching { api.settings()?.units }.getOrNull()?.let(WeightUnit::fromSuffix) ?: WeightUnit.KG
+            .associateBy { it.id }
 
     private suspend fun <T> cached(key: String, serializer: KSerializer<T>, fetch: suspend () -> T): T? = try {
         fetch().also { cache.put(CacheEntity(key, LiftoJson.encodeToString(serializer, it), now())) }

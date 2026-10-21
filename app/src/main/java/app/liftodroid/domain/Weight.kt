@@ -12,6 +12,25 @@ enum class WeightUnit(val suffix: String) {
 }
 
 /**
+ * Settings → Units. AUTO follows whatever unit the data itself is in (a program written in lb shows lb), which is
+ * right for almost everyone. KG / LB force one unit everywhere: targets are converted and snapped to real plates.
+ */
+enum class UnitPref(val key: String) {
+    AUTO("auto"), KG("kg"), LB("lb");
+
+    /** [observed] = the unit found in the workout / history being shown, if any. */
+    fun resolve(observed: WeightUnit?): WeightUnit = when (this) {
+        KG -> WeightUnit.KG
+        LB -> WeightUnit.LB
+        AUTO -> observed ?: WeightUnit.KG
+    }
+
+    companion object {
+        fun fromKey(key: String?): UnitPref = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+/**
  * A weight as the Liftosaur API speaks it: a number glued to a unit suffix ("100kg", "185lb").
  * Percentages like "80%" (the `originalWeight` display field) are not weights and fail to parse.
  */

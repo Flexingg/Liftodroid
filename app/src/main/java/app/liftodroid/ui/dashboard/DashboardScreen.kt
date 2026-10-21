@@ -40,7 +40,10 @@ import app.liftodroid.AppContainer
 import app.liftodroid.data.remote.FinishedWorkoutDto
 import app.liftodroid.data.remote.GymsPayload
 import app.liftodroid.data.remote.WorkoutDto
+import app.liftodroid.domain.PlateCalculator
+import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.Weight
+import app.liftodroid.ui.workout.SetFlow
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.Glass
 import app.liftodroid.ui.components.flowCard
@@ -53,6 +56,9 @@ import app.liftodroid.ui.theme.FlowTargets
 import app.liftodroid.ui.theme.LocalHazeState
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -65,6 +71,8 @@ data class DashboardUi(
 )
 
 class DashboardViewModel(private val app: AppContainer) : ViewModel() {
+    val unitPref = app.settings.prefs.map { it.unitPref }.distinctUntilChanged()
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, UnitPref.AUTO)
     val ui = MutableStateFlow(DashboardUi(next = null))
 
     init { refresh() }
@@ -99,12 +107,16 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
 @Composable
 fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    DashboardContent(ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset)
+    val pref by vm.unitPref.collectAsStateWithLifecycle()
+    DashboardContent(ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset, unitPref = pref)
 }
 
 /** Stateless Up Next, so it can be rendered (and drawn) in tests without a ViewModel. */
 @Composable
-fun DashboardContent(ui: DashboardUi, onStart: () -> Unit, onSwitchGym: (String) -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
+fun DashboardContent(
+    ui: DashboardUi, onStart: () -> Unit, onSwitchGym: (String) -> Unit, bottomInset: androidx.compose.ui.unit.Dp,
+    unitPref: UnitPref = UnitPref.AUTO,
+) {
     val c = Flow.colors
     var gymSheet by remember { mutableStateOf(false) }
 
@@ -143,7 +155,8 @@ fun DashboardContent(ui: DashboardUi, onStart: () -> Unit, onSwitchGym: (String)
                     Spacer(Modifier.height(FlowSpace.s16))
                     next.entries.forEach { e ->
                         val work = e.sets.filterNot { it.isWarmup }
-                        val top = work.mapNotNull { Weight.parse(it.weight) }.maxOrNull()
+                        val shownUnit = unitPref.resolve(SetFlow.observedUnit(next))
+                        val top = work.mapNotNull { Weight.parse(it.weight) }.maxOrNull()?.let { PlateCalculator.convert(it, shownUnit, null) }
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.FitnessCenter, null, tint = c.textTertiary, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.size(12.dp))

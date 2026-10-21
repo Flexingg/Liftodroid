@@ -37,8 +37,9 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
-      # With signing secrets set, ship a minified, release-signed APK. Without them, ship the
-      # debug-signed APK, which installs fine for sideloading but can't update a release-signed install.
+      # With signing secrets set, ship a minified, release-signed APK. Without them, ship the debug build, which is
+      # signed with the fixed key in keystore/ (see app/build.gradle.kts), so every release updates the previous one
+      # in place. Don't switch to secrets after people have installed: a different key can't update the old one.
       - name: Build APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

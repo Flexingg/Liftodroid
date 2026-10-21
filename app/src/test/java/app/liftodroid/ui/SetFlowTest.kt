@@ -46,4 +46,32 @@ class SetFlowTest {
         val b = SetFlowState.Logging(t, SetDraft.from(t).copy(reps = 9))
         assertEquals(a.phaseKey, b.phaseKey)
     }
+
+    private fun lbWorkout(weight: String) = WorkoutDto(
+        startTime = 1,
+        entries = listOf(EntryDto("squat", "squat", "barbell", "Squat", sets = listOf(SetDto(setId = "a", index = 0, reps = 5, weight = weight, timer = 120)))),
+    )
+
+    private val kgBar = app.liftodroid.domain.LoadingProfile(
+        app.liftodroid.domain.Weight(20.0, app.liftodroid.domain.WeightUnit.KG), 2,
+        listOf(25.0, 20.0, 10.0, 5.0, 2.5, 1.25).map { app.liftodroid.domain.PlateCount(app.liftodroid.domain.Weight(it, app.liftodroid.domain.WeightUnit.KG), 8) },
+    )
+
+    @Test fun `auto unit comes from the workout itself`() {
+        assertEquals(app.liftodroid.domain.WeightUnit.LB, SetFlow.observedUnit(lbWorkout("135lb")))
+        assertEquals(app.liftodroid.domain.WeightUnit.KG, SetFlow.observedUnit(lbWorkout("60kg")))
+    }
+
+    @Test fun `a pounds workout shown in pounds is untouched`() {
+        val t = SetFlow.targets(lbWorkout("135lb"), unit = app.liftodroid.domain.WeightUnit.LB).single()
+        assertEquals(135.0, t.weight!!.value, 0.0)
+        assertEquals(app.liftodroid.domain.WeightUnit.LB, t.weight!!.unit)
+    }
+
+    @Test fun `forcing kilograms converts the target to a loadable kg weight with matching plates`() {
+        val t = SetFlow.targets(lbWorkout("135lb"), unit = app.liftodroid.domain.WeightUnit.KG, profileFor = { kgBar }).single()
+        assertEquals(app.liftodroid.domain.WeightUnit.KG, t.weight!!.unit)
+        assertEquals(60.0, t.weight!!.value, 0.0)
+        assertEquals(listOf(20.0), t.plates.map { it.weight.value }) // 60 kg = 20 bar + 20 kg a side
+    }
 }

@@ -21,6 +21,19 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"https://www.liftosaur.com/api/v1/\"")
     }
 
+    signingConfigs {
+        // One fixed key for every build, local or CI. Android only installs an update over an existing app when
+        // both are signed with the same key; the default debug key is generated per machine, so each CI release
+        // used to carry a different signature and could only be installed after uninstalling. This key is for
+        // sideloading from a private repo. For anything public, replace it with a secret keystore (see README).
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/liftodroid.jks")
+            storePassword = "liftodroid"
+            keyAlias = "liftodroid"
+            keyPassword = "liftodroid"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

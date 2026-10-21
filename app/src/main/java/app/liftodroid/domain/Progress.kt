@@ -17,6 +17,12 @@ data class ExerciseProgress(
 
 object ProgressAnalytics {
 
+    /** The unit most of the logged weights are in; what "Auto" should display history and charts in. */
+    fun dominantUnit(records: List<HistoryRecord>): WeightUnit? =
+        records.asSequence().flatMap { r -> r.exercises.asSequence().flatMap { it.sets.asSequence() + it.warmups.asSequence() } }
+            .mapNotNull { it.weight?.takeIf { w -> w.value > 0 }?.unit }
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+
     /** All exercises seen in [records], most-trained first. */
     fun exerciseLabels(records: List<HistoryRecord>): List<String> =
         records.flatMap { r -> r.exercises.filter { it.sets.isNotEmpty() }.map { it.label } }

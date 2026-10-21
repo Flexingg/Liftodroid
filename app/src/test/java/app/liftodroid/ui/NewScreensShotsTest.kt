@@ -2,7 +2,17 @@ package app.liftodroid.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +27,7 @@ import app.liftodroid.data.remote.WorkoutDto
 import app.liftodroid.domain.HistoryRecord
 import app.liftodroid.domain.Liftohistory
 import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.WeightUnit
 import app.liftodroid.domain.historyFor
 import app.liftodroid.ui.insights.HistoryContent
@@ -65,7 +76,7 @@ class NewScreensShotsTest {
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
                 CompositionLocalProvider(LocalShowExerciseImages provides false) {
-                    WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}))
+                    WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}))
                 }
             }
         }
@@ -73,7 +84,7 @@ class NewScreensShotsTest {
     }
 
     @Test fun settings() {
-        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { SettingsContent(true, false, {}, {}, {}, 80.dp) } }
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { SettingsContent(true, false, UnitPref.LB, {}, {}, {}, {}, 80.dp) } }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings.png")
     }
 
@@ -103,5 +114,30 @@ class NewScreensShotsTest {
             }
         }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/exercise-sheet.png")
+    }
+
+    @Test fun workoutWithIsland() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    Box(Modifier.fillMaxSize()) {
+                        WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}), bottomInset = 104.dp)
+                        app.liftodroid.ui.shell.FloatingIsland(
+                            listOf(
+                                app.liftodroid.ui.shell.IslandTab("Workout", androidx.compose.material.icons.Icons.Outlined.FitnessCenter, androidx.compose.material.icons.Icons.Rounded.FitnessCenter),
+                                app.liftodroid.ui.shell.IslandTab("History", androidx.compose.material.icons.Icons.Outlined.History, androidx.compose.material.icons.Icons.Rounded.History),
+                                app.liftodroid.ui.shell.IslandTab("Progress", androidx.compose.material.icons.Icons.Outlined.Insights, androidx.compose.material.icons.Icons.Rounded.Insights),
+                                app.liftodroid.ui.shell.IslandTab("Settings", androidx.compose.material.icons.Icons.Outlined.Settings, androidx.compose.material.icons.Icons.Rounded.Settings),
+                            ),
+                            selected = 0, onSelect = {},
+                            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/workout-with-island.png")
     }
 }

@@ -6,10 +6,16 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import app.liftodroid.data.ActiveWorkout
@@ -20,12 +26,17 @@ import app.liftodroid.data.remote.SetDto
 import app.liftodroid.data.remote.WorkoutDto
 import app.liftodroid.domain.Liftohistory
 import app.liftodroid.domain.ProgressAnalytics
+import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.WeightUnit
 import app.liftodroid.domain.historyFor
 import app.liftodroid.ui.settings.SettingsContent
 import app.liftodroid.ui.theme.FlowTheme
 import app.liftodroid.ui.theme.LocalShowExerciseImages
+import app.liftodroid.ui.workout.ActiveSetFlowCard
 import app.liftodroid.ui.workout.ExerciseHistorySheet
+import app.liftodroid.ui.workout.SetDraft
+import app.liftodroid.ui.workout.SetFlowEvent
+import app.liftodroid.ui.workout.SetFlowState
 import app.liftodroid.ui.workout.ExerciseRef
 import app.liftodroid.ui.workout.HistorySheetState
 import app.liftodroid.ui.workout.LocalPhase
@@ -67,7 +78,7 @@ class WorkoutScreensTest {
         return WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done)
     }
 
-    private val noop = WorkoutActions({}, {}, {}, {}, {}, {}, {})
+    private val noop = WorkoutActions({}, {}, {}, {}, {}, {}, {}, {})
 
     /** The real screen, blur ON, with images ON: draws the list (a Haze source), the slim header and the card. */
     @Test fun workoutScreenDrawsWithBlurAndImages() {
@@ -77,15 +88,32 @@ class WorkoutScreensTest {
         compose.onAllNodesWithText("Squat", useUnmergedTree = true).assertCountEquals(2) // list card + active set card
     }
 
-    @Test fun tappingAnExerciseTitleAsksForItsHistory() {
+    @Test fun theHistoryButtonOnAnExerciseAsksForItsHistory() {
         var asked: ExerciseRef? = null
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
-                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, { asked = it }, {}, {}))
+                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, { asked = it }, {}, {}, {}))
             }
         }
-        compose.onAllNodesWithText("Squat", useUnmergedTree = true)[0].performClick() // the list card, not the active card
+        compose.onNodeWithContentDescription("Squat history").performClick()
         assertEquals(ExerciseRef("Squat", "barbell", "/externalimages/exercises/single/small/squat_barbell_single_small.png"), asked)
+    }
+
+    @Test fun onlyTheCurrentExerciseIsExpandedAndTappingARowExpandsIt() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { WorkoutContent(ui(), noop) } }
+        // Squat (current) shows its set chips; Bench Press is a compact row with no chips yet.
+        compose.onNodeWithContentDescription("Set 2, 5 reps at 100").assertExists()
+        assertEquals(0, compose.onAllNodesWithContentDescription("Set 1, 5 reps at 100").fetchSemanticsNodes().size)
+        compose.onNodeWithContentDescription("Bench Press, 0 of 2 sets done. Expand", substring = true).performClick()
+        assertTrue(compose.onAllNodesWithContentDescription("Set 1, 5 reps at 100").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun tappingAnExerciseImageOpensItFullScreen() {
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { WorkoutContent(ui(), noop) } }
+        compose.onAllNodesWithContentDescription("Squat")[0].performClick()
+        compose.onNodeWithContentDescription("Close").assertExists()
+        compose.onNodeWithContentDescription("Close").performClick()
+        assertEquals(0, compose.onAllNodesWithContentDescription("Close").fetchSemanticsNodes().size)
     }
 
     @Test fun settingsTogglesReportTheirNewValue() {
@@ -93,7 +121,7 @@ class WorkoutScreensTest {
         var transparency = false
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
-                SettingsContent(images, transparency, { images = it }, { transparency = it }, {}, 80.dp)
+                SettingsContent(images, transparency, UnitPref.AUTO, {}, { images = it }, { transparency = it }, {}, 80.dp)
             }
         }
         compose.onNodeWithText("Exercise images").performClick()
@@ -135,5 +163,69 @@ class WorkoutScreensTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("No past sessions", substring = true).assertExists()
+    }
+
+    private fun lbTarget() = SetFlow.targets(
+        WorkoutDto(startTime = 1, entries = listOf(EntryDto("squat", "squat", "barbell", "Squat", sets = listOf(SetDto(setId = "a", index = 0, reps = 5, weight = "135lb", timer = 120))))),
+    ).single()
+
+    @Test fun typingAWeightEmitsExactlyThatWeightAndStepperStillWorks() {
+        val events = mutableListOf<SetFlowEvent>()
+        val t = lbTarget()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                ActiveSetFlowCard(SetFlowState.Logging(t, SetDraft.from(t)), null, { events += it })
+            }
+        }
+        // The up/down buttons are still there...
+        compose.onNodeWithContentDescription("Increase Weight").performClick()
+        assertTrue(events.contains(SetFlowEvent.WeightStep(up = true)))
+        // ...and the number can be typed instead.
+        compose.onNodeWithText("135 lb").performClick()
+        compose.onNodeWithContentDescription("Type Weight").performTextReplacement("137.5")
+        compose.onNodeWithContentDescription("Type Weight").performImeAction()
+        assertTrue("got $events", events.contains(SetFlowEvent.SetWeight(137.5)))
+    }
+
+    @Test fun typingRepsEmitsTheCount() {
+        val events = mutableListOf<SetFlowEvent>()
+        val t = lbTarget()
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                ActiveSetFlowCard(SetFlowState.Logging(t, SetDraft.from(t)), null, { events += it })
+            }
+        }
+        compose.onNodeWithText("5").performClick()
+        compose.onNodeWithContentDescription("Type Reps").performTextReplacement("12")
+        compose.onNodeWithContentDescription("Type Reps").performImeAction()
+        assertTrue("got $events", events.contains(SetFlowEvent.SetReps(12)))
+    }
+
+    @Test fun finishingEarlyAsksFirstAndPassesNotes() {
+        var finished: String? = "unset"
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, {}, {}, {}, { finished = it }))
+            }
+        }
+        compose.onNodeWithContentDescription("Finish workout early").performClick()      // the button on the set card
+        compose.onNodeWithText("Finish workout?").assertExists()
+        compose.onNodeWithText("1 of 6 sets logged", substring = true).assertExists()     // honest about what's skipped
+        compose.onNodeWithText("Notes (optional)").performTextInput("felt heavy")
+        compose.onNodeWithTag("finish-confirm").performClick()
+        assertEquals("felt heavy", finished)
+    }
+
+    @Test fun cancellingTheFinishDialogKeepsTheWorkoutGoing() {
+        var finished = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(ui(), WorkoutActions({}, {}, {}, {}, {}, {}, {}, { finished = true }))
+            }
+        }
+        compose.onNodeWithContentDescription("Finish workout early").performClick()
+        compose.onNodeWithText("Keep lifting").performClick()
+        compose.onNodeWithText("Finish workout?").assertDoesNotExist()
+        assertEquals(false, finished)
     }
 }

@@ -1,6 +1,13 @@
 package app.liftodroid.ui.settings
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import app.liftodroid.domain.UnitPref
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +55,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
+        unitPref = prefs?.unitPref ?: UnitPref.AUTO,
+        onUnitPref = { scope.launch { app.settings.setUnitPref(it) } },
         onShowImages = { scope.launch { app.settings.setShowExerciseImages(it) } },
         onReduceTransparency = { scope.launch { app.settings.setReduceTransparency(it) } },
         onDisconnect = { scope.launch { app.settings.setApiKey(null) } },
@@ -59,6 +68,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
 fun SettingsContent(
     showImages: Boolean,
     reduceTransparency: Boolean,
+    unitPref: UnitPref,
+    onUnitPref: (UnitPref) -> Unit,
     onShowImages: (Boolean) -> Unit,
     onReduceTransparency: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
@@ -79,6 +90,19 @@ fun SettingsContent(
     ) {
         Spacer(Modifier.height(FlowSpace.s24))
         Text("Settings", style = Flow.type.titleLg, color = c.textPrimary, modifier = Modifier.height(40.dp))
+
+        Section("Weight units")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
+            UnitSelector(unitPref, onUnitPref)
+            Text(
+                when (unitPref) {
+                    UnitPref.AUTO -> "Follows your Liftosaur program: a program written in pounds shows pounds."
+                    UnitPref.KG -> "Everything is shown and logged in kilograms. Targets in pounds are converted to the nearest weight your bar can load."
+                    UnitPref.LB -> "Everything is shown and logged in pounds. Targets in kilograms are converted to the nearest weight your bar can load."
+                },
+                style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8),
+            )
+        }
 
         Section("Display")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
@@ -113,6 +137,30 @@ fun SettingsContent(
             dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Cancel") } },
             containerColor = c.glassThick, shape = FlowRadius.dialog,
         )
+    }
+}
+
+/** Three big segments: Auto / Kilograms / Pounds. */
+@Composable
+private fun UnitSelector(selected: UnitPref, onSelect: (UnitPref) -> Unit) {
+    val c = Flow.colors
+    Row(
+        Modifier.fillMaxWidth().clip(FlowRadius.pill).background(c.accent.copy(alpha = 0.10f)).padding(4.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(UnitPref.AUTO to "Auto", UnitPref.KG to "Kilograms", UnitPref.LB to "Pounds").forEach { (pref, label) ->
+            val on = pref == selected
+            val bg by animateColorAsState(if (on) c.accent else Color.Transparent, Flow.motion.gentle(), label = "unit")
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(FlowTargets.min)
+                    .clip(FlowRadius.pill)
+                    .background(bg)
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(pref) }),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
+        }
     }
 }
 
