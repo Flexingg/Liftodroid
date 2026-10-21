@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -123,16 +126,30 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmFinish by remember { mutableStateOf(false) }
     val userOpen = remember { mutableStateMapOf<String, Boolean>() }
+    val listState = rememberLazyListState()
+    val groups = remember(ui.targets) { ui.targets.groupBy { it.entryIndex }.values.toList() }
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val currentSetId = (ui.flow as? SetFlowState.Ready)?.target?.setId ?: (ui.flow as? SetFlowState.Resting)?.next?.setId
 
+    // When the lifter moves on to another exercise, bring it into view instead of leaving it off-screen.
+    val currentEntry = (ui.flow as? SetFlowState.Ready)?.target?.entryIndex ?: (ui.flow as? SetFlowState.Resting)?.next?.entryIndex
+    LaunchedEffect(currentEntry) {
+        val index = groups.indexOfFirst { it.first().entryIndex == currentEntry }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        delay(350) // let the previous card collapse and this one expand before measuring
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == index + 1 } // +1: the header is item 0
+        val fullyVisible = item != null && item.offset >= 0 && item.offset + item.size <= info.viewportEndOffset - info.afterContentPadding
+        if (!fullyVisible) listState.animateScrollToItem(index + 1)
+    }
+
     Box(Modifier.fillMaxSize().background(c.bgBase)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().haze(LocalHazeState.current),
             contentPadding = PaddingValues(
                 start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
-                top = statusTop + 4.dp, bottom = with(density) { cardHeight.toDp() } + 48.dp,
+                top = statusTop + 4.dp, bottom = with(density) { cardHeight.toDp() } + FlowSpace.s16,
             ),
             verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
         ) {
@@ -142,7 +159,6 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                     onFinish = { confirmFinish = true }, onDiscard = { confirmDiscard = true },
                 )
             }
-            val groups = ui.targets.groupBy { it.entryIndex }.values.toList()
             // Keyed by the first set's id: entryId is not unique within a workout, and a duplicate key crashes.
             items(groups, key = { it.first().setId }) { sets ->
                 val key = sets.first().setId
@@ -176,8 +192,11 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = FlowSpace.s12, end = FlowSpace.s12, top = FlowSpace.s12, bottom = lift + FlowSpace.s8)
-                    .onSizeChanged { cardHeight = it.height },
+                    // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
+                    // nav bar or keyboard. The list reserves exactly this much; measuring inside the padding left the
+                    // last exercises stuck underneath the card.
+                    .onSizeChanged { cardHeight = it.height }
+                    .padding(start = FlowSpace.s12, end = FlowSpace.s12, top = FlowSpace.s12, bottom = lift + FlowSpace.s8),
             )
         }
 

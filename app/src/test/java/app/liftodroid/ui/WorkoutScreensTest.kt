@@ -4,7 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -227,5 +229,41 @@ class WorkoutScreensTest {
         compose.onNodeWithText("Keep lifting").performClick()
         compose.onNodeWithText("Finish workout?").assertDoesNotExist()
         assertEquals(false, finished)
+    }
+
+    /** Regression: the list reserved room for the card using a height measured inside the padding that lifts the
+     *  card above the nav bar, so the last exercises were stuck underneath it. */
+    @Test fun theLastExerciseCanBeScrolledAboveTheSetCard() {
+        val many = WorkoutDto(
+            startTime = System.currentTimeMillis(),
+            entries = (1..14).map { EntryDto("e$it", "ex$it", "barbell", "Exercise $it", sets = listOf(set("s${it}a"), set("s${it}b"))) },
+        )
+        val active = ActiveWorkout(many, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(many, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        val ui = WorkoutUi(active, flow, SetFlow.targets(many), emptyMap(), DrainResult.Done)
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { WorkoutContent(ui, noop, bottomInset = 104.dp) } }
+
+        compose.onNode(hasScrollAction()).performScrollToIndex(14) // header + 14 exercises: the very end of the list
+        compose.waitForIdle()
+        val lastBottom = compose.onNodeWithContentDescription("Exercise 14, 0 of 2 sets done", substring = true).getBoundsInRoot().bottom
+        // "Exercise history" is the button on the set card itself (the list rows say "<name> history").
+        val cardTop = compose.onNodeWithContentDescription("Exercise history").getBoundsInRoot().top
+        assertTrue("last exercise ends at $lastBottom but the card starts at $cardTop", lastBottom <= cardTop)
+    }
+
+    @Test fun theListScrollsToTheExerciseYouAreOn() {
+        // Exercises 1..11 are finished, so exercise 12 is current: it must be brought on screen, not left below the fold.
+        val many = WorkoutDto(
+            startTime = System.currentTimeMillis(),
+            entries = (1..14).map { i ->
+                EntryDto("e$i", "ex$i", "barbell", "Exercise $i", sets = listOf(set("s${i}a", done = i <= 11), set("s${i}b", done = i <= 11)))
+            },
+        )
+        val active = ActiveWorkout(many, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(many, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(many), emptyMap(), DrainResult.Done), noop, bottomInset = 104.dp) } }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Exercise 12, 0 of 2 sets done", substring = true).assertIsDisplayed()
     }
 }
