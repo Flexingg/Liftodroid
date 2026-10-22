@@ -692,11 +692,13 @@ fun PlateStrip(perSide: List<PlateCount>, modifier: Modifier = Modifier, compact
             }
         }
         Spacer(Modifier.width(FlowSpace.s12))
-        Text(
-            perSide.joinToString("  ") { "${Weight.formatNumber(it.weight.value)}×${it.num}" }.ifEmpty { "Empty bar" },
-            style = if (compact) Flow.type.caption else Flow.type.label, color = c.textSecondary,
-            modifier = Modifier.semantics { contentDescription = "Plates per side: " + perSide.joinToString { "${it.num} of ${it.weight.display()}" } },
-        )
+        Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Plates per side: " + perSide.joinToString { "${it.num} of ${it.weight.display()}" }.ifEmpty { "none, empty bar" } }) {
+            Text("EACH SIDE", style = Flow.type.caption, color = c.textTertiary)
+            Text(
+                if (perSide.isEmpty()) "Empty bar" else plateText(perSide),
+                style = if (compact) Flow.type.caption else Flow.type.label, color = c.textSecondary,
+            )
+        }
     }
 }
 

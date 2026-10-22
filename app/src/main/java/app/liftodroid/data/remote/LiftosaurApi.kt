@@ -99,6 +99,10 @@ class LiftosaurApi(
     suspend fun createHistory(text: String): HistoryRecordDto =
         call<CreatedHistory> { post("history") { setBody(HistoryText(text)) } }.let { it.record ?: HistoryRecordDto(it.id ?: 0, it.text ?: text) }
 
+    /** Replace a history record's text (an edited past workout). Progression that already ran isn't re-run. */
+    suspend fun updateHistory(id: Long, text: String): HistoryRecordDto =
+        call<CreatedHistory> { put("history/$id") { setBody(HistoryText(text)) } }.let { it.record ?: HistoryRecordDto(it.id ?: id, it.text ?: text) }
+
     // ---- reads
     suspend fun history(limit: Int = 200, cursor: String? = null, startDate: String? = null): HistoryPage =
         call {

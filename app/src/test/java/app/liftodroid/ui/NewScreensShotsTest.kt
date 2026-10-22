@@ -348,7 +348,7 @@ class NewScreensShotsTest {
 
     @Test fun platesPerSideInTheList() {
         val plated = workout.copy(entries = workout.entries.map { e ->
-            e.copy(sets = e.sets.map { it.copy(plates = listOf(app.liftodroid.data.remote.PlateDto("20kg", 2), app.liftodroid.data.remote.PlateDto("5kg", 1))) })
+            e.copy(sets = e.sets.map { it.copy(plates = listOf(app.liftodroid.data.remote.PlateDto("20kg", 4)) /* Liftosaur counts both sides: 100 kg = bar + 2×20 each side */) })
         })
         val active = ActiveWorkout(plated, true, 0, emptySet(), 0, 0, false)
         val flow = SetFlow.resolve(plated, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
@@ -360,7 +360,8 @@ class NewScreensShotsTest {
             }
         }
         compose.onNodeWithText("PLATES PER SIDE").assertExists()
-        compose.onNodeWithText("2×20 + 5").assertExists()
+        compose.onNodeWithContentDescription("100 kg: per side 2 of 20 kg").assertExists()
+        compose.onNodeWithContentDescription("Plates per side: 2 of 20 kg").assertExists()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/plates-list.png")
     }
 
@@ -455,5 +456,32 @@ class NewScreensShotsTest {
         org.junit.Assert.assertEquals(app.liftodroid.domain.AppIcon.FLOW, chosen)
         compose.onNodeWithText("Preview splash").performScrollTo()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-icon.png")
+    }
+
+    @Test fun historyCardOpensForEditing() {
+        var edited: HistoryRecord? = null
+        val rec = Liftohistory.parse(1, "2026-10-01T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 100kg\n}")
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                HistoryContent(InsightsUi(loading = false, records = listOf(rec)), 0.dp, onEdit = { edited = it })
+            }
+        }
+        compose.onNodeWithText("A1").performClick()
+        compose.onNodeWithText("Edit or add sets").performClick()
+        org.junit.Assert.assertEquals(1L, edited?.id)
+    }
+
+    @Test fun adhocInEditMode() {
+        val w = app.liftodroid.domain.AdhocWorkout(
+            System.currentTimeMillis(), "A1", listOf(app.liftodroid.domain.AdhocExercise("Squat, Barbell", listOf(app.liftodroid.domain.AdhocSet(5, "100kg")), source = 1)),
+            editOf = 1, original = "x", recordDate = 1_759_312_800_000,
+        )
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.adhoc.AdhocContent(app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(100.0, WeightUnit.KG))), app.liftodroid.ui.adhoc.AdhocActions(), now = 0)
+            }
+        }
+        compose.onNodeWithText("Save").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/edit-history.png")
     }
 }

@@ -65,7 +65,7 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, null, tint = c.success, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("Workout complete", style = Flow.type.titleLg, color = c.textPrimary)
+                Text(if (summary.edited) "Workout updated" else "Workout complete", style = Flow.type.titleLg, color = c.textPrimary)
             }
             Text(
                 listOfNotNull(summary.dayName, summary.programName, dateFmt.format(Instant.ofEpochMilli(summary.startTime))).joinToString(" · "),
@@ -73,7 +73,7 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-                Stat("Time", "${summary.durationMin} min", Modifier.weight(1f))
+                Stat("Time", if (summary.edited) "—" else "${summary.durationMin} min", Modifier.weight(1f))
                 Stat("Sets", summary.totalSets.toString(), Modifier.weight(1f))
                 Stat("Volume", volumeLabel(summary.volume, summary.unit.suffix), Modifier.weight(1f))
             }
@@ -101,10 +101,11 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
             }
 
             Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-                Text(if (summary.oneOff) "ONE-OFF" else "NEXT UP", style = Flow.type.caption, color = c.textSecondary)
+                Text(when { summary.edited -> "SAVED"; summary.oneOff -> "ONE-OFF"; else -> "NEXT UP" }, style = Flow.type.caption, color = c.textSecondary)
                 val next = saved?.nextDay
                 Text(
                     when {
+                        summary.edited -> "Your changes replace this workout in Liftosaur history (they wait for a connection if you have none). Progression that already ran isn't re-run."
                         summary.oneOff -> "Goes to your Liftosaur history as a one-off (it waits for a connection if you have none). Your program stays on its current day."
                         next != null -> listOfNotNull(next.dayName, next.week?.let { "Week $it" }, next.dayInWeek?.let { "Day $it" }).joinToString(" · ")
                         saved != null -> "Saved to Liftosaur"

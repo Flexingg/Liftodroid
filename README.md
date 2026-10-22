@@ -84,7 +84,13 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
   doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
   Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
-* **Plates per side**: the open exercise lists what to load on each side for every weight still to lift.
+* **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
+  halved). The open exercise lists what to load on each side for every weight still to lift.
+* **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where
+  you can fix any set, delete sets, or keep going and add exercises and sets. "Save" replaces the record in Liftosaur
+  (`PUT /history/:id`). Only the exercises you changed are rewritten; the header, notes, targets and untouched
+  exercises stay word for word. Progression that already ran isn't re-run. Saving waits for a connection if you're
+  offline, like quick workouts.
 * **History / Progress**: every past workout with its sets. Progress shows weekly tonnage and workouts per week (12
   weeks), tonnage by lift (last 4 weeks vs the 4 before), and per-exercise charts with the rep table.
 * **Records**: every PR you've set (best estimated 1RM, or the heaviest weight for a rep count you'd done before), your

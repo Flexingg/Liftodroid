@@ -28,6 +28,8 @@ data class WorkoutSummary(
     val notes: String?,
     /** A quick workout: saved as a one-off history record, so there's no "next day". */
     val oneOff: Boolean = false,
+    /** A past workout that was edited: the record is replaced, nothing is "next". */
+    val edited: Boolean = false,
 ) {
     val durationMin: Long get() = ((endTime - startTime) / 60_000).coerceAtLeast(0)
     val totalSets: Int get() = exercises.sumOf { it.sets.size }
@@ -76,13 +78,14 @@ object Summaries {
         startTime: Long,
         endTime: Long,
         notes: String?,
+        edited: Boolean = false,
     ): WorkoutSummary {
         val shown = exercises.filter { it.sets.isNotEmpty() || it.warmups.isNotEmpty() }
         return WorkoutSummary(
             dayName, null, startTime, endTime, unit,
             shown.map { SummaryExercise(it.label, it.sets, it.warmups) },
             shown.flatMap { prsFor(it.label, it.name, it.equipment, it.sets, records, unit) },
-            notes, oneOff = true,
+            notes, oneOff = !edited, edited = edited,
         )
     }
 

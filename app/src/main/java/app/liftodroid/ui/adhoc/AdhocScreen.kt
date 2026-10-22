@@ -93,6 +93,8 @@ import app.liftodroid.ui.workout.formatClock
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.delay
 
+private val editDate = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM").withZone(java.time.ZoneId.systemDefault())
+
 class AdhocActions(
     val onAdd: (String) -> Unit = {},
     val onSelect: (Int) -> Unit = {},
@@ -165,11 +167,15 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
                 Row(Modifier.fillMaxWidth().padding(vertical = FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(w.name, style = Flow.type.headline, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${((clock - w.startTime) / 60_000).coerceAtLeast(0)}m · ${w.setCount} sets · not in your program", style = Flow.type.caption, color = c.textSecondary)
+                        Text(
+                            if (w.isEdit) "Editing · ${w.recordDate?.let { editDate.format(java.time.Instant.ofEpochMilli(it)) } ?: "past workout"} · ${w.setCount} sets"
+                            else "${((clock - w.startTime) / 60_000).coerceAtLeast(0)}m · ${w.setCount} sets · not in your program",
+                            style = Flow.type.caption, color = if (w.isEdit) c.accent else c.textSecondary,
+                        )
                     }
-                    FlowButton("Finish", { finishing = true }, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.success)
+                    FlowButton(if (w.isEdit) "Save" else "Finish", { finishing = true }, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.success)
                     Spacer(Modifier.width(8.dp))
-                    FlowTonalIconButton(Icons.Rounded.Delete, "Discard quick workout", { finishing = true }, size = 44.dp)
+                    FlowTonalIconButton(Icons.Rounded.Delete, if (w.isEdit) "Discard changes" else "Discard quick workout", { finishing = true }, size = 44.dp)
                 }
             }
             itemsIndexed(w.exercises, key = { i, e -> "$i-${e.name}" }) { i, e ->
@@ -413,19 +419,26 @@ private fun AdhocFinishPanel(w: AdhocWorkout, onConfirm: (String?) -> Unit, onDi
                 .clip(FlowRadius.dialog).background(c.surfaceSolid).padding(FlowSpace.s24),
             verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
         ) {
-            Text("Finish quick workout?", style = Flow.type.titleMd, color = c.textPrimary)
+            Text(if (w.isEdit) "Save changes?" else "Finish quick workout?", style = Flow.type.titleMd, color = c.textPrimary)
             Text(
-                if (logged == 0) "Nothing logged yet, so there's nothing to save."
-                else "$logged sets go to your Liftosaur history as a one-off. Your program doesn't move.",
+                when {
+                    w.isEdit && w.exercises.none { it.dirty } && w.exercises.all { it.source != null } && w.exercises.size == (w.original?.let { app.liftodroid.domain.Liftohistory.exerciseLineIndexes(it).size } ?: 0) ->
+                        "Nothing changed yet. Discarding leaves the workout as it was."
+                    w.isEdit -> "Your changes replace this workout in Liftosaur history. Exercises you didn't touch, and the program's targets, are kept as they were. Progression that already ran isn't re-run."
+                    logged == 0 -> "Nothing logged yet, so there's nothing to save."
+                    else -> "$logged sets go to your Liftosaur history as a one-off. Your program doesn't move."
+                },
                 style = Flow.type.body, color = c.textSecondary,
             )
-            if (logged > 0) {
+            if (w.isEdit) {
+                FlowButton("Save changes", { onConfirm(null) }, Modifier.fillMaxWidth().testTag("adhoc-finish"), color = c.success)
+            } else if (logged > 0) {
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
                 FlowButton("Save workout", { onConfirm(notes.trim().ifEmpty { null }) }, Modifier.fillMaxWidth().testTag("adhoc-finish"), color = c.success)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
                 FlowButton("Keep lifting", onDismiss, Modifier.weight(1f), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp)
-                FlowButton("Discard", onDiscard, Modifier.weight(1f), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp, color = c.danger)
+                FlowButton(if (w.isEdit) "Discard changes" else "Discard", onDiscard, Modifier.weight(1f), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp, color = c.danger)
             }
         }
     }

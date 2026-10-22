@@ -202,10 +202,10 @@ fun DashboardContent(
             ui.adhocPending.forEach { p ->
                 Spacer(Modifier.height(FlowSpace.s12))
                 if (p.error == null) {
-                    Text("A quick workout is waiting to upload. It'll go as soon as you're online.", style = Flow.type.body, color = c.warning)
+                    Text("${if (p.isEdit) "An edited workout" else "A quick workout"} is waiting to upload. It'll go as soon as you're online.", style = Flow.type.body, color = c.warning)
                 } else {
                     Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = c.danger).padding(FlowSpace.s16)) {
-                        Text("Liftosaur didn't accept a quick workout", style = Flow.type.headline, color = c.danger)
+                        Text("Liftosaur didn't accept ${if (p.isEdit) "your edit to a workout" else "a quick workout"}", style = Flow.type.headline, color = c.danger)
                         Text(p.error, style = Flow.type.caption, color = c.textSecondary)
                         Text(p.text, style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = 6.dp))
                         Spacer(Modifier.height(FlowSpace.s8))

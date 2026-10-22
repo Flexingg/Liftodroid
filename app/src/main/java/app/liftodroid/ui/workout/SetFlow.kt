@@ -238,7 +238,11 @@ object SetFlow {
             // Server plates are in the server's unit; once converted, recompute them for the unit we show.
             converted && profile != null -> PlateCalculator.breakdown(shown!!, profile).perSide
             converted -> emptyList()
-            else -> this.plates.orEmpty().mapNotNull { p -> Weight.parse(p.weight)?.let { PlateCount(it, p.num) } }
+            // Liftosaur counts plates across both sides ("num": 4 = two each side); everything here shows one side.
+            else -> {
+                val sides = (profile?.multiplier ?: 2).coerceAtLeast(1)
+                this.plates.orEmpty().mapNotNull { p -> Weight.parse(p.weight)?.let { PlateCount(it, (p.num / sides).coerceAtLeast(1)) } }
+            }
         }
         return toTargetInternal(e, entryIndex, number, count, rewrite, shown, plates)
     }

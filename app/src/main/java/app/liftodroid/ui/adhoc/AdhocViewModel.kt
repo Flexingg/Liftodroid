@@ -181,10 +181,13 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
         val end = System.currentTimeMillis()
         val logged = w.exercises.map { e ->
             val (n, eq) = split(e.name)
-            fun List<AdhocSet>.toLogged() = map { LoggedSet(reps = it.reps, weight = Weight.parse(it.weight)) }
+            fun List<AdhocSet>.toLogged() = map { LoggedSet(it.reps, it.repsLeft, Weight.parse(it.weight), it.rpe, it.amrap, it.holdSec) }
             LoggedExercise(n, eq, e.sets.filterNot { it.warmup }.toLogged(), e.sets.filter { it.warmup }.toLogged())
         }
-        val summary = Summaries.fromLogged(logged, u.records.orEmpty(), u.unit, w.name, w.startTime, end, notes?.takeIf { it.isNotBlank() })
+        // An edited workout is compared with everything except itself; its own date and length stay as they were.
+        val others = u.records.orEmpty().filter { it.id != w.editOf }
+        val start = w.recordDate ?: w.startTime
+        val summary = Summaries.fromLogged(logged, others, u.unit, w.name, start, if (w.isEdit) start else end, notes?.takeIf { it.isNotBlank() }, edited = w.isEdit)
         val saved = app.adhoc.finish(notes?.takeIf { it.isNotBlank() }, u.unit)
         if (saved != null) app.summary.value = summary
     }

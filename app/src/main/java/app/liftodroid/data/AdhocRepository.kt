@@ -9,6 +9,9 @@ import app.liftodroid.domain.AdhocExercise
 import app.liftodroid.domain.AdhocSet
 import app.liftodroid.domain.AdhocText
 import app.liftodroid.domain.AdhocWorkout
+import app.liftodroid.domain.HistoryRecord
+import app.liftodroid.domain.Liftohistory
+import app.liftodroid.domain.LoggedSet
 import app.liftodroid.domain.WeightUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,7 +22,10 @@ import kotlinx.serialization.builtins.ListSerializer
 
 /** A finished quick workout waiting to reach Liftosaur. [error] is set when Liftosaur refused it (it won't be retried). */
 @Serializable
-data class PendingHistory(val startTime: Long, val text: String, val error: String? = null)
+data class PendingHistory(val startTime: Long, val text: String, val error: String? = null, val recordId: Long? = null) {
+    /** An edit to an existing record (PUT) rather than a new one (POST). */
+    val isEdit: Boolean get() = recordId != null
+}
 
 /**
  * Quick workouts: built entirely on the phone (kept in the cache table, so it survives the app being killed) and sent
@@ -43,6 +49,30 @@ class AdhocRepository(
     /** Quick workouts not yet saved, including ones Liftosaur refused ([PendingHistory.error] set). */
     val pending: Flow<List<PendingHistory>> = cache.observe(KEY_OUTBOX).map { e -> decodeOutbox(e?.json) }
 
+    private val _saved = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Counts records saved to Liftosaur this session; history screens reload when it changes. */
+    val saved: kotlinx.coroutines.flow.StateFlow<Int> = _saved
+
+    /**
+     * Open a past workout for editing or adding to. Its exercises and sets load into the logger; nothing is sent until
+     * Save, which replaces the record (`PUT /history/:id`). Returns false if another quick workout or edit is open.
+     */
+    suspend fun startEdit(record: HistoryRecord): Boolean = lock.withLock {
+        if (read() != null) return@withLock false
+        val lines = Liftohistory.exerciseLineIndexes(record.raw)
+        val exercises = record.exercises.mapIndexed { k, e ->
+            fun LoggedSet.toAdhoc(warm: Boolean) = AdhocSet(reps, weight?.toApi(), warm, repsLeft, rpe, isAmrap, holdSec)
+            AdhocExercise(e.label, e.warmups.map { it.toAdhoc(true) } + e.sets.map { it.toAdhoc(false) }, source = lines.getOrNull(k))
+        }
+        writeBlocking(
+            AdhocWorkout(
+                now(), record.dayName ?: record.program ?: "Workout", exercises,
+                editOf = record.id, original = record.raw, recordDate = record.date?.toEpochMilli(),
+            ),
+        )
+        true
+    }
+
     suspend fun start(name: String = "Quick workout"): AdhocWorkout = lock.withLock {
         read() ?: AdhocWorkout(now(), name).also { writeBlocking(it) }
     }
@@ -55,7 +85,7 @@ class AdhocRepository(
 
     suspend fun logSet(index: Int, set: AdhocSet, restSec: Int) = update { w ->
         w.copy(
-            exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets + set) else e },
+            exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets + set, dirty = true) else e },
             restEndsAt = if (restSec > 0 && !set.warmup) now() + restSec * 1000L else w.restEndsAt,
             restTotalSec = if (restSec > 0 && !set.warmup) restSec else w.restTotalSec,
         )
@@ -63,11 +93,11 @@ class AdhocRepository(
 
     /** Correct a logged set in place (no rest restart). */
     suspend fun updateSet(index: Int, setIndex: Int, set: AdhocSet) = update { w ->
-        w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.mapIndexed { j, x -> if (j == setIndex) set else x }) else e })
+        w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.mapIndexed { j, x -> if (j == setIndex) set else x }, dirty = true) else e })
     }
 
     suspend fun removeSet(index: Int, setIndex: Int) = update { w ->
-        w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.filterIndexed { j, _ -> j != setIndex }) else e })
+        w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.filterIndexed { j, _ -> j != setIndex }, dirty = true) else e })
     }
 
     suspend fun skipRest() = update { it.copy(restEndsAt = 0, restTotalSec = 0) }
@@ -86,9 +116,10 @@ class AdhocRepository(
             cache.put(CacheEntity(KEY_CURRENT, "", now()))
             w
         }
-        if (w.exercises.none { it.sets.isNotEmpty() }) return null
-        val text = AdhocText.build(w, now(), notes, unit)
-        lock.withLock { writeOutbox(readOutbox() + PendingHistory(w.startTime, text)) }
+        if (!w.isEdit && w.exercises.none { it.sets.isNotEmpty() }) return null
+        val pending = if (w.isEdit) PendingHistory(w.startTime, AdhocText.patch(w, unit), recordId = w.editOf)
+        else PendingHistory(w.startTime, AdhocText.build(w, now(), notes, unit))
+        lock.withLock { writeOutbox(readOutbox() + pending) }
         scheduler.schedule()
         drain()
         return w
@@ -101,8 +132,11 @@ class AdhocRepository(
     suspend fun drain(): Boolean = drainLock.withLock {
         for (p in lock.withLock { readOutbox() }.filter { it.error == null }) {
             try {
-                if (!alreadySaved(p)) api.createHistory(p.text)
+                // An edit replaces the record, so sending it twice is harmless; a new record checks first.
+                if (p.recordId != null) api.updateHistory(p.recordId, p.text)
+                else if (!alreadySaved(p)) api.createHistory(p.text)
                 lock.withLock { writeOutbox(readOutbox().filterNot { it.startTime == p.startTime }) }
+                _saved.value++
             } catch (e: ApiException.Offline) {
                 return@withLock false
             } catch (e: ApiException.Http) {

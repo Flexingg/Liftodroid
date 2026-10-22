@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -88,11 +91,27 @@ class InsightsViewModel(private val app: AppContainer) : ViewModel() {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, InsightsUi())
 
+    /** Why "Edit" didn't open (another workout in progress); null when there's nothing to say. */
+    val message = MutableStateFlow<String?>(null)
+
     init {
-        viewModelScope.launch {
-            val records = runCatching { app.insights.history() }.getOrDefault(emptyList())
-            val bw = runCatching { app.insights.bodyweight() }.getOrDefault(emptyList())
-            loaded.value = Loaded(records, bw)
+        load()
+        // An edited or quick workout reached Liftosaur: show it.
+        viewModelScope.launch { app.adhoc.saved.collect { if (it > 0) load() } }
+    }
+
+    private fun load() = viewModelScope.launch {
+        val records = runCatching { app.insights.history() }.getOrDefault(emptyList())
+        val bw = runCatching { app.insights.bodyweight() }.getOrDefault(emptyList())
+        loaded.value = Loaded(records, bw)
+    }
+
+    /** Open a past workout in the logger (the Workout tab takes over), unless a workout is already in progress. */
+    fun edit(record: HistoryRecord) = viewModelScope.launch {
+        message.value = when {
+            app.workouts.active.first() != null -> "Finish or discard the workout in progress first, then edit this one."
+            !app.adhoc.startEdit(record) -> "Finish or discard the quick workout (or edit) in progress first."
+            else -> null
         }
     }
 }
@@ -103,11 +122,12 @@ private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM").withZone(ZoneId.sy
 @Composable
 fun HistoryScreen(vm: InsightsViewModel, bottomInset: Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    HistoryContent(ui, bottomInset)
+    val message by vm.message.collectAsStateWithLifecycle()
+    HistoryContent(ui, bottomInset, onEdit = vm::edit, message = message)
 }
 
 @Composable
-fun HistoryContent(ui: InsightsUi, bottomInset: Dp) {
+fun HistoryContent(ui: InsightsUi, bottomInset: Dp, onEdit: ((HistoryRecord) -> Unit)? = null, message: String? = null) {
     val c = Flow.colors
     LazyColumn(
         Modifier.fillMaxSize().background(c.bgBase).haze(LocalHazeState.current),
@@ -119,13 +139,15 @@ fun HistoryContent(ui: InsightsUi, bottomInset: Dp) {
         verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
     ) {
         item { Text("History", style = Flow.type.titleLg, color = c.textPrimary) }
+        if (onEdit != null) item { Text("Tap a workout to see it all, then edit it or add sets.", style = Flow.type.caption, color = c.textSecondary) }
+        message?.let { m -> item { Text(m, style = Flow.type.body, color = c.warning) } }
         if (!ui.loading && ui.records.isEmpty()) item { Text("No workouts yet. Your first one lands here.", style = Flow.type.body, color = c.textSecondary) }
-        items(ui.records, key = { it.id }) { r -> HistoryCard(r) }
+        items(ui.records, key = { it.id }) { r -> HistoryCard(r, onEdit) }
     }
 }
 
 @Composable
-internal fun HistoryCard(r: HistoryRecord) {
+internal fun HistoryCard(r: HistoryRecord, onEdit: ((HistoryRecord) -> Unit)? = null) {
     val c = Flow.colors
     var open by rememberSaveable(r.id) { mutableStateOf(false) }
     Column(
@@ -179,6 +201,13 @@ internal fun HistoryCard(r: HistoryRecord) {
         }
         if (!open && r.exercises.size > 3) Text("+${r.exercises.size - 3} more", style = Flow.type.caption, color = c.accent)
         if (open) r.note?.let { Text("“$it”", style = Flow.type.body, color = c.textSecondary, modifier = Modifier.padding(top = 8.dp)) }
+        if (open && onEdit != null) {
+            Spacer(Modifier.height(FlowSpace.s12))
+            app.liftodroid.ui.components.FlowButton(
+                "Edit or add sets", { onEdit(r) }, Modifier.fillMaxWidth(),
+                style = app.liftodroid.ui.components.FlowButtonStyle.Tonal, icon = Icons.Rounded.Edit, height = 48.dp,
+            )
+        }
     }
 }
 

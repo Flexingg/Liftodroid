@@ -120,6 +120,25 @@ object Liftohistory {
         return parseDate(first) != null || line.contains("exercises:") || line.contains("program:") || line.contains("dayName:")
     }
 
+    /**
+     * Positions (in `text.lines()`) of the exercise lines, in the same order as [parse] returns the exercises, so an
+     * edit can replace exactly the lines it changed and keep everything else verbatim.
+     */
+    fun exerciseLineIndexes(text: String): List<Int> {
+        val lines = text.lines()
+        var i = 0
+        while (i < lines.size && (lines[i].isBlank() || lines[i].trim().startsWith("//"))) i++
+        if (i < lines.size && looksLikeHeader(lines[i].trim())) i++
+        val out = mutableListOf<Int>()
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.startsWith("}")) break
+            if (line.isNotEmpty() && !line.startsWith("//") && parseExercise(line) != null) out += i
+            i++
+        }
+        return out
+    }
+
     internal fun parseDate(token: String): Instant? {
         val t = token.trim()
         return runCatching { Instant.parse(t) }.getOrNull()

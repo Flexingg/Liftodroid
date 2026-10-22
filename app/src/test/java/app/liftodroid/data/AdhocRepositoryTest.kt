@@ -100,4 +100,21 @@ class AdhocRepositoryTest {
         assertEquals(AdhocSet(6, "102.5kg"), w.exercises[0].sets.single())
         assertEquals(0L, w.restEndsAt)
     }
+
+    @Test fun `editing a past workout replaces the record`() = runTest {
+        server.handler = { _, _ -> json("""{"data":{"id":42,"text":"x"}}""") }
+        val raw = "2026-10-01T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 100kg / target: 3x5 100kg 180s\n}"
+        assertTrue(repo.startEdit(app.liftodroid.domain.Liftohistory.parse(42, raw)))
+        assertFalse(repo.startEdit(app.liftodroid.domain.Liftohistory.parse(43, raw))) // one at a time
+        val w = repo.current.first()!!
+        assertEquals(42L, w.editOf)
+        assertEquals(3, w.exercises.single().sets.size)
+        repo.updateSet(0, 2, AdhocSet(6, "100kg"))
+        assertNotNull(repo.finish(null, WeightUnit.KG))
+        val put = server.requests.single()
+        assertEquals("PUT history/42", put.first)
+        assertTrue(put.second.contains("Squat, Barbell / 2x5 100kg, 1x6 100kg / target: 3x5 100kg 180s"))
+        assertEquals(1, repo.saved.value)
+        assertTrue(repo.pending.first().isEmpty())
+    }
 }
