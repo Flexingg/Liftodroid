@@ -105,6 +105,8 @@ class WorkoutActions(
     val onFinish: (String?) -> Unit,
     /** "+ Set" / "+ Warm-up" on the exercise at entryIndex. */
     val onAdd: (entryIndex: Int, kind: AddKind) -> Unit = { _, _ -> },
+    /** Tap on a logged set: reopen it to correct the numbers. */
+    val onEdit: (setId: String) -> Unit = {},
 )
 
 @Composable
@@ -113,7 +115,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
     WorkoutContent(
         ui,
-        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding),
+        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet),
         bottomInset,
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
@@ -133,6 +135,7 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
     var cardHeight by remember { mutableStateOf(0) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmFinish by remember { mutableStateOf(false) }
+    var cardFolded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val userOpen = remember { mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
     val groups = remember(ui.targets) { ui.targets.groupBy { it.entryIndex }.values.toList() }
@@ -179,7 +182,7 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 val open = userOpen[key] ?: (isCurrent || inCurrentSuperset)
                 val extras = ui.extraWarmups.filter { it.entryIndex == sets.first().entryIndex }
                 val prTarget = remember(sets, ui.prProgress, ui.profiles) { prTargetFor(sets, ui) }
-                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory, prTarget) { kind ->
+                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory, prTarget, actions.onEdit) { kind ->
                     actions.onAdd(sets.first().entryIndex, kind)
                 }
             }
@@ -208,6 +211,8 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
                 manualRest = !ui.rest.autoStart,
                 isRecord = { t, w, reps -> w != null && ui.prProgress[t.entryIndex]?.let { PrTargets.isPr(it, w, reps) } == true },
+                collapsed = cardFolded,
+                onCollapsedChange = { cardFolded = it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
@@ -290,6 +295,7 @@ private fun ExerciseCard(
     onUndo: (SetTarget) -> Unit,
     onOpenHistory: (ExerciseRef) -> Unit,
     prTarget: PrTarget?,
+    onEdit: (String) -> Unit,
     onAdd: (AddKind) -> Unit,
 ) {
     val c = Flow.colors
@@ -372,9 +378,9 @@ private fun ExerciseCard(
                         Modifier
                             .clip(FlowRadius.pill)
                             .background(bg)
-                            .combinedClickable(onClick = { if (!done) onFocus(s.setId) }, onLongClick = { if (done) onUndo(s) })
+                            .combinedClickable(onClick = { if (done) onEdit(s.setId) else onFocus(s.setId) }, onLongClick = { if (done) onUndo(s) })
                             .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .semantics { contentDescription = "${if (s.isWarmup) "Warm-up" else "Set"} ${s.number}, $reps reps${w?.let { " at $it" } ?: ""}${if (done) ", done. Long-press to undo" else ""}" },
+                            .semantics { contentDescription = "${if (s.isWarmup) "Warm-up" else "Set"} ${s.number}, $reps reps${w?.let { " at $it" } ?: ""}${if (done) ", done. Tap to edit, long-press to undo" else ""}" },
                     ) {
                         Text(listOfNotNull(w, reps).joinToString(" × "), style = Flow.type.label, color = if (s.rewritePending) c.warning else fg)
                     }

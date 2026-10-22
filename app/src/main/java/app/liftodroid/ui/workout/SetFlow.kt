@@ -113,6 +113,8 @@ sealed interface SetFlowState {
 
     data class Logging(val target: SetTarget, val draft: SetDraft, val adding: AddKind? = null) : SetFlowState {
         override val phaseKey get() = "logging:${target.setId}:$adding"
+        /** Changing a set that's already logged: saving updates it in place and doesn't start a rest. */
+        val editing: Boolean get() = adding == null && target.completed != null
     }
 
     data class Holding(val target: SetTarget, val startedAtMs: Long, val leftSideDoneSec: Int?) : SetFlowState {

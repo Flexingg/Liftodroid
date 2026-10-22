@@ -27,6 +27,7 @@ data class UserPrefs(
     val units: String,
     val showExerciseImages: Boolean = true,
     val rest: app.liftodroid.domain.RestPrefs = app.liftodroid.domain.RestPrefs(),
+    val appIcon: app.liftodroid.domain.AppIcon = app.liftodroid.domain.AppIcon.PLATE,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -48,6 +49,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 alert = app.liftodroid.domain.RestAlert.entries.firstOrNull { a -> a.key == it[REST_ALERT] } ?: app.liftodroid.domain.RestAlert.SOUND,
                 countdownTicks = it[REST_TICKS] ?: true,
             ),
+            appIcon = app.liftodroid.domain.AppIcon.fromKey(it[APP_ICON]),
         )
     }
 
@@ -66,6 +68,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[REST_TICKS] = r.countdownTicks
     }
 
+    suspend fun setAppIcon(icon: app.liftodroid.domain.AppIcon) = ds.edit { it[APP_ICON] = icon.key }
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
 
@@ -83,6 +86,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val UNITS = stringPreferencesKey("units")
         val SHOW_IMAGES = booleanPreferencesKey("show_exercise_images")
         val REST_SOURCE = stringPreferencesKey("rest_source")
+        val APP_ICON = stringPreferencesKey("app_icon")
         val REST_DEFAULT = androidx.datastore.preferences.core.intPreferencesKey("rest_default_sec")
         val REST_AUTOSTART = booleanPreferencesKey("rest_autostart")
         val REST_ALERT = stringPreferencesKey("rest_alert")

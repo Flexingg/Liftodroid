@@ -33,6 +33,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
@@ -157,6 +161,12 @@ fun ActiveSetFlowCard(
     manualRest: Boolean = false,
     /** Would this weight × reps on this set be a record? Drives the live "Record" tag. */
     isRecord: (SetTarget, Weight?, Int) -> Boolean = { _, _, _ -> false },
+    /**
+     * Folded down to a one-line bar so more of the list shows. Never while typing a set in (that always opens it).
+     * Null [onCollapsedChange] = not collapsible (no handle).
+     */
+    collapsed: Boolean = false,
+    onCollapsedChange: ((Boolean) -> Unit)? = null,
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -171,33 +181,129 @@ fun ActiveSetFlowCard(
     // The card's corner radius breathes slightly between states: rounder (calmer) while resting.
     val radius by animateDpAsState(if (state is SetFlowState.Resting) 40.dp else 32.dp, motion.morph(), label = "radius")
 
+    val folded = collapsed && onCollapsedChange != null && state !is SetFlowState.Logging
+
     SharedTransitionLayout(modifier) {
-        AnimatedContent(
-            targetState = state,
-            contentKey = { it.phaseKey },
-            transitionSpec = {
-                (fadeIn(motion.gentle()) + scaleIn(motion.morph(), initialScale = 0.94f)) togetherWith
-                    (fadeOut(motion.gentle()) + scaleOut(motion.morph(), targetScale = 1.03f)) using
-                    SizeTransform(clip = false) { _, _ -> motion.morph() }
-            },
-            label = "setFlow",
-            modifier = Modifier
-                .fillMaxWidth()
-                .flowCard(RoundedCornerShape(radius), glow = glow),
-        ) { s ->
-            val shared = SharedScope(this@SharedTransitionLayout, this)
-            Column(Modifier.fillMaxWidth().padding(FlowSpace.s20)) {
-                when (s) {
-                    is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0))
-                    is SetFlowState.Logging -> LoggingContent(
-                        s.target, s.draft, profile, shared, onEvent, s.adding,
-                        record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
-                    )
-                    is SetFlowState.Holding -> HoldingContent(s, onEvent)
-                    is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
-                    SetFlowState.Complete -> CompleteContent(onEvent)
+        Column(Modifier.fillMaxWidth().flowCard(RoundedCornerShape(if (folded) 28.dp else radius), glow = glow)) {
+            onCollapsedChange?.let { CollapseHandle(folded) { onCollapsedChange(it) } }
+            AnimatedContent(
+                targetState = state to folded,
+                contentKey = { (st, f) -> if (f) "folded:${st::class.simpleName}" else st.phaseKey },
+                transitionSpec = {
+                    (fadeIn(motion.gentle()) + scaleIn(motion.morph(), initialScale = 0.94f)) togetherWith
+                        (fadeOut(motion.gentle()) + scaleOut(motion.morph(), targetScale = 1.03f)) using
+                        SizeTransform(clip = false) { _, _ -> motion.morph() }
+                },
+                label = "setFlow",
+                modifier = Modifier.fillMaxWidth(),
+            ) { (s, f) ->
+                val shared = SharedScope(this@SharedTransitionLayout, this)
+                if (f) {
+                    FoldedContent(s, onEvent, onExpand = { onCollapsedChange?.invoke(false) })
+                    return@AnimatedContent
+                }
+                Column(Modifier.fillMaxWidth().padding(start = FlowSpace.s20, end = FlowSpace.s20, bottom = FlowSpace.s20, top = if (onCollapsedChange != null) 0.dp else FlowSpace.s20)) {
+                    when (s) {
+                        is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0))
+                        is SetFlowState.Logging -> LoggingContent(
+                            s.target, s.draft, profile, shared, onEvent, s.adding, editing = s.editing,
+                            record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
+                        )
+                        is SetFlowState.Holding -> HoldingContent(s, onEvent)
+                        is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
+                        SetFlowState.Complete -> CompleteContent(onEvent)
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The grab handle along the card's top edge: tap it, or drag down to fold the card / up to open it again.
+ * Visible as a short pill, but the touch target is the full width and 28 dp tall.
+ */
+@Composable
+fun CollapseHandle(folded: Boolean, onChange: (Boolean) -> Unit) {
+    val c = Flow.colors
+    val threshold = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+    var drag by remember { mutableStateOf(0f) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .clickable(onClickLabel = if (folded) "Expand" else "Collapse") { onChange(!folded) }
+            .draggable(
+                rememberDraggableState { drag += it },
+                Orientation.Vertical,
+                onDragStarted = { drag = 0f },
+                onDragStopped = { v ->
+                    if (drag > threshold || v > 800f) onChange(true) else if (drag < -threshold || v < -800f) onChange(false)
+                },
+            )
+            .semantics { contentDescription = if (folded) "Expand the set card" else "Collapse the set card" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 40.dp, height = 5.dp).clip(RoundedCornerShape(50)).background(c.textTertiary.copy(alpha = 0.6f)))
+    }
+}
+
+/** The card folded to one row: what's happening, and the one action you most likely want. Tap the row to open. */
+@Composable
+private fun FoldedContent(s: SetFlowState, onEvent: (SetFlowEvent) -> Unit, onExpand: () -> Unit) {
+    val c = Flow.colors
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Expand", onClick = onExpand).padding(start = FlowSpace.s20, end = FlowSpace.s12, bottom = FlowSpace.s12),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (s) {
+            is SetFlowState.Ready -> {
+                val t = s.target
+                Column(Modifier.weight(1f)) {
+                    Text(t.exerciseName, style = Flow.type.headline, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}", t.weight?.takeIf { it.value > 0 }?.display()?.let { "$it × ${t.repsLabel}" } ?: "× ${t.repsLabel}").joinToString(" · "),
+                        style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent, maxLines = 1,
+                    )
+                }
+                if (t.isTimed) FlowIconButton(Icons.Rounded.PlayArrow, "Start ${t.exerciseName}", { onEvent(SetFlowEvent.StartHold) }, size = FlowTargets.primary, tint = c.accent)
+                else FlowIconButton(
+                    Icons.Rounded.Check, if (t.needsInput) "Log ${t.exerciseName}" else "Done: ${t.exerciseName} as prescribed",
+                    { onEvent(if (t.needsInput) SetFlowEvent.OpenLogging else SetFlowEvent.LogAsPrescribed) }, size = FlowTargets.primary, tint = c.accent,
+                )
+            }
+            is SetFlowState.Resting -> {
+                val now = rememberFrameClock()
+                val leftMs = (s.endsAtMs - now).coerceAtLeast(0)
+                val ring = if (s.isPr) c.record else c.rest
+                val progress = 1f - leftMs / (s.totalSec * 1000f).coerceAtLeast(1f)
+                androidx.compose.foundation.Canvas(Modifier.size(40.dp)) {
+                    val w = 4.dp.toPx()
+                    val inset = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
+                    val arcSize = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+                    drawArc(ring.copy(alpha = 0.2f), 0f, 360f, false, inset, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    drawArc(ring, -90f, 360f * progress, false, inset, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Rest ${formatClock(((leftMs + 999) / 1000).toInt())}", style = Flow.type.headline, color = c.textPrimary,
+                        modifier = Modifier.semantics { contentDescription = "Rest, ${leftMs / 1000} seconds left" },
+                    )
+                    s.next?.let { n -> Text("Next: ${n.exerciseName} ${n.weight?.takeIf { it.value > 0 }?.display() ?: ""} × ${n.repsLabel}", style = Flow.type.label, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                FlowIconButton(Icons.Rounded.SkipNext, "Skip rest", { onEvent(SetFlowEvent.SkipRest) }, size = FlowTargets.primary, tint = ring)
+            }
+            is SetFlowState.Holding -> {
+                val now = rememberFrameClock()
+                Text("Holding ${formatClock(((now - s.startedAtMs) / 1000).toInt())}", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.weight(1f))
+                FlowIconButton(Icons.Rounded.Stop, "Stop", { onEvent(SetFlowEvent.StopHold) }, size = FlowTargets.primary, tint = c.accent)
+            }
+            SetFlowState.Complete -> {
+                Text("Every set logged", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.weight(1f))
+                FlowIconButton(Icons.Rounded.Check, "Finish workout", { onEvent(SetFlowEvent.Finish) }, size = FlowTargets.primary, tint = c.success)
+            }
+            is SetFlowState.Logging -> Unit // never folded
         }
     }
 }
@@ -255,13 +361,16 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
 // ---------------------------------------------------------------- LOGGING
 
 @Composable
-private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, adding: AddKind? = null, record: Boolean = false) {
+private fun LoggingContent(
+    t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit,
+    adding: AddKind? = null, record: Boolean = false, editing: Boolean = false,
+) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
     when (adding) {
         AddKind.SET -> Text("Extra set: saved to Liftosaur like any other", style = Flow.type.caption, color = c.textSecondary)
         AddKind.WARMUP -> Text("Extra warm-up: kept in this workout's notes, not counted as a work set", style = Flow.type.caption, color = c.warning)
-        null -> Unit
+        null -> if (editing) Text("Editing a logged set: saving updates it", style = Flow.type.caption, color = c.accent)
     }
     Spacer(Modifier.height(FlowSpace.s16))
 
@@ -314,7 +423,7 @@ private fun LoggingContent(t: SetTarget, d: SetDraft, profile: LoadingProfile?, 
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
         FlowIconButton(Icons.Rounded.Close, "Cancel", onClick = { onEvent(SetFlowEvent.CancelLogging) }, size = FlowTargets.primary)
         FlowButton(
-            if (adding == AddKind.WARMUP) "Save warm-up" else "Save set", { onEvent(SetFlowEvent.Save) }, Modifier.weight(1f), icon = Icons.Rounded.Check,
+            when { editing -> "Update set"; adding == AddKind.WARMUP -> "Save warm-up"; else -> "Save set" }, { onEvent(SetFlowEvent.Save) }, Modifier.weight(1f), icon = Icons.Rounded.Check,
             enabled = !(t.logRpe && d.rpe == null),
         )
     }

@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A barbell pressed up over a rising trend line, scaled into the launcher's safe zone. -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.78" android:scaleY="0.78">
+    <path android:pathData="M30,76 L44,66 L54,70 L74,56" android:strokeColor="#66FFFFFF" android:strokeWidth="4"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M68,55 L75,55.5 L74,62.5" android:strokeColor="#66FFFFFF" android:strokeWidth="4"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M22,46 L86,46" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M33,34h6a2,2 0 0,1 2,2v20a2,2 0 0,1 -2,2h-6a2,2 0 0,1 -2,-2v-20a2,2 0 0,1 2,-2z" android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M69,34h6a2,2 0 0,1 2,2v20a2,2 0 0,1 -2,2h-6a2,2 0 0,1 -2,-2v-20a2,2 0 0,1 2,-2z" android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M27,39h2.5a1.5,1.5 0 0,1 1.5,1.5v11a1.5,1.5 0 0,1 -1.5,1.5h-2.5a1.5,1.5 0 0,1 -1.5,-1.5v-11a1.5,1.5 0 0,1 1.5,-1.5z" android:fillColor="#E6FFFFFF" />
+    <path android:pathData="M78.5,39h2.5a1.5,1.5 0 0,1 1.5,1.5v11a1.5,1.5 0 0,1 -1.5,1.5h-2.5a1.5,1.5 0 0,1 -1.5,-1.5v-11a1.5,1.5 0 0,1 1.5,-1.5z" android:fillColor="#E6FFFFFF" />
+    </group>
+</vector>

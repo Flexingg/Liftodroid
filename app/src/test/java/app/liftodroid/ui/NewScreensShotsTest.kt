@@ -22,6 +22,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.unit.dp
 import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.DrainResult
@@ -293,7 +295,7 @@ class NewScreensShotsTest {
             plates = listOf(20.0, 10.0, 5.0, 2.5, 1.25).map { app.liftodroid.domain.PlateCount(app.liftodroid.domain.Weight(it, WeightUnit.KG), 8) },
             isFixed = false,
         )
-        val ui = app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(102.5, WeightUnit.KG)), trendHistory, bar)
+        val ui = app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(102.5, WeightUnit.KG)), records = trendHistory, barbell = bar)
         var logged = 0
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
@@ -360,5 +362,98 @@ class NewScreensShotsTest {
         compose.onNodeWithText("PLATES PER SIDE").assertExists()
         compose.onNodeWithText("2×20 + 5").assertExists()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/plates-list.png")
+    }
+
+    @Test fun tapADoneSetToEditIt() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        var edited: String? = null
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}, onEdit = { edited = it }))
+            }
+        }
+        compose.onNodeWithContentDescription("Set 1, 5 reps at 100, done. Tap to edit, long-press to undo").performClick()
+        org.junit.Assert.assertEquals("a1", edited)
+    }
+
+    @Test fun editingCardSaysUpdate() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), 0, 0, false)
+        val done = SetFlow.targets(workout).first { it.setId == "a1" }
+        val flow = SetFlow.resolve(workout, emptySet(), 0, 0, LocalPhase.Logging("a1", app.liftodroid.ui.workout.SetDraft.from(done)), null, false, System.currentTimeMillis())
+        org.junit.Assert.assertTrue((flow as app.liftodroid.ui.workout.SetFlowState.Logging).editing)
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}))
+            }
+        }
+        compose.onNodeWithText("Update set").assertExists()
+        compose.onNodeWithText("Editing a logged set: saving updates it").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/edit-set.png")
+    }
+
+    @Test fun setCardFoldsAndUnfolds() {
+        val active = ActiveWorkout(workout, true, 0, emptySet(), System.currentTimeMillis() + 83_000, 120, false)
+        val flow = SetFlow.resolve(workout, emptySet(), active.restEndsAtMs, 120, LocalPhase.Idle, null, false, System.currentTimeMillis())
+        compose.mainClock.autoAdvance = false // the rest countdown redraws every frame, so Compose never idles by itself
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CompositionLocalProvider(LocalShowExerciseImages provides false) {
+                    WorkoutContent(WorkoutUi(active, flow, SetFlow.targets(workout), emptyMap(), DrainResult.Done), WorkoutActions({}, {}, {}, {}, {}, {}, {}, {}))
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Lift").assertExists() // full rest card
+        compose.onNodeWithContentDescription("Collapse the set card").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Lift").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Skip rest").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/card-folded.png")
+        compose.onNodeWithContentDescription("Expand the set card").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Lift").assertExists()
+    }
+
+    @Test fun adhocEditASet() {
+        val w = app.liftodroid.domain.AdhocWorkout(
+            System.currentTimeMillis(), exercises = listOf(app.liftodroid.domain.AdhocExercise("Squat, Barbell", listOf(app.liftodroid.domain.AdhocSet(5, "100kg"), app.liftodroid.domain.AdhocSet(5, "100kg")))),
+        )
+        var edit: Pair<Int, Int>? = null
+        val ui = app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(100.0, WeightUnit.KG)))
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.adhoc.AdhocContent(ui, app.liftodroid.ui.adhoc.AdhocActions(onEditSet = { e, s -> edit = e to s }), now = 0)
+            }
+        }
+        compose.onAllNodesWithContentDescription("Set, 5 reps at 100. Tap to edit, long-press to delete")[1].performClick()
+        org.junit.Assert.assertEquals(0 to 1, edit)
+    }
+
+    @Test fun adhocEditingSaysUpdate() {
+        val w = app.liftodroid.domain.AdhocWorkout(
+            System.currentTimeMillis(), exercises = listOf(app.liftodroid.domain.AdhocExercise("Squat, Barbell", listOf(app.liftodroid.domain.AdhocSet(5, "100kg"), app.liftodroid.domain.AdhocSet(5, "100kg")))),
+        )
+        val ui = app.liftodroid.ui.adhoc.AdhocUi(w, WeightUnit.KG, 0, app.liftodroid.ui.adhoc.AdhocDraft(5, app.liftodroid.domain.Weight(100.0, WeightUnit.KG)), editing = 1)
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.adhoc.AdhocContent(ui, app.liftodroid.ui.adhoc.AdhocActions(), now = 0)
+            }
+        }
+        compose.onNodeWithText("Update set").assertExists()
+        compose.onNodeWithText("Editing set 2: saving updates it").assertExists()
+    }
+
+    @Test fun appIconPicker() {
+        var chosen: app.liftodroid.domain.AppIcon? = null
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(true, false, UnitPref.AUTO, {}, {}, {}, {}, 0.dp, onAppIcon = { chosen = it })
+            }
+        }
+        compose.onNodeWithText("Flow").performScrollTo().performClick()
+        org.junit.Assert.assertEquals(app.liftodroid.domain.AppIcon.FLOW, chosen)
+        compose.onNodeWithText("Preview splash").performScrollTo()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-icon.png")
     }
 }

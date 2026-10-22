@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.LiftoDroid" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF2F3F5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- Same colour as the animated splash, and no icon: the hand-off to it is invisible. -->
+        <item name="android:windowSplashScreenBackground">#FF07060C</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+    </style>
+</resources>

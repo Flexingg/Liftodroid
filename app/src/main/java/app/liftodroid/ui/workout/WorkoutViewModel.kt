@@ -151,6 +151,13 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         focus.value = setId
     }
 
+    /** Reopen a logged set with what was logged, to correct it. */
+    fun editSet(setId: String) {
+        val t = ui.value.targets.firstOrNull { it.setId == setId && it.completed != null } ?: return
+        focus.value = null
+        phase.value = LocalPhase.Logging(t.setId, SetDraft.from(t))
+    }
+
     fun onEvent(e: SetFlowEvent) {
         val state = ui.value.flow
         when (e) {
@@ -255,6 +262,13 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     private fun save(t: SetTarget, d: SetDraft) {
+        if (t.completed != null) {
+            // An edit: same set, new values. No rest, no record fanfare; the summary and records recompute anyway.
+            app.haptics.setLogged()
+            phase.value = LocalPhase.Idle
+            viewModelScope.launch { repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = null) }
+            return
+        }
         val logged = LoggedSet(reps = d.reps, repsLeft = d.repsLeft, weight = d.weight, rpe = d.rpe, isAmrap = t.isAmrap)
         val pr = !t.isWarmup && ProgressAnalytics.isE1rmPr(history[labelFor(t)], logged)
         lastWasPr.value = pr

@@ -79,6 +79,10 @@ import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.FlowTargets
 import app.liftodroid.ui.theme.LocalHazeState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.SkipNext
+import app.liftodroid.ui.workout.CollapseHandle
 import app.liftodroid.ui.workout.ExerciseHistorySheet
 import app.liftodroid.ui.workout.ExerciseRef
 import app.liftodroid.ui.workout.HistorySheetState
@@ -104,6 +108,9 @@ class AdhocActions(
     val onFinish: (String?) -> Unit = {},
     val onDiscard: () -> Unit = {},
     val onRestOver: () -> Unit = {},
+    /** Tap on a logged set: reopen it to correct the numbers. */
+    val onEditSet: (Int, Int) -> Unit = { _, _ -> },
+    val onCancelEdit: () -> Unit = {},
 )
 
 @Composable
@@ -114,6 +121,7 @@ fun AdhocScreen(vm: AdhocViewModel, bottomInset: Dp, onRestOver: () -> Unit) {
         AdhocActions(
             vm::addExercise, { vm.select(it) }, vm::reps, vm::setReps, vm::weightStep, vm::setWeight, vm::toggleWarmup, { vm.logSet() },
             { e, s -> vm.removeSet(e, s) }, { vm.removeExercise(it) }, { vm.skipRest() }, { vm.finish(it) }, { vm.discard() }, onRestOver,
+            { e, s -> vm.editSet(e, s) }, { vm.cancelEdit() },
         ),
         bottomInset,
     )
@@ -131,6 +139,7 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
     var finishing by remember { mutableStateOf(false) }
     var historyFor by remember { mutableStateOf<String?>(null) }
     var cardHeight by remember { mutableStateOf(0) }
+    var folded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
 
     var clock by remember { mutableLongStateOf(now ?: System.currentTimeMillis()) }
@@ -166,7 +175,9 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
             itemsIndexed(w.exercises, key = { i, e -> "$i-${e.name}" }) { i, e ->
                 AdhocExerciseCard(
                     e, selected = i == ui.selected,
+                    editing = if (i == ui.selected) ui.editing else null,
                     onSelect = { actions.onSelect(i) },
+                    onEditSet = { s -> folded = false; actions.onEditSet(i, s) },
                     onRemoveSet = { s -> actions.onRemoveSet(i, s) },
                     onRemove = { actions.onRemoveExercise(i) },
                     onHistory = { historyFor = e.name },
@@ -192,14 +203,36 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
                     .onSizeChanged { cardHeight = it.height }
                     .padding(start = FlowSpace.s12, end = FlowSpace.s12, top = FlowSpace.s12, bottom = lift + FlowSpace.s8)
                     .fillMaxWidth()
-                    .flowCard(androidx.compose.foundation.shape.RoundedCornerShape(32.dp), glow = if (restLeft > 0) c.rest else c.accent)
-                    .padding(FlowSpace.s20),
+                    .flowCard(androidx.compose.foundation.shape.RoundedCornerShape(if (folded) 28.dp else 32.dp), glow = if (restLeft > 0) c.rest else c.accent)
+                    .animateContentSize(Flow.motion.morph()),
             ) {
+              val n = sel.sets.count { !it.warmup } + 1
+              val isFolded = folded && ui.editing == null
+              CollapseHandle(isFolded) { folded = it }
+              if (isFolded) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClickLabel = "Expand") { folded = false }
+                        .padding(start = FlowSpace.s20, end = FlowSpace.s12, bottom = FlowSpace.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (restLeft > 0) "Rest ${formatClock(restLeft)}" else sel.name, style = Flow.type.headline, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${if (restLeft > 0) "${sel.name} · " else ""}${if (draft.warmup) "Warm-up" else "Set $n"} · ${if (draft.weight.value > 0) draft.weight.display() else "BW"} × ${draft.reps}",
+                            style = Flow.type.label, color = if (draft.warmup) c.warning else c.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (restLeft > 0) FlowIconButton(Icons.Rounded.SkipNext, "Skip rest", actions.onSkipRest, size = FlowTargets.primary, tint = c.rest)
+                    FlowIconButton(Icons.Rounded.Check, "Log ${sel.name}", actions.onLog, size = FlowTargets.primary, tint = c.accent)
+                }
+              } else Column(Modifier.padding(start = FlowSpace.s20, end = FlowSpace.s20, bottom = FlowSpace.s20)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(sel.name, style = Flow.type.titleMd, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val n = sel.sets.count { !it.warmup } + 1
-                        Text(if (draft.warmup) "Warm-up" else "Set $n", style = Flow.type.label, color = if (draft.warmup) c.warning else c.accent)
+                        Text(
+                            ui.editing?.let { "Editing set ${it + 1}: saving updates it" } ?: if (draft.warmup) "Warm-up" else "Set $n",
+                            style = Flow.type.label, color = if (draft.warmup && ui.editing == null) c.warning else c.accent,
+                        )
                         val record = !draft.warmup && ui.progressFor(sel.name)?.let { PrTargets.isPr(it, draft.weight, draft.reps) } == true
                         if (record) Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.EmojiEvents, null, tint = c.record, modifier = Modifier.size(14.dp))
@@ -242,8 +275,13 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
                         Modifier.semantics { contentDescription = if (draft.warmup) "Logging a warm-up. Tap for a work set" else "Log as a warm-up" },
                         style = FlowButtonStyle.Tonal, height = FlowTargets.primary, color = if (draft.warmup) c.warning else c.textSecondary,
                     )
-                    FlowButton(if (draft.warmup) "Log warm-up" else "Log set", actions.onLog, Modifier.weight(1f).testTag("adhoc-log"), icon = Icons.Rounded.Check)
+                    if (ui.editing != null) FlowIconButton(Icons.Rounded.Close, "Cancel edit", actions.onCancelEdit, size = FlowTargets.primary)
+                    FlowButton(
+                        when { ui.editing != null -> "Update set"; draft.warmup -> "Log warm-up"; else -> "Log set" },
+                        actions.onLog, Modifier.weight(1f).testTag("adhoc-log"), icon = Icons.Rounded.Check,
+                    )
                 }
+              }
             }
         } else {
             LaunchedEffect(Unit) { cardHeight = 0 }
@@ -275,7 +313,9 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
 private fun AdhocExerciseCard(
     e: app.liftodroid.domain.AdhocExercise,
     selected: Boolean,
+    editing: Int?,
     onSelect: () -> Unit,
+    onEditSet: (Int) -> Unit,
     onRemoveSet: (Int) -> Unit,
     onRemove: () -> Unit,
     onHistory: () -> Unit,
@@ -307,12 +347,12 @@ private fun AdhocExerciseCard(
                     val w = Weight.parse(s.weight)?.takeIf { it.value > 0 }?.let { Weight.formatNumber(it.value) }
                     val tint = if (s.warmup) c.warning else c.success
                     Box(
-                        Modifier.clip(FlowRadius.pill).background(tint.copy(alpha = 0.16f))
-                            .combinedClickable(onClick = {}, onLongClick = { onRemoveSet(j) })
+                        Modifier.clip(FlowRadius.pill).background(if (editing == j) c.accent else tint.copy(alpha = 0.16f))
+                            .combinedClickable(onClick = { onEditSet(j) }, onLongClick = { onRemoveSet(j) })
                             .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .semantics { contentDescription = "${if (s.warmup) "Warm-up" else "Set"}, ${s.reps} reps${w?.let { " at $it" } ?: ""}. Long-press to delete" },
+                            .semantics { contentDescription = "${if (s.warmup) "Warm-up" else "Set"}, ${s.reps} reps${w?.let { " at $it" } ?: ""}. Tap to edit, long-press to delete" },
                     ) {
-                        Text((if (s.warmup) "W " else "") + listOfNotNull(w, "${s.reps}").joinToString(" × "), style = Flow.type.label, color = tint)
+                        Text((if (s.warmup) "W " else "") + listOfNotNull(w, "${s.reps}").joinToString(" × "), style = Flow.type.label, color = if (editing == j) c.onAccent else tint)
                     }
                 }
             }

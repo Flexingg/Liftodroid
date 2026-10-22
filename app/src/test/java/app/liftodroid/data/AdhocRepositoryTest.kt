@@ -90,4 +90,14 @@ class AdhocRepositoryTest {
         assertTrue(server.requests.isEmpty())
         assertNull(repo.current.first())
     }
+
+    @Test fun `a logged set can be corrected without restarting rest`() = runTest {
+        repo.start()
+        val i = repo.addExercise("Squat, Barbell")
+        repo.logSet(i, AdhocSet(5, "100kg"), restSec = 0)
+        repo.updateSet(i, 0, AdhocSet(6, "102.5kg"))
+        val w = repo.current.first()!!
+        assertEquals(AdhocSet(6, "102.5kg"), w.exercises[0].sets.single())
+        assertEquals(0L, w.restEndsAt)
+    }
 }

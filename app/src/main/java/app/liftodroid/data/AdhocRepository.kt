@@ -61,6 +61,11 @@ class AdhocRepository(
         )
     }
 
+    /** Correct a logged set in place (no rest restart). */
+    suspend fun updateSet(index: Int, setIndex: Int, set: AdhocSet) = update { w ->
+        w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.mapIndexed { j, x -> if (j == setIndex) set else x }) else e })
+    }
+
     suspend fun removeSet(index: Int, setIndex: Int) = update { w ->
         w.copy(exercises = w.exercises.mapIndexed { i, e -> if (i == index) e.copy(sets = e.sets.filterIndexed { j, _ -> j != setIndex }) else e })
     }

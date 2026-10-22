@@ -41,6 +41,8 @@ data class AdhocUi(
     /** Index of the exercise the logger is on; null = none picked yet. */
     val selected: Int? = null,
     val draft: AdhocDraft? = null,
+    /** Index (within the selected exercise) of the logged set being corrected; null = logging a new one. */
+    val editing: Int? = null,
     /** Your history (null while loading), for prefilling, recents and the record hint. */
     val records: List<HistoryRecord>? = null,
     /** The gym's barbell, for plates on barbell lifts. */
@@ -100,7 +102,7 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
 
     fun select(index: Int, knownName: String? = null, workout: AdhocWorkout? = ui.value.workout) {
         val name = knownName ?: workout?.exercises?.getOrNull(index)?.name ?: return
-        local.update { it.copy(selected = index, draft = prefill(name, workout?.exercises?.getOrNull(index)?.sets.orEmpty())) }
+        local.update { it.copy(selected = index, editing = null, draft = prefill(name, workout?.exercises?.getOrNull(index)?.sets.orEmpty())) }
     }
 
     /** The last set you did of it today, else your last session's top set, else the empty bar for 5. */
@@ -115,6 +117,20 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
         val top = last?.sets?.maxByOrNull { it.weight?.to(unit)?.value ?: 0.0 }
         if (top != null) return AdhocDraft(top.reps.coerceAtLeast(1), top.weight?.let { PlateCalculator.convert(it, unit, u.profileFor(name)) } ?: Weight.zero(unit))
         return AdhocDraft(5, u.profileFor(name)?.bar ?: Weight.zero(unit))
+    }
+
+    /** Reopen a logged set to correct it. */
+    fun editSet(exercise: Int, set: Int) {
+        val s = ui.value.workout?.exercises?.getOrNull(exercise)?.sets?.getOrNull(set) ?: return
+        val unit = ui.value.unit
+        local.update {
+            it.copy(selected = exercise, editing = set, draft = AdhocDraft(s.reps, Weight.parse(s.weight) ?: Weight.zero(unit), s.warmup))
+        }
+    }
+
+    fun cancelEdit() {
+        val i = ui.value.selected ?: return
+        select(i)
     }
 
     fun reps(delta: Int) = editDraft { it.copy(reps = (it.reps + delta).coerceIn(1, 100)) }
@@ -135,6 +151,12 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
         val i = u.selected ?: return@launch
         val d = u.draft ?: return@launch
         val name = u.workout?.exercises?.getOrNull(i)?.name ?: return@launch
+        u.editing?.let { j ->
+            app.adhoc.updateSet(i, j, AdhocSet(d.reps, d.weight.toApi(), d.warmup))
+            app.haptics.setLogged()
+            select(i)
+            return@launch
+        }
         val isRecord = !d.warmup && u.progressFor(name)?.let { PrTargets.isPr(it, d.weight, d.reps) } == true
         app.adhoc.logSet(i, AdhocSet(d.reps, d.weight.toApi(), d.warmup), if (d.warmup) 0 else u.rest.defaultSec)
         if (isRecord) app.haptics.personalRecord() else app.haptics.setLogged()
