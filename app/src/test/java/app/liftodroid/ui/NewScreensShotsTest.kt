@@ -484,4 +484,35 @@ class NewScreensShotsTest {
         compose.onNodeWithText("Save").assertExists()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/edit-history.png")
     }
+
+    @Test fun equipmentEditor() {
+        val dto = app.liftodroid.data.remote.EquipmentDto(
+            id = "barbell", name = "Barbell",
+            setup = app.liftodroid.data.remote.LiftosaurApi.LiftoJson.parseToJsonElement(
+                """{"type":"plates","unit":"lb","base":45,"sides":2,"plates":[{"weight":45,"num":8},{"weight":25,"num":4},{"weight":10,"num":4},{"weight":5,"num":4},{"weight":2.5,"num":4}]}""",
+            ) as kotlinx.serialization.json.JsonObject,
+        )
+        val db = app.liftodroid.data.remote.EquipmentDto(id = "dumbbell", name = "Dumbbell", setup = app.liftodroid.data.remote.LiftosaurApi.LiftoJson.parseToJsonElement(
+            """{"type":"fixed","unit":"lb","ranges":[{"from":5,"to":100,"step":5}],"values":[]}""") as kotlinx.serialization.json.JsonObject)
+        val items = listOf(dto, db).map { app.liftodroid.ui.settings.EquipmentItem(it, app.liftodroid.data.Equipment.read(it, WeightUnit.KG)) }
+        var saved: app.liftodroid.data.EquipmentSetup? = null
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.settings.EquipmentScreen(
+                    app.liftodroid.ui.settings.EquipmentUi(loading = false, gymId = "g1", gymName = "Home", items = items),
+                    onSave = { _, e -> saved = e; true }, onClose = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Dumbbell").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/equipment-list.png")
+        compose.onNodeWithText("Barbell").performClick()
+        compose.onNodeWithContentDescription("More 25 lb plates").performClick()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/equipment-edit.png")
+        compose.onNodeWithTag("equipment-save").performScrollTo().performClick()
+        compose.waitForIdle()
+        val p = saved as app.liftodroid.data.EquipmentSetup.Plates
+        org.junit.Assert.assertEquals(WeightUnit.LB, p.unit)
+        org.junit.Assert.assertEquals(25.0 to 5, p.plates[1])
+    }
 }

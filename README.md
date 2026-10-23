@@ -99,6 +99,11 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
 * **App icon & splash**: three icons (Plate, Lift, Flow), each with its own animated splash on launch. Pick one in
   Settings → App icon; "Preview splash" plays it. The splash is skipped if animations are off on the phone, and a tap
   skips it.
+* **Plates & equipment** (Settings → Gym): your current gym's kit from Liftosaur. Edit a barbell's bar weight, sides
+  and plates (total you own, both sides; "standard kg/lb set" fills them in), or a dumbbell rack / cable stack's
+  weights, in the unit they're stamped in. Saving writes the equipment's `setup` to Liftosaur, so its app rounds the
+  same way. Plate math uses `setup` (what Liftosaur rounds with) and runs in the plates' own unit: a kg workout in an
+  lb gym loads real 45s and shows "… lb" on the plate readout.
 * **Settings**: weight units (Auto follows your program; or force kg or lb), exercise pictures on/off, rest timer
   (program's rest or always your own length, auto-start or a manual "Start rest" button, sound / vibrate / silent,
   countdown ticks), reduce transparency, disconnect your API key.

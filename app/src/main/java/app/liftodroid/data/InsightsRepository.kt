@@ -73,6 +73,27 @@ class InsightsRepository(
             .filterNot { it.isDeleted }
             .associateBy { it.id }
 
+    /** The current gym and its equipment (deleted kit left out), barbell-type kit first. */
+    suspend fun currentGymEquipment(): Pair<app.liftodroid.data.remote.GymDto?, List<EquipmentDto>>? {
+        val gyms = gyms() ?: return null
+        val gym = gyms.gyms.firstOrNull { it.id == gyms.currentGymId }
+        return gym to equipment(gyms.currentGymId).values.sortedBy { order(it.id) }
+    }
+
+    /**
+     * Save one piece of equipment's setup (`PUT /gyms/:gymId/equipment/:id`) and refresh the cached list, so the
+     * workout picks it up. Needs a connection.
+     */
+    suspend fun saveEquipment(gymId: String, id: String, setup: kotlinx.serialization.json.JsonObject): EquipmentDto {
+        val saved = api.updateEquipment(gymId, id, setup)
+        runCatching { api.equipment(gymId) }.getOrNull()?.let {
+            cache.put(CacheEntity("equipment_$gymId", LiftoJson.encodeToString(ListSerializer(EquipmentDto.serializer()), it), now()))
+        }
+        return saved
+    }
+
+    private fun order(id: String) = listOf("barbell", "ezbar", "trapbar", "smith", "dumbbell", "kettlebell", "cable", "leverageMachine").indexOf(id).let { if (it < 0) 99 else it }
+
     private suspend fun <T> cached(key: String, serializer: KSerializer<T>, fetch: suspend () -> T): T? = try {
         fetch().also { cache.put(CacheEntity(key, LiftoJson.encodeToString(serializer, it), now())) }
     } catch (e: ApiException) {
@@ -85,10 +106,5 @@ class InsightsRepository(
     }
 }
 
-fun EquipmentDto.toProfile(unit: WeightUnit) = LoadingProfile(
-    bar = Weight.parse(if (unit == WeightUnit.KG) bar?.kg else bar?.lb) ?: Weight.zero(unit),
-    multiplier = multiplier,
-    plates = plates.mapNotNull { p -> Weight.parse(p.weight)?.let { PlateCount(it, p.num) } },
-    isFixed = isFixed,
-    fixed = fixed.mapNotNull(Weight::parse),
-)
+/** Plate math for this equipment, from its `setup` when it has one. [unit] only fills in when nothing says. */
+fun EquipmentDto.toProfile(unit: WeightUnit): LoadingProfile? = Equipment.profile(Equipment.read(this, unit))

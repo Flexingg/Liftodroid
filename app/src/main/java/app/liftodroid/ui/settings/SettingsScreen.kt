@@ -2,6 +2,10 @@ package app.liftodroid.ui.settings
 
 import androidx.compose.animation.animateColorAsState
 import app.liftodroid.domain.AppIcon
+import app.liftodroid.ui.components.flowPressable
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import app.liftodroid.ui.splash.IconSwitcher
 import app.liftodroid.ui.splash.LauncherIcon
 import androidx.compose.foundation.background
@@ -60,6 +64,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
@@ -77,7 +82,13 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
             IconSwitcher.apply(context, icon)
         },
         onPreviewSplash = { app.splash.value = prefs?.appIcon ?: AppIcon.PLATE },
+        onOpenEquipment = { equipmentOpen = true },
     )
+    if (equipmentOpen) {
+        val vm = androidx.lifecycle.viewmodel.compose.viewModel { EquipmentViewModel(app) }
+        val eq by vm.ui.collectAsStateWithLifecycle()
+        EquipmentScreen(eq, onSave = vm::save, onClose = { equipmentOpen = false })
+    }
 }
 
 @Composable
@@ -95,6 +106,7 @@ fun SettingsContent(
     appIcon: AppIcon = AppIcon.PLATE,
     onAppIcon: (AppIcon) -> Unit = {},
     onPreviewSplash: () -> Unit = {},
+    onOpenEquipment: () -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -123,6 +135,18 @@ fun SettingsContent(
                 },
                 style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8),
             )
+        }
+
+        Section("Gym")
+        Row(
+            Modifier.fillMaxWidth().flowPressable(onClick = onOpenEquipment).flowCard(FlowRadius.card).padding(FlowSpace.s16),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Plates & equipment", style = Flow.type.bodyLg, color = c.textPrimary)
+                Text("Bar, plates and racks at your current gym, in the units they're stamped in.", style = Flow.type.caption, color = c.textSecondary)
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
         }
 
         Section("Rest timer")

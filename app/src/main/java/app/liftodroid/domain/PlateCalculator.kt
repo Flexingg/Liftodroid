@@ -15,6 +15,11 @@ data class LoadingProfile(
     val plates: List<PlateCount>,
     val isFixed: Boolean = false,
     val fixed: List<Weight> = emptyList(),
+    /**
+     * The unit the gym's plates are stamped in. Plate math runs in this unit and only the total is converted, so a
+     * kg program in an lb gym loads real 45s and 25s instead of imaginary 20.41s.
+     */
+    val unit: WeightUnit = bar.unit,
 )
 
 data class PlateBreakdown(
@@ -36,30 +41,34 @@ object PlateCalculator {
      * lifter edits the weight on-device, so the visualizer never lags behind the steppers.
      */
     fun breakdown(target: Weight, profile: LoadingProfile): PlateBreakdown {
-        val unit = target.unit
+        val shown = target.unit
+        val native = profile.unit
+        val t = target.to(native).value
         if (profile.isFixed) {
-            val best = profile.fixed.minByOrNull { abs((it - target).value) } ?: target
-            return PlateBreakdown(emptyList(), best.to(unit), target)
+            val best = profile.fixed.minByOrNull { abs(it.to(native).value - t) } ?: target
+            return PlateBreakdown(emptyList(), best.to(shown), target)
         }
         val sides = profile.multiplier.coerceIn(1, 10)
-        val bar = profile.bar.to(unit)
-        var remainingPerSide = ((target - bar).value / sides).coerceAtLeast(0.0)
+        val bar = profile.bar.to(native).value
+        var remainingPerSide = ((t - bar) / sides).coerceAtLeast(0.0)
 
+        // Plates keep their own stamped weight for display; the arithmetic uses it in the gym's unit.
         val loaded = mutableListOf<PlateCount>()
         profile.plates
-            .map { PlateCount(it.weight.to(unit), it.num / sides) }
+            .map { it.copy(num = it.num / sides) }
             .filter { it.num > 0 && it.weight.value > 0 }
-            .sortedByDescending { it.weight.value }
+            .sortedByDescending { it.weight.to(native).value }
             .forEach { plate ->
-                val fit = minOf(plate.num, ((remainingPerSide + EPS) / plate.weight.value).toInt())
+                val w = plate.weight.to(native).value
+                val fit = minOf(plate.num, ((remainingPerSide + EPS) / w).toInt())
                 if (fit > 0) {
                     loaded += PlateCount(plate.weight, fit)
-                    remainingPerSide -= fit * plate.weight.value
+                    remainingPerSide -= fit * w
                 }
             }
 
-        val perSideTotal = loaded.sumOf { it.weight.value * it.num }
-        return PlateBreakdown(loaded, Weight(bar.value + perSideTotal * sides, unit), target)
+        val perSideTotal = loaded.sumOf { it.weight.to(native).value * it.num }
+        return PlateBreakdown(loaded, Weight(bar + perSideTotal * sides, native).to(shown), target)
     }
 
     /**

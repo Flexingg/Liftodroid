@@ -125,6 +125,13 @@ class LiftosaurApi(
     suspend fun equipment(gymId: String): List<EquipmentDto> =
         call<EquipmentPayload> { get("gyms/$gymId/equipment") }.equipment
 
+    /** Replace one equipment's setup. The response's shape isn't documented beyond the equipment itself, so accept both. */
+    suspend fun updateEquipment(gymId: String, id: String, setup: kotlinx.serialization.json.JsonObject): EquipmentDto {
+        val data = call<kotlinx.serialization.json.JsonObject> { put("gyms/$gymId/equipment/$id") { setBody(EquipmentUpdate(setup)) } }
+        val obj = (data["equipment"] as? kotlinx.serialization.json.JsonObject) ?: data
+        return runCatching { LiftoJson.decodeFromJsonElement(EquipmentDto.serializer(), obj) }.getOrElse { EquipmentDto(id = id, setup = setup) }
+    }
+
     suspend fun settings(): SettingsDto? = call<SettingsPayload> { get("settings") }.settings
 
     private suspend inline fun <reified T> call(block: HttpClient.() -> HttpResponse): T {

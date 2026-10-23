@@ -418,17 +418,23 @@ private fun PlateTable(sets: List<SetTarget>, currentSetId: String?) {
                 },
             ) {
                 Text(s.weight!!.display(), style = Flow.type.label, color = if (on) c.accent else c.textSecondary, modifier = Modifier.width(88.dp))
-                Text(plateText(s.plates), style = Flow.type.label, color = if (on) c.textPrimary else c.textSecondary)
+                Text(plateText(s.plates, s.weight?.unit), style = Flow.type.label, color = if (on) c.textPrimary else c.textSecondary)
             }
         }
     }
 }
 
-/** "2×20 + 10 + 2.5": heaviest first, as you'd load them. */
-internal fun plateText(perSide: List<app.liftodroid.domain.PlateCount>): String =
-    perSide.sortedByDescending { it.weight.value }.joinToString(" + ") { p ->
+/**
+ * "2×20 + 10 + 2.5": heaviest first, as you'd load them. Plates keep the unit they're stamped in; when that isn't
+ * [shown] (a kg workout in an lb gym) the unit is spelled out: "2×45 + 10 lb".
+ */
+internal fun plateText(perSide: List<app.liftodroid.domain.PlateCount>, shown: WeightUnit? = null): String {
+    val text = perSide.sortedByDescending { it.weight.to(WeightUnit.KG).value }.joinToString(" + ") { p ->
         (if (p.num > 1) "${p.num}×" else "") + Weight.formatNumber(p.weight.value)
     }
+    val unit = perSide.firstOrNull()?.weight?.unit
+    return if (unit != null && shown != null && unit != shown) "$text ${unit.suffix}" else text
+}
 
 /** The record within reach on this exercise's top set, using the gym's loadable weights. */
 private fun prTargetFor(sets: List<SetTarget>, ui: WorkoutUi): PrTarget? {

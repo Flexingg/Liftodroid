@@ -99,7 +99,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     private val baseUi = combine(repo.active, phase, focus, env, warmups) { active, ph, f, env, extras ->
         val workout = active?.workout
         val unit = env.pref.resolve(workout?.let(SetFlow::observedUnit))
-        val profiles = env.equipment.mapValues { it.value.toProfile(unit) }
+        val profiles = env.equipment.mapNotNull { (k, v) -> v.toProfile(unit)?.let { k to it } }.toMap()
         val profileFor: (String?) -> LoadingProfile? = { key -> key?.let(profiles::get) }
         val flow = active?.takeUnless { it.finishing }?.let {
             SetFlow.resolve(it.workout, it.pendingRewriteSetIds, it.restEndsAtMs, it.restTotalSec, ph, f, env.lastWasPr, env.now, unit, profileFor)
@@ -129,9 +129,12 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
                 seen = failed.size
             }
         }
+        // Again whenever the gym's equipment is edited in Settings.
         viewModelScope.launch {
-            val gyms = runCatching { app.insights.gyms() }.getOrNull() ?: return@launch
-            equipment.value = runCatching { app.insights.equipment(gyms.currentGymId) }.getOrDefault(emptyMap())
+            app.equipmentVersion.collect {
+                val gyms = runCatching { app.insights.gyms() }.getOrNull() ?: return@collect
+                equipment.value = runCatching { app.insights.equipment(gyms.currentGymId) }.getOrDefault(emptyMap())
+            }
         }
         viewModelScope.launch {
             records.value = runCatching { app.insights.history() }.getOrDefault(emptyList())

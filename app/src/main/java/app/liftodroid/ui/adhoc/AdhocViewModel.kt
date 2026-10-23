@@ -80,8 +80,10 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
             local.update { it.copy(records = recs) }
         }
         viewModelScope.launch {
-            val gyms = runCatching { app.insights.gyms() }.getOrNull() ?: return@launch
-            equipment.value = runCatching { app.insights.equipment(gyms.currentGymId) }.getOrDefault(emptyMap())
+            app.equipmentVersion.collect {
+                val gyms = runCatching { app.insights.gyms() }.getOrNull() ?: return@collect
+                equipment.value = runCatching { app.insights.equipment(gyms.currentGymId) }.getOrDefault(emptyMap())
+            }
         }
         // Pick up where you were: the logger opens on the last exercise.
         viewModelScope.launch {

@@ -224,7 +224,16 @@ data class EquipmentDto(
     val plates: List<PlateDto> = emptyList(),
     val fixed: List<String> = emptyList(),
     val isDeleted: Boolean = false,
+    /** What Liftosaur actually rounds with (one unit, plain numbers). The fields above are an older view derived from it. */
+    val setup: JsonObject? = null,
+    val unit: String? = null,
 )
+
+@Serializable
+data class EquipmentUpdate(val setup: JsonObject)
+
+@Serializable
+data class EquipmentItemPayload(val equipment: EquipmentDto? = null)
 
 @Serializable
 data class BarDto(val lb: String? = null, val kg: String? = null)

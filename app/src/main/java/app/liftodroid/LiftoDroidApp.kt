@@ -28,6 +28,8 @@ class AppContainer(context: Context) {
     val haptics = Haptics(context)
     /** The summary of the workout just finished; the shell shows it until dismissed. */
     val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
+    /** Bumped when the gym's equipment is edited, so open workouts reload their plates. */
+    val equipmentVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** The splash playing over the app (cold start, or a preview from Settings); null = none. */
     val splash = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.domain.AppIcon?>(null)
 }
