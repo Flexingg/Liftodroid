@@ -96,9 +96,8 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
 * **Records**: every PR you've set (best estimated 1RM, or the heaviest weight for a rep count you'd done before), your
   current bests per lift, a rep table (best weight for 1–12 reps; gold rows lag your estimated 1RM, so they're the
   easiest records to take, with a weight to aim for), and a calendar of training days with your week streak. Tap a day to see its workout.
-* **App icon & splash**: three icons (Plate, Lift, Flow), each with its own animated splash on launch. Pick one in
-  Settings → App icon; "Preview splash" plays it. The splash is skipped if animations are off on the phone, and a tap
-  skips it.
+* **Icon & splash**: the iron-plate icon. On launch a drop ripples out, the plate spins into place and its hub opens
+  onto the app. Skipped if animations are off on the phone; a tap skips it.
 * **Plates & equipment** (Settings → Gym): your current gym's kit from Liftosaur. Edit a barbell's bar weight, sides
   and plates (total you own, both sides; "standard kg/lb set" fills them in), or a dumbbell rack / cable stack's
   weights, in the unit they're stamped in. Saving writes the equipment's `setup` to Liftosaur, so its app rounds the

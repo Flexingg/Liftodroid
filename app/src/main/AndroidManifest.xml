@@ -11,7 +11,8 @@
     <application
         android:name=".LiftoDroidApp"
         android:allowBackup="false"
-        android:icon="@mipmap/ic_icon_plate"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.LiftoDroid">
@@ -21,48 +22,16 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!--
-            One launcher entry per app icon; Settings → App icon enables exactly one (IconSwitcher). Plate is the
-            default. Each opens MainActivity, which plays the splash that matches the chosen icon.
-        -->
-        <activity-alias
-            android:name=".IconPlate"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="@mipmap/ic_icon_plate"
-            android:roundIcon="@mipmap/ic_icon_plate"
-            android:targetActivity=".MainActivity">
+            android:windowSoftInputMode="adjustResize">
+            <!--
+                The launcher entry lives on the activity itself. (1.6–1.8 had three switchable icon aliases; with them
+                gone, any alias state an older version saved is dropped and this is always the one icon.)
+            -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconLift"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_icon_lift"
-            android:roundIcon="@mipmap/ic_icon_lift"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconFlow"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_icon_flow"
-            android:roundIcon="@mipmap/ic_icon_flow"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
+        </activity>
 
         <!-- Runs only while a workout is live: keeps the rest timer accurate and on the lock screen. -->
         <service

@@ -1,13 +1,10 @@
 package app.liftodroid.ui.settings
 
 import androidx.compose.animation.animateColorAsState
-import app.liftodroid.domain.AppIcon
 import app.liftodroid.ui.components.flowPressable
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import app.liftodroid.ui.splash.IconSwitcher
-import app.liftodroid.ui.splash.LauncherIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
@@ -63,7 +60,6 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
@@ -76,12 +72,6 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         bottomInset = bottomInset,
         rest = prefs?.rest ?: RestPrefs(),
         onRest = { scope.launch { app.settings.setRest(it) } },
-        appIcon = prefs?.appIcon ?: AppIcon.PLATE,
-        onAppIcon = { icon ->
-            scope.launch { app.settings.setAppIcon(icon) }
-            IconSwitcher.apply(context, icon)
-        },
-        onPreviewSplash = { app.splash.value = prefs?.appIcon ?: AppIcon.PLATE },
         onOpenEquipment = { equipmentOpen = true },
     )
     if (equipmentOpen) {
@@ -103,9 +93,6 @@ fun SettingsContent(
     bottomInset: Dp,
     rest: RestPrefs = RestPrefs(),
     onRest: (RestPrefs) -> Unit = {},
-    appIcon: AppIcon = AppIcon.PLATE,
-    onAppIcon: (AppIcon) -> Unit = {},
-    onPreviewSplash: () -> Unit = {},
     onOpenEquipment: () -> Unit = {},
 ) {
     val c = Flow.colors
@@ -174,34 +161,6 @@ fun SettingsContent(
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
             SwitchRow("Exercise images", "Show a picture next to each exercise in your workout and its history.", showImages, onShowImages)
             SwitchRow("Reduce transparency", "Solid backgrounds instead of frosted glass. Try this if the app feels slow or hard to read.", reduceTransparency, onReduceTransparency)
-        }
-
-        Section("App icon")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-                AppIcon.entries.forEach { icon ->
-                    val on = icon == appIcon
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(FlowRadius.card)
-                            .background(if (on) c.accent.copy(alpha = 0.16f) else Color.Transparent)
-                            .selectable(on, role = Role.RadioButton) { if (!on) onAppIcon(icon) }
-                            .padding(vertical = FlowSpace.s12),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        LauncherIcon(icon, 56.dp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(icon.label, style = Flow.type.label, color = if (on) c.accent else c.textPrimary)
-                    }
-                }
-            }
-            Text(appIcon.blurb, style = Flow.type.caption, color = c.textSecondary)
-            Text(
-                "Your home screen can take a few seconds to show the new icon, and a shortcut to the old one may disappear.",
-                style = Flow.type.caption, color = c.textTertiary,
-            )
-            FlowButton("Preview splash", onPreviewSplash, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, height = 48.dp)
         }
 
         Section("Liftosaur account")

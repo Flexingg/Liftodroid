@@ -445,19 +445,6 @@ class NewScreensShotsTest {
         compose.onNodeWithText("Editing set 2: saving updates it").assertExists()
     }
 
-    @Test fun appIconPicker() {
-        var chosen: app.liftodroid.domain.AppIcon? = null
-        compose.setContent {
-            FlowTheme(dark = true, reduceTransparency = true) {
-                SettingsContent(true, false, UnitPref.AUTO, {}, {}, {}, {}, 0.dp, onAppIcon = { chosen = it })
-            }
-        }
-        compose.onNodeWithText("Flow").performScrollTo().performClick()
-        org.junit.Assert.assertEquals(app.liftodroid.domain.AppIcon.FLOW, chosen)
-        compose.onNodeWithText("Preview splash").performScrollTo()
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-icon.png")
-    }
-
     @Test fun historyCardOpensForEditing() {
         var edited: HistoryRecord? = null
         val rec = Liftohistory.parse(1, "2026-10-01T10:00:00Z / dayName: \"A1\" / exercises: {\n  Squat, Barbell / 3x5 100kg\n}")

@@ -30,8 +30,8 @@ class AppContainer(context: Context) {
     val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
     /** Bumped when the gym's equipment is edited, so open workouts reload their plates. */
     val equipmentVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
-    /** The splash playing over the app (cold start, or a preview from Settings); null = none. */
-    val splash = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.domain.AppIcon?>(null)
+    /** The splash is playing over the app (cold start). */
+    val splash = kotlinx.coroutines.flow.MutableStateFlow(false)
 }
 
 class LiftoDroidApp : Application() {

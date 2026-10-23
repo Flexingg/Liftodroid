@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,7 +33,6 @@ import app.liftodroid.R
 import app.liftodroid.data.remote.EntryDto
 import app.liftodroid.data.remote.SetDto
 import app.liftodroid.data.remote.WorkoutDto
-import app.liftodroid.domain.AppIcon
 import app.liftodroid.ui.dashboard.DashboardContent
 import app.liftodroid.ui.dashboard.DashboardUi
 import app.liftodroid.ui.splash.AnimatedSplash
@@ -63,13 +64,13 @@ class SplashFramesTest {
         ),
     )
 
-    private fun frames(icon: AppIcon) {
+    @Test fun frames() {
         var time by mutableFloatStateOf(0f)
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
                 Box(Modifier.fillMaxSize()) {
                     DashboardContent(DashboardUi(next = next, loading = false, scheduled = next), {}, {}, 0.dp)
-                    AnimatedSplash(icon, onFinished = {}, timeMs = time)
+                    AnimatedSplash(onFinished = {}, timeMs = time)
                 }
             }
         }
@@ -78,27 +79,19 @@ class SplashFramesTest {
         while (ms <= SPLASH_MS) {
             time = ms
             compose.waitForIdle()
-            compose.onRoot().captureRoboImage("build/outputs/splash/${icon.key}/f%03d.png".format(f++))
+            compose.onRoot().captureRoboImage("build/outputs/splash/plate/f%03d.png".format(f++))
             ms += 40f
         }
     }
 
-    @Test fun plateFrames() = frames(AppIcon.PLATE)
-    @Test fun liftFrames() = frames(AppIcon.LIFT)
-    @Test fun flowFrames() = frames(AppIcon.FLOW)
 
-    @Test fun icons() {
+    @Test fun icon() {
         compose.setContent {
-            Column(Modifier.background(Color(0xFF1B1B1F)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                AppIcon.entries.forEach { icon ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        app.liftodroid.ui.splash.LauncherIcon(icon, 96.dp)
-                        app.liftodroid.ui.splash.LauncherIcon(icon, 48.dp)
-                        Text("${icon.ordinal + 1}. ${icon.label}", color = Color.White, fontSize = 18.sp)
-                    }
-                }
-            }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val bitmap = androidx.core.content.ContextCompat.getDrawable(context, R.mipmap.ic_launcher)!!
+                .toBitmap(288, 288).asImageBitmap()
+            Box(Modifier.background(Color(0xFF1B1B1F)).padding(20.dp)) { Image(bitmap, "LiftoDroid icon") }
         }
-        compose.onRoot().captureRoboImage("build/outputs/splash/icons.png")
+        compose.onRoot().captureRoboImage("build/outputs/splash/icon.png")
     }
 }

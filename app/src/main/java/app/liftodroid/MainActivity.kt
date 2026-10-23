@@ -44,14 +44,14 @@ class MainActivity : ComponentActivity() {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
             val splash by app.splash.collectAsStateWithLifecycle()
             LaunchedEffect(prefs != null) {
-                // Which splash depends on the chosen icon, so wait for settings (a few ms) before starting it.
-                if (splashPending && prefs != null) { app.splash.value = prefs!!.appIcon; splashPending = false }
+                // Settings decide the theme behind the splash, so start it once they've loaded (a few ms).
+                if (splashPending && prefs != null) { app.splash.value = true; splashPending = false }
             }
             FlowTheme(reduceTransparency = prefs?.reduceTransparency == true) {
                 CompositionLocalProvider(LocalShowExerciseImages provides (prefs?.showExerciseImages ?: true)) {
                     Box(Modifier.fillMaxSize()) {
                         AppShell(app)
-                        splash?.let { AnimatedSplash(it, onFinished = { app.splash.value = null }) }
+                        if (splash) AnimatedSplash(onFinished = { app.splash.value = false })
                         // Until settings load, hold the splash colour so nothing flashes.
                         if (splashPending && prefs == null) Box(Modifier.fillMaxSize().background(SplashBackground))
                     }
