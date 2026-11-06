@@ -20,8 +20,11 @@ import app.liftodroid.ui.splash.SplashBackground
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.ui.shell.AppShell
+import app.liftodroid.nfc.NfcAction
+import app.liftodroid.nfc.NfcWriteResult
 import app.liftodroid.ui.theme.FlowTheme
 import app.liftodroid.ui.theme.LocalShowExerciseImages
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -96,12 +99,12 @@ class MainActivity : ComponentActivity() {
         if (tag != null && pendingWrite != null) {
             val res = app.nfc.writeAction(tag, pendingWrite)
             when (res) {
-                is app.liftodroid.nfc.NfcWriteResult.Success -> {
+                is NfcWriteResult.Success -> {
                     app.haptics.personalRecord()
                     app.nfcWriteSuccess.value = true
                     android.widget.Toast.makeText(this, "Tag written successfully!", android.widget.Toast.LENGTH_SHORT).show()
                 }
-                is app.liftodroid.nfc.NfcWriteResult.Error -> {
+                is NfcWriteResult.Error -> {
                     app.haptics.reject()
                     android.widget.Toast.makeText(this, "NFC Error: ${res.message}", android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -109,8 +112,8 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val action = app.liftodroid.nfc.NfcAction.fromIntent(intent) ?: return
-        androidx.lifecycle.lifecycleScope.launch {
+        val action = NfcAction.fromIntent(intent) ?: return
+        lifecycleScope.launch {
             val msg = app.nfc.executeAction(app, action)
             android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
         }

@@ -125,8 +125,8 @@ class NfcManager(private val context: Context) {
                     weight = set.weight,
                     rpe = null,
                 )
-                val restSec = container.settings.prefs.first().rest.autoRestFor(set.restSec)
-                container.workouts.logSet(set.id, entry.id, completed, restSec)
+                val restSec = container.settings.prefs.first().rest.autoRestFor(set.timer)
+                container.workouts.logSet(set.setId, entry.entryId, completed, restSec)
                 container.haptics.setLogged()
                 "Logged set for ${entry.name}"
             }

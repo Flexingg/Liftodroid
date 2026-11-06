@@ -40,7 +40,7 @@ class HealthConnectManager(private val context: Context) {
     fun checkStatus(): HealthConnectStatus {
         if (Build.VERSION.SDK_INT >= 34) {
             val pm = context.packageManager
-            val hasFeature = pm.hasSystemFeature(PackageManager.FEATURE_HEALTH_PERMISSIONS)
+            val hasFeature = pm.hasSystemFeature("android.hardware.health_permissions")
             return if (hasFeature) HealthConnectStatus.Available else HealthConnectStatus.NotSupported
         }
 

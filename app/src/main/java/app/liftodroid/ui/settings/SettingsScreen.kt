@@ -15,6 +15,9 @@ import app.liftodroid.domain.RestAlert
 import app.liftodroid.domain.RestPrefs
 import app.liftodroid.domain.RestSource
 import app.liftodroid.domain.UnitPref
+import app.liftodroid.nfc.NfcAction
+import app.liftodroid.session.HeadphonePrefs
+import app.liftodroid.ui.nfc.NfcTagScreen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,7 +77,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         bottomInset = bottomInset,
         rest = prefs?.rest ?: RestPrefs(),
         onRest = { scope.launch { app.settings.setRest(it) } },
-        headphone = prefs?.headphone ?: app.liftodroid.session.HeadphonePrefs(),
+        headphone = prefs?.headphone ?: HeadphonePrefs(),
         onHeadphone = { scope.launch { app.settings.setHeadphone(it) } },
         syncHealthConnect = prefs?.syncHealthConnect ?: true,
         onSyncHealthConnect = { scope.launch { app.settings.setSyncHealthConnect(it) } },
@@ -89,10 +92,10 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     if (nfcOpen) {
         val pendingWrite by app.pendingNfcWrite.collectAsStateWithLifecycle()
         val writeSuccess by app.nfcWriteSuccess.collectAsStateWithLifecycle()
-        app.liftodroid.ui.nfc.NfcTagScreen(
+        NfcTagScreen(
             isWritingTag = pendingWrite != null,
             writeSuccess = writeSuccess,
-            onStartWriting = { action ->
+            onStartWriting = { action: NfcAction ->
                 app.nfcWriteSuccess.value = false
                 app.pendingNfcWrite.value = action
             },
@@ -121,8 +124,8 @@ fun SettingsContent(
     bottomInset: Dp,
     rest: RestPrefs = RestPrefs(),
     onRest: (RestPrefs) -> Unit = {},
-    headphone: app.liftodroid.session.HeadphonePrefs = app.liftodroid.session.HeadphonePrefs(),
-    onHeadphone: (app.liftodroid.session.HeadphonePrefs) -> Unit = {},
+    headphone: HeadphonePrefs = HeadphonePrefs(),
+    onHeadphone: (HeadphonePrefs) -> Unit = {},
     syncHealthConnect: Boolean = true,
     onSyncHealthConnect: (Boolean) -> Unit = {},
     onOpenEquipment: () -> Unit = {},

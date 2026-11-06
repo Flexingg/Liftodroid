@@ -285,8 +285,8 @@ class HeadphoneRemote(
             weight = set.weight,
             rpe = null,
         )
-        val restSec = settings.prefs.first().rest.autoRestFor(set.restSec)
-        repo.logSet(set.id, entry.id, completed, restSec)
+        val restSec = settings.prefs.first().rest.autoRestFor(set.timer)
+        repo.logSet(set.setId, entry.entryId, completed, restSec)
         haptics.setLogged()
     }
 
@@ -296,7 +296,7 @@ class HeadphoneRemote(
         } ?: return
 
         val (entry, set) = last
-        repo.uncomplete(set.id, entry.id)
+        repo.uncomplete(set.setId, entry.entryId)
         haptics.reject()
     }
 
