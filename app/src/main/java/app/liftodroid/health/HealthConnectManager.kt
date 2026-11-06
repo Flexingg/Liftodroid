@@ -66,6 +66,9 @@ class HealthConnectManager(private val context: Context) {
         return (calories * 10).roundToInt() / 10.0
     }
 
+    fun buildSessionTitle(summary: WorkoutSummary): String =
+        listOfNotNull("LiftoDroid: Strength", summary.dayName, summary.programName).joinToString(" · ")
+
     /**
      * Exports a completed workout summary to Health Connect.
      */
@@ -73,18 +76,19 @@ class HealthConnectManager(private val context: Context) {
         summary: WorkoutSummary,
         userWeightKg: Double = 80.0,
     ): WorkoutExportResult {
+        val title = buildSessionTitle(summary)
+        val estimatedCalories = estimateCalories(summary, userWeightKg)
         val status = checkStatus()
+
         if (status !is HealthConnectStatus.Available) {
             return WorkoutExportResult(
                 success = false,
-                caloriesBurned = 0.0,
-                sessionTitle = summary.dayName ?: "Workout",
+                caloriesBurned = estimatedCalories,
+                sessionTitle = title,
                 message = "Health Connect is not available on this device (${status::class.simpleName})",
             )
         }
 
-        val estimatedCalories = estimateCalories(summary, userWeightKg)
-        val title = listOfNotNull("LiftoDroid: Strength", summary.dayName, summary.programName).joinToString(" · ")
         val notes = buildString {
             appendLine("Volume: ${summary.volume} ${summary.unit.suffix}")
             appendLine("Sets: ${summary.totalSets} | Reps: ${summary.totalReps}")
