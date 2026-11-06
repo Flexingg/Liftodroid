@@ -27,6 +27,9 @@ data class UserPrefs(
     val units: String,
     val showExerciseImages: Boolean = true,
     val rest: app.liftodroid.domain.RestPrefs = app.liftodroid.domain.RestPrefs(),
+    val headphone: app.liftodroid.session.HeadphonePrefs = app.liftodroid.session.HeadphonePrefs(),
+    val syncHealthConnect: Boolean = true,
+    val activeGymProfile: String = "Default Gym",
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -48,6 +51,20 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 alert = app.liftodroid.domain.RestAlert.entries.firstOrNull { a -> a.key == it[REST_ALERT] } ?: app.liftodroid.domain.RestAlert.SOUND,
                 countdownTicks = it[REST_TICKS] ?: true,
             ),
+            headphone = app.liftodroid.session.HeadphonePrefs(
+                enabled = it[HEADPHONE_ENABLED] ?: true,
+                librepodsSupport = it[HEADPHONE_LIBREPODS] ?: true,
+                liftingSingle = app.liftodroid.session.HeadphoneAction.fromKey(it[HEADPHONE_LIFTING_SINGLE]),
+                liftingDouble = it[HEADPHONE_LIFTING_DOUBLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.UNDO_LAST_SET,
+                restingSingle = it[HEADPHONE_RESTING_SINGLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.SKIP_REST,
+                restingDouble = it[HEADPHONE_RESTING_DOUBLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.ADD_30,
+                restingTriple = it[HEADPHONE_RESTING_TRIPLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.SUB_15,
+                leftStemAction = it[HEADPHONE_LEFT_STEM]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.ADD_30,
+                rightStemAction = it[HEADPHONE_RIGHT_STEM]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.LOG_SET,
+                pauseOnEarOut = it[HEADPHONE_EAR_OUT] ?: true,
+            ),
+            syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
+            activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
         )
     }
 
@@ -65,6 +82,22 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[REST_ALERT] = r.alert.key
         it[REST_TICKS] = r.countdownTicks
     }
+
+    suspend fun setHeadphone(h: app.liftodroid.session.HeadphonePrefs) = ds.edit {
+        it[HEADPHONE_ENABLED] = h.enabled
+        it[HEADPHONE_LIBREPODS] = h.librepodsSupport
+        it[HEADPHONE_LIFTING_SINGLE] = h.liftingSingle.key
+        it[HEADPHONE_LIFTING_DOUBLE] = h.liftingDouble.key
+        it[HEADPHONE_RESTING_SINGLE] = h.restingSingle.key
+        it[HEADPHONE_RESTING_DOUBLE] = h.restingDouble.key
+        it[HEADPHONE_RESTING_TRIPLE] = h.restingTriple.key
+        it[HEADPHONE_LEFT_STEM] = h.leftStemAction.key
+        it[HEADPHONE_RIGHT_STEM] = h.rightStemAction.key
+        it[HEADPHONE_EAR_OUT] = h.pauseOnEarOut
+    }
+
+    suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
+    suspend fun setActiveGymProfile(profile: String) = ds.edit { it[ACTIVE_GYM_PROFILE] = profile }
 
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
@@ -87,6 +120,18 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val REST_AUTOSTART = booleanPreferencesKey("rest_autostart")
         val REST_ALERT = stringPreferencesKey("rest_alert")
         val REST_TICKS = booleanPreferencesKey("rest_ticks")
+        val HEADPHONE_ENABLED = booleanPreferencesKey("headphone_enabled")
+        val HEADPHONE_LIBREPODS = booleanPreferencesKey("headphone_librepods")
+        val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
+        val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")
+        val HEADPHONE_RESTING_SINGLE = stringPreferencesKey("headphone_resting_single")
+        val HEADPHONE_RESTING_DOUBLE = stringPreferencesKey("headphone_resting_double")
+        val HEADPHONE_RESTING_TRIPLE = stringPreferencesKey("headphone_resting_triple")
+        val HEADPHONE_LEFT_STEM = stringPreferencesKey("headphone_left_stem")
+        val HEADPHONE_RIGHT_STEM = stringPreferencesKey("headphone_right_stem")
+        val HEADPHONE_EAR_OUT = booleanPreferencesKey("headphone_ear_out")
+        val SYNC_HEALTH_CONNECT = booleanPreferencesKey("sync_health_connect")
+        val ACTIVE_GYM_PROFILE = stringPreferencesKey("active_gym_profile")
     }
 }
 

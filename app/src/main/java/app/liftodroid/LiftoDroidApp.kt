@@ -26,12 +26,18 @@ class AppContainer(context: Context) {
     val adhoc = app.liftodroid.data.AdhocRepository(api, db.cacheDao(), scheduler)
     val insights = InsightsRepository(api, db.cacheDao())
     val haptics = Haptics(context)
+    val nfc = app.liftodroid.nfc.NfcManager(context)
+    val healthConnect = app.liftodroid.health.HealthConnectManager(context)
     /** The summary of the workout just finished; the shell shows it until dismissed. */
     val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
     /** Bumped when the gym's equipment is edited, so open workouts reload their plates. */
     val equipmentVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** The splash is playing over the app (cold start). */
     val splash = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Non-null while the user is arming an NFC tag to be written. */
+    val pendingNfcWrite = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.nfc.NfcAction?>(null)
+    val nfcWriteSuccess = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val toastMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
 class LiftoDroidApp : Application() {

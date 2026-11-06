@@ -115,11 +115,31 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
                 )
             }
         }
-        FlowButton(
-            "Done", onDone,
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(FlowSpace.screenMargin),
-            height = FlowTargets.hero, color = c.success,
-        )
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(FlowSpace.screenMargin),
+            horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12),
+        ) {
+            FlowButton(
+                text = if (summary.prs.isNotEmpty()) "Share PR Card" else "Share Card",
+                onClick = { app.liftodroid.sharing.BragCardGenerator.shareCard(context, summary) },
+                modifier = Modifier.weight(1f),
+                style = app.liftodroid.ui.components.FlowButtonStyle.Tonal,
+                height = FlowTargets.hero,
+                color = if (summary.prs.isNotEmpty()) c.record else c.accent,
+            )
+            FlowButton(
+                text = "Done",
+                onClick = onDone,
+                modifier = Modifier.weight(1f),
+                height = FlowTargets.hero,
+                color = c.success,
+            )
+        }
     }
 }
 

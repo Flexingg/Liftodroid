@@ -36,10 +36,14 @@ class WorkoutSessionService : LifecycleService() {
     private val container get() = (application as LiftoDroidApp).container
     private lateinit var haptics: Haptics
     private var countdown: Job? = null
+    private var headphoneRemote: HeadphoneRemote? = null
 
     override fun onCreate() {
         super.onCreate()
         haptics = Haptics(this)
+        headphoneRemote = HeadphoneRemote(this, container.workouts, container.settings, haptics, lifecycleScope).apply {
+            start()
+        }
         ensureChannels(this)
         ServiceCompat.startForeground(
             this, NOTIF_ID, baseBuilder().setContentTitle(getString(R.string.app_name)).build(),
@@ -60,6 +64,12 @@ class WorkoutSessionService : LifecycleService() {
         }
     }
 
+    override fun onDestroy() {
+        headphoneRemote?.stop()
+        headphoneRemote = null
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val repo = container.workouts
@@ -67,6 +77,8 @@ class WorkoutSessionService : LifecycleService() {
             ACTION_ADD_30 -> lifecycleScope.launch { repo.adjustRest(30) }
             ACTION_SUB_15 -> lifecycleScope.launch { repo.adjustRest(-15) }
             ACTION_SKIP -> lifecycleScope.launch { repo.skipRest() }
+            ACTION_LOG_SET -> lifecycleScope.launch { headphoneRemote?.executeAction(HeadphoneAction.LOG_SET) }
+            ACTION_UNDO_SET -> lifecycleScope.launch { headphoneRemote?.executeAction(HeadphoneAction.UNDO_LAST_SET) }
         }
         return START_STICKY
     }
@@ -173,6 +185,8 @@ class WorkoutSessionService : LifecycleService() {
         private const val ACTION_ADD_30 = "app.liftodroid.REST_ADD_30"
         private const val ACTION_SUB_15 = "app.liftodroid.REST_SUB_15"
         private const val ACTION_SKIP = "app.liftodroid.REST_SKIP"
+        const val ACTION_LOG_SET = "app.liftodroid.ACTION_LOG_SET"
+        const val ACTION_UNDO_SET = "app.liftodroid.ACTION_UNDO_SET"
 
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, WorkoutSessionService::class.java))

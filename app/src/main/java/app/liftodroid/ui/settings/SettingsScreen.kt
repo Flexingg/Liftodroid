@@ -61,6 +61,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
@@ -72,12 +74,38 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         bottomInset = bottomInset,
         rest = prefs?.rest ?: RestPrefs(),
         onRest = { scope.launch { app.settings.setRest(it) } },
+        headphone = prefs?.headphone ?: app.liftodroid.session.HeadphonePrefs(),
+        onHeadphone = { scope.launch { app.settings.setHeadphone(it) } },
+        syncHealthConnect = prefs?.syncHealthConnect ?: true,
+        onSyncHealthConnect = { scope.launch { app.settings.setSyncHealthConnect(it) } },
         onOpenEquipment = { equipmentOpen = true },
+        onOpenNfc = { nfcOpen = true },
     )
     if (equipmentOpen) {
         val vm = androidx.lifecycle.viewmodel.compose.viewModel { EquipmentViewModel(app) }
         val eq by vm.ui.collectAsStateWithLifecycle()
         EquipmentScreen(eq, onSave = vm::save, onClose = { equipmentOpen = false })
+    }
+    if (nfcOpen) {
+        val pendingWrite by app.pendingNfcWrite.collectAsStateWithLifecycle()
+        val writeSuccess by app.nfcWriteSuccess.collectAsStateWithLifecycle()
+        app.liftodroid.ui.nfc.NfcTagScreen(
+            isWritingTag = pendingWrite != null,
+            writeSuccess = writeSuccess,
+            onStartWriting = { action ->
+                app.nfcWriteSuccess.value = false
+                app.pendingNfcWrite.value = action
+            },
+            onCancelWriting = {
+                app.pendingNfcWrite.value = null
+                app.nfcWriteSuccess.value = false
+            },
+            onClose = {
+                app.pendingNfcWrite.value = null
+                app.nfcWriteSuccess.value = false
+                nfcOpen = false
+            },
+        )
     }
 }
 
@@ -93,7 +121,12 @@ fun SettingsContent(
     bottomInset: Dp,
     rest: RestPrefs = RestPrefs(),
     onRest: (RestPrefs) -> Unit = {},
+    headphone: app.liftodroid.session.HeadphonePrefs = app.liftodroid.session.HeadphonePrefs(),
+    onHeadphone: (app.liftodroid.session.HeadphonePrefs) -> Unit = {},
+    syncHealthConnect: Boolean = true,
+    onSyncHealthConnect: (Boolean) -> Unit = {},
     onOpenEquipment: () -> Unit = {},
+    onOpenNfc: () -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -125,15 +158,50 @@ fun SettingsContent(
         }
 
         Section("Gym")
-        Row(
-            Modifier.fillMaxWidth().flowPressable(onClick = onOpenEquipment).flowCard(FlowRadius.card).padding(FlowSpace.s16),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Plates & equipment", style = Flow.type.bodyLg, color = c.textPrimary)
-                Text("Bar, plates and racks at your current gym, in the units they're stamped in.", style = Flow.type.caption, color = c.textSecondary)
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(
+                Modifier.fillMaxWidth().flowPressable(onClick = onOpenEquipment).padding(FlowSpace.s16),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Plates & equipment", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("Bar, plates and racks at your current gym, in the units they're stamped in.", style = Flow.type.caption, color = c.textSecondary)
+                }
+                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
             }
-            Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+            Row(
+                Modifier.fillMaxWidth().flowPressable(onClick = onOpenNfc).padding(FlowSpace.s16),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("NFC Gym Tags", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("Write tags to log sets, adjust rest, or switch profiles with a tap.", style = Flow.type.caption, color = c.textSecondary)
+                }
+                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+            }
+        }
+
+        Section("Headphone & AirPods Remote")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+            SwitchRow("Headphone buttons", "Single click to log set / skip rest; double/triple clicks to adjust rest or undo.", headphone.enabled) {
+                onHeadphone(headphone.copy(enabled = it))
+            }
+            SwitchRow("AirPods stem & LibrePods", "Interprets left vs right squeeze and ear detection via LibrePods.", headphone.librepodsSupport) {
+                onHeadphone(headphone.copy(librepodsSupport = it))
+            }
+            SwitchRow("Pause when earbud removed", "Pauses rest or haptic ticks when earbud is pulled out to speak.", headphone.pauseOnEarOut) {
+                onHeadphone(headphone.copy(pauseOnEarOut = it))
+            }
+        }
+
+        Section("Integrations")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+            SwitchRow(
+                "Health Connect",
+                "Export strength training sessions, estimated calories burned, and duration.",
+                syncHealthConnect,
+                onSyncHealthConnect,
+            )
         }
 
         Section("Rest timer")

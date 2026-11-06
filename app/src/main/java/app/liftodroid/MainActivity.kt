@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.ui.shell.AppShell
 import app.liftodroid.ui.theme.FlowTheme
 import app.liftodroid.ui.theme.LocalShowExerciseImages
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -40,6 +41,8 @@ class MainActivity : ComponentActivity() {
         // Cold start only (not rotation or returning from the background), and never with animations turned off.
         val animationsOn = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         var splashPending = savedInstanceState == null && animationsOn
+        handleNfcIntent(intent)
+
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
             val splash by app.splash.collectAsStateWithLifecycle()
@@ -57,6 +60,59 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val app = (application as? LiftoDroidApp)?.container
+        app?.nfc?.enableForegroundDispatch(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        val app = (application as? LiftoDroidApp)?.container
+        app?.nfc?.disableForegroundDispatch(this)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNfcIntent(intent)
+    }
+
+    private fun handleNfcIntent(intent: android.content.Intent?) {
+        intent ?: return
+        val app = (application as? LiftoDroidApp)?.container ?: return
+        val pendingWrite = app.pendingNfcWrite.value
+
+        val tag = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG, android.nfc.Tag::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(android.nfc.NfcAdapter.EXTRA_TAG)
+        }
+
+        if (tag != null && pendingWrite != null) {
+            val res = app.nfc.writeAction(tag, pendingWrite)
+            when (res) {
+                is app.liftodroid.nfc.NfcWriteResult.Success -> {
+                    app.haptics.personalRecord()
+                    app.nfcWriteSuccess.value = true
+                    android.widget.Toast.makeText(this, "Tag written successfully!", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                is app.liftodroid.nfc.NfcWriteResult.Error -> {
+                    app.haptics.reject()
+                    android.widget.Toast.makeText(this, "NFC Error: ${res.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+
+        val action = app.liftodroid.nfc.NfcAction.fromIntent(intent) ?: return
+        androidx.lifecycle.lifecycleScope.launch {
+            val msg = app.nfc.executeAction(app, action)
+            android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }
