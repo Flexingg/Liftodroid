@@ -28,6 +28,7 @@ class AppContainer(context: Context) {
     val haptics = Haptics(context)
     val nfc = app.liftodroid.nfc.NfcManager(context)
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
+    val motion = app.liftodroid.sensor.hub.MotionSensorManager(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
     /** The summary of the workout just finished; the shell shows it until dismissed. */
     val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
     /** Bumped when the gym's equipment is edited, so open workouts reload their plates. */

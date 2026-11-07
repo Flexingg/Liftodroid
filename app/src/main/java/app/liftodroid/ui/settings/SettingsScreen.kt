@@ -18,6 +18,7 @@ import app.liftodroid.domain.UnitPref
 import app.liftodroid.nfc.NfcAction
 import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
+import app.liftodroid.ui.sensor.SensorTestScreen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val scope = rememberCoroutineScope()
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
@@ -83,7 +85,11 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onSyncHealthConnect = { scope.launch { app.settings.setSyncHealthConnect(it) } },
         onOpenEquipment = { equipmentOpen = true },
         onOpenNfc = { nfcOpen = true },
+        onOpenSensorTest = { sensorTestOpen = true },
     )
+    if (sensorTestOpen) {
+        SensorTestScreen(app = app, onClose = { sensorTestOpen = false })
+    }
     if (equipmentOpen) {
         val vm = androidx.lifecycle.viewmodel.compose.viewModel { EquipmentViewModel(app) }
         val eq by vm.ui.collectAsStateWithLifecycle()
@@ -130,6 +136,7 @@ fun SettingsContent(
     onSyncHealthConnect: (Boolean) -> Unit = {},
     onOpenEquipment: () -> Unit = {},
     onOpenNfc: () -> Unit = {},
+    onOpenSensorTest: () -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -179,6 +186,26 @@ fun SettingsContent(
                 Column(Modifier.weight(1f)) {
                     Text("NFC Gym Tags", style = Flow.type.bodyLg, color = c.textPrimary)
                     Text("Write tags to log sets, adjust rest, or switch profiles with a tap.", style = Flow.type.caption, color = c.textSecondary)
+                }
+                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+            }
+        }
+
+        Section("Motion Sensors & Limb Tracking")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            SwitchRow("AirPods Motion Tracking", "Stream head tracking over Bluetooth L2CAP to count reps during sets.", headphone.airpodsMotionTracking) {
+                onHeadphone(headphone.copy(airpodsMotionTracking = it))
+            }
+            SwitchRow("Auto-populate Reps", "Automatically populate set logging with counted reps.", headphone.autoPopulateDetectedReps) {
+                onHeadphone(headphone.copy(autoPopulateDetectedReps = it))
+            }
+            Row(
+                Modifier.fillMaxWidth().flowPressable(onClick = onOpenSensorTest).padding(FlowSpace.s16),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Sensor Testing & Limb Setup", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("Test accelerometer live, assign body locations (ears, wrist, ankle), and configure exercise routing.", style = Flow.type.caption, color = c.textSecondary)
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
             }

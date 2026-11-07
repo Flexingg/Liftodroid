@@ -8,10 +8,15 @@ import app.liftodroid.sensor.airpods.AirPodsAacpDriver
 import app.liftodroid.sensor.engine.ExerciseProfile
 import app.liftodroid.sensor.engine.OnlineRepCalibrator
 import app.liftodroid.sensor.engine.RepDetector
+import app.liftodroid.sensor.model.BodyLocation
+import app.liftodroid.sensor.model.ExerciseSensorRule
 import app.liftodroid.sensor.model.HeadMotionSample
 import app.liftodroid.sensor.model.RepDetectionEvent
+import app.liftodroid.sensor.model.SensorSourceType
+import app.liftodroid.sensor.phone.PhoneInternalSensorDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,10 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
- * High-level coordinator managing motion sensor bindings and live rep counting.
+ * High-level coordinator managing motion sensor bindings, limb assignments,
+ * exercise routing, and live rep counting.
  */
 class MotionSensorManager(
     private val context: Context,
@@ -39,6 +46,13 @@ class MotionSensorManager(
     // Stored personal templates per exercise name
     private val personalTemplates = mutableMapOf<String, FloatArray>()
 
+    // Limb/body locations assigned to sensors
+    val airpodsLocation = MutableStateFlow(BodyLocation.EARS)
+    val phoneLocation = MutableStateFlow(BodyLocation.WRIST)
+
+    // Exercise-to-sensor routing rules
+    val exerciseRules = MutableStateFlow(ExerciseSensorRule.DEFAULT_RULES)
+
     private val _liveReps = MutableStateFlow(0)
     val liveReps: StateFlow<Int> = _liveReps.asStateFlow()
 
@@ -49,12 +63,27 @@ class MotionSensorManager(
     val isTracking: StateFlow<Boolean> = _isTracking.asStateFlow()
 
     /**
-     * Starts tracking an active exercise set.
+     * Checks whether a sensor mounted at [location] is allowed to count reps for [exerciseName].
+     */
+    fun isLocationAllowed(exerciseName: String, location: BodyLocation): Boolean {
+        val allowed = ExerciseSensorRule.allowedLocationsFor(exerciseName, exerciseRules.value)
+        return allowed.contains(location)
+    }
+
+    /**
+     * Starts tracking an active exercise set if the sensor's body location is permitted.
      */
     fun startSetTracking(exerciseName: String, airpodsDevice: BluetoothDevice? = null) {
         stopSetTracking()
         activeExerciseName = exerciseName
         _liveReps.value = 0
+
+        // Check exercise routing filter
+        val sensorLocation = airpodsLocation.value
+        if (!isLocationAllowed(exerciseName, sensorLocation)) {
+            Log.i(TAG, "Sensor location $sensorLocation is ignored for exercise '$exerciseName' per routing rules.")
+            return
+        }
 
         val profile = ExerciseProfile.forExercise(exerciseName)
         val template = personalTemplates[profile.name]
@@ -63,7 +92,7 @@ class MotionSensorManager(
 
         val targetDevice = airpodsDevice ?: findConnectedAirPods()
         if (targetDevice == null) {
-            Log.w(TAG, "No paired/connected AirPods found for head tracking.")
+            Log.w(TAG, "No paired/connected AirPods found for tracking.")
             return
         }
 
@@ -92,6 +121,28 @@ class MotionSensorManager(
             _liveReps.value = event.repIndex
             _repEvents.tryEmit(event)
             Log.d(TAG, "Rep counted: #${event.repIndex} for ${event.exerciseName} (conf=${event.confidence})")
+        }
+    }
+
+    /**
+     * Returns a live diagnostic stream from the selected sensor source for real-time testing.
+     */
+    fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> {
+        return when (sourceType) {
+            SensorSourceType.AIRPODS -> {
+                val target = findConnectedAirPods()
+                if (target != null) {
+                    AirPodsAacpDriver(target).startMotionStream()
+                } else {
+                    emptyFlow()
+                }
+            }
+            SensorSourceType.PHONE_IMU -> {
+                PhoneInternalSensorDriver(context).startMotionStream()
+            }
+            SensorSourceType.BLUETOOTH_LE -> {
+                emptyFlow()
+            }
         }
     }
 

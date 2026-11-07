@@ -30,6 +30,8 @@ data class UserPrefs(
     val headphone: app.liftodroid.session.HeadphonePrefs = app.liftodroid.session.HeadphonePrefs(),
     val syncHealthConnect: Boolean = true,
     val activeGymProfile: String = "Default Gym",
+    val airpodsLocation: String = "ears",
+    val phoneLocation: String = "wrist",
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -67,6 +69,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
+            airpodsLocation = it[AIRPODS_LOCATION] ?: "ears",
+            phoneLocation = it[PHONE_LOCATION] ?: "wrist",
         )
     }
 
@@ -102,6 +106,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
     suspend fun setActiveGymProfile(profile: String) = ds.edit { it[ACTIVE_GYM_PROFILE] = profile }
+    suspend fun setAirpodsLocation(location: String) = ds.edit { it[AIRPODS_LOCATION] = location }
+    suspend fun setPhoneLocation(location: String) = ds.edit { it[PHONE_LOCATION] = location }
 
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
@@ -138,6 +144,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val HEADPHONE_EAR_OUT = booleanPreferencesKey("headphone_ear_out")
         val SYNC_HEALTH_CONNECT = booleanPreferencesKey("sync_health_connect")
         val ACTIVE_GYM_PROFILE = stringPreferencesKey("active_gym_profile")
+        val AIRPODS_LOCATION = stringPreferencesKey("sensor_airpods_location")
+        val PHONE_LOCATION = stringPreferencesKey("sensor_phone_location")
     }
 }
 

@@ -1,0 +1,438 @@
+package app.liftodroid.ui.sensor
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.liftodroid.AppContainer
+import app.liftodroid.sensor.engine.ExerciseProfile
+import app.liftodroid.sensor.engine.RepDetector
+import app.liftodroid.sensor.model.BodyLocation
+import app.liftodroid.sensor.model.ExerciseSensorRule
+import app.liftodroid.sensor.model.HeadMotionSample
+import app.liftodroid.sensor.model.SensorSourceType
+import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.components.FlowButtonStyle
+import app.liftodroid.ui.components.FlowSegmented
+import app.liftodroid.ui.components.flowCard
+import app.liftodroid.ui.theme.Flow
+import app.liftodroid.ui.theme.FlowRadius
+import app.liftodroid.ui.theme.FlowSpace
+import app.liftodroid.ui.theme.FlowTargets
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+@Composable
+fun SensorTestScreen(
+    app: AppContainer,
+    onClose: () -> Unit,
+) {
+    val c = Flow.colors
+    val scope = rememberCoroutineScope()
+    val motionManager = app.motion
+
+    // Active diagnostic source
+    var selectedSource by remember { mutableStateOf(SensorSourceType.AIRPODS) }
+    var isStreaming by remember { mutableStateOf(false) }
+
+    // Body location assignment state
+    val airpodsLoc by motionManager.airpodsLocation.collectAsStateWithLifecycle()
+    val phoneLoc by motionManager.phoneLocation.collectAsStateWithLifecycle()
+
+    // Live sensor values
+    var latestSample by remember { mutableStateOf<HeadMotionSample?>(null) }
+    var peakVertAccel by remember { mutableFloatStateOf(0f) }
+    var testReps by remember { mutableIntStateOf(0) }
+    var repPhaseText by remember { mutableStateOf("IDLE") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Test Rep Detector
+    val testDetector = remember {
+        RepDetector(ExerciseProfile.GENERIC_HEAD)
+    }
+
+    // Stream job management
+    var streamJob by remember { mutableStateOf<Job?>(null) }
+
+    fun startStream() {
+        streamJob?.cancel()
+        errorMessage = null
+        testDetector.reset()
+        testReps = 0
+        peakVertAccel = 0f
+        isStreaming = true
+
+        streamJob = scope.launch {
+            motionManager.testMotionStream(selectedSource)
+                .catch { e ->
+                    errorMessage = e.message ?: "Sensor connection error"
+                    isStreaming = false
+                }
+                .collect { sample ->
+                    latestSample = sample
+                    val vertAbs = abs(sample.verticalAccel)
+                    if (vertAbs > peakVertAccel) peakVertAccel = vertAbs
+
+                    // Process through test detector
+                    val event = testDetector.processSample(sample)
+                    if (event != null) {
+                        testReps = event.repIndex
+                    }
+                }
+        }
+    }
+
+    fun stopStream() {
+        streamJob?.cancel()
+        streamJob = null
+        isStreaming = false
+    }
+
+    DisposableEffect(selectedSource) {
+        onDispose {
+            streamJob?.cancel()
+        }
+    }
+
+    val currentLocation = if (selectedSource == SensorSourceType.AIRPODS) airpodsLoc else phoneLoc
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(c.bgBase)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = FlowSpace.screenMargin)
+            .padding(bottom = FlowSpace.s24),
+        verticalArrangement = Arrangement.spacedBy(FlowSpace.s12),
+    ) {
+        // Top Bar
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = FlowSpace.s8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { stopStream(); onClose() }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.textPrimary)
+            }
+            Text("Sensor Diagnostics & Limb Setup", style = Flow.type.titleLg, color = c.textPrimary, modifier = Modifier.weight(1f))
+        }
+
+        // Sensor Hardware Source Selector
+        SectionHeader("1. Select Sensor to Test")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+            FlowSegmented(
+                options = listOf(
+                    SensorSourceType.AIRPODS to "AirPods (AACP)",
+                    SensorSourceType.PHONE_IMU to "Phone IMU",
+                ),
+                selected = selectedSource,
+                onSelect = {
+                    stopStream()
+                    selectedSource = it
+                },
+            )
+            Text(
+                when (selectedSource) {
+                    SensorSourceType.AIRPODS -> "Reads orientation registers and vertical acceleration from connected AirPods via Bluetooth Classic L2CAP."
+                    SensorSourceType.PHONE_IMU -> "Reads internal hardware accelerometer and orientation sensors. Great for testing movement without earbuds."
+                    SensorSourceType.BLUETOOTH_LE -> "Generic Bluetooth Low Energy peripheral."
+                },
+                style = Flow.type.caption, color = c.textSecondary,
+            )
+        }
+
+        // Body Placement / Limb Assignment
+        SectionHeader("2. Assign Body Placement")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+            Text(
+                "Assign where this sensor is worn so LiftoDroid routes exercise data appropriately:",
+                style = Flow.type.caption, color = c.textSecondary,
+            )
+
+            FlowSegmented(
+                options = listOf(
+                    BodyLocation.EARS to "Ears",
+                    BodyLocation.WRIST to "Wrist",
+                    BodyLocation.ANKLE to "Ankle",
+                    BodyLocation.BARBELL to "Barbell",
+                ),
+                selected = currentLocation,
+                onSelect = { newLoc ->
+                    scope.launch {
+                        if (selectedSource == SensorSourceType.AIRPODS) {
+                            motionManager.airpodsLocation.value = newLoc
+                            app.settings.setAirpodsLocation(newLoc.id)
+                        } else {
+                            motionManager.phoneLocation.value = newLoc
+                            app.settings.setPhoneLocation(newLoc.id)
+                        }
+                    }
+                },
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Icon(
+                    when (currentLocation) {
+                        BodyLocation.EARS -> Icons.Rounded.Headphones
+                        BodyLocation.WRIST -> Icons.Rounded.Watch
+                        BodyLocation.ANKLE -> Icons.Rounded.DirectionsRun
+                        BodyLocation.BARBELL -> Icons.Rounded.FitnessCenter
+                    },
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "${currentLocation.label}: ${currentLocation.description}",
+                    style = Flow.type.caption,
+                    color = c.textPrimary,
+                )
+            }
+        }
+
+        // Live Accelerometer Diagnostics
+        SectionHeader("3. Live Accelerometer & Motion Telemetry")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Real-Time Telemetry", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text(
+                        if (isStreaming) "Streaming live at ~25-50 Hz" else "Stream paused",
+                        style = Flow.type.caption,
+                        color = if (isStreaming) c.accent else c.textTertiary,
+                    )
+                }
+
+                FlowButton(
+                    text = if (isStreaming) "Stop" else "Start Test",
+                    onClick = { if (isStreaming) stopStream() else startStream() },
+                    icon = if (isStreaming) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    style = if (isStreaming) FlowButtonStyle.Tonal else FlowButtonStyle.Primary,
+                    height = FlowTargets.min,
+                )
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    errorMessage ?: "",
+                    style = Flow.type.caption,
+                    color = c.danger,
+                    modifier = Modifier.padding(top = FlowSpace.s4),
+                )
+            }
+
+            val s = latestSample
+            val vert = s?.verticalAccel ?: 0f
+            val pitch = s?.pitchDeg ?: 0f
+            val yaw = s?.yawDeg ?: 0f
+            val roll = s?.rollDeg ?: 0f
+            val mag = if (s != null) sqrt(s.accelX * s.accelX + s.accelY * s.accelY + s.accelZ * s.accelZ) else 0f
+
+            // Vertical Acceleration Level Bar
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Vertical Accel (g)", style = Flow.type.caption, color = c.textSecondary)
+                    Text(
+                        "${"%+.2f".format(vert)} g (Peak: ${"%.2f".format(peakVertAccel)})",
+                        style = Flow.type.caption,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.textPrimary,
+                    )
+                }
+                val normalizedLevel = (abs(vert) / 1.5f).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { normalizedLevel },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    color = if (normalizedLevel > 0.4f) c.accent else c.textTertiary,
+                    trackColor = c.accent.copy(alpha = 0.15f),
+                )
+            }
+
+            // Tilt & Rotation Readouts
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                SensorMetricTile("Pitch", "${pitch.toInt()}°", Modifier.weight(1f))
+                SensorMetricTile("Yaw", "${yaw.toInt()}°", Modifier.weight(1f))
+                SensorMetricTile("Roll", "${roll.toInt()}°", Modifier.weight(1f))
+                SensorMetricTile("Magnitude", "${"%.2f".format(mag)}g", Modifier.weight(1.2f))
+            }
+        }
+
+        // Interactive Rep Simulation Tester
+        SectionHeader("4. Rep Detection Simulator")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+            Text(
+                "Move the sensor or perform a squat / nod to test rep cycle detection:",
+                style = Flow.type.caption, color = c.textSecondary,
+            )
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Test Reps Counted", style = Flow.type.caption, color = c.textSecondary)
+                    Text(
+                        "$testReps",
+                        style = Flow.type.titleLg,
+                        color = if (testReps > 0) c.accent else c.textPrimary,
+                    )
+                }
+
+                FlowButton(
+                    text = "Reset",
+                    onClick = {
+                        testDetector.reset()
+                        testReps = 0
+                        peakVertAccel = 0f
+                    },
+                    icon = Icons.Rounded.Refresh,
+                    style = FlowButtonStyle.Tonal,
+                    height = FlowTargets.min,
+                )
+            }
+        }
+
+        // Exercise Routing Rules
+        SectionHeader("5. Exercise-to-Sensor Routing Rules")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+            Text(
+                "Which body locations count reps vs. are ignored for each exercise category:",
+                style = Flow.type.caption, color = c.textSecondary,
+            )
+
+            val rules = motionManager.exerciseRules.collectAsStateWithLifecycle().value
+            rules.forEach { rule ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(FlowRadius.card)
+                        .background(c.surfaceRaised)
+                        .padding(FlowSpace.s12),
+                    verticalArrangement = Arrangement.spacedBy(FlowSpace.s4),
+                ) {
+                    Text(rule.categoryName, style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("Keywords: ${rule.keywords.take(4).joinToString(", ")}", style = Flow.type.caption, color = c.textTertiary)
+
+                    Row(
+                        Modifier.padding(top = FlowSpace.s4),
+                        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+                    ) {
+                        BodyLocation.entries.forEach { loc ->
+                            val isAllowed = rule.allowedLocations.contains(loc)
+                            Box(
+                                Modifier
+                                    .clip(FlowRadius.pill)
+                                    .background(if (isAllowed) c.accent.copy(alpha = 0.15f) else Color.Transparent)
+                                    .border(1.dp, if (isAllowed) c.accent else c.divider, FlowRadius.pill)
+                                    .clickable {
+                                        val newAllowed = if (isAllowed) {
+                                            rule.allowedLocations - loc
+                                        } else {
+                                            rule.allowedLocations + loc
+                                        }
+                                        val updated = rules.map {
+                                            if (it.categoryName == rule.categoryName) it.copy(allowedLocations = newAllowed) else it
+                                        }
+                                        motionManager.exerciseRules.value = updated
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    loc.label.split(" ").first(),
+                                    style = Flow.type.caption,
+                                    color = if (isAllowed) c.accent else c.textTertiary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SensorMetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+    val c = Flow.colors
+    Column(
+        modifier
+            .clip(FlowRadius.card)
+            .background(c.surfaceRaised)
+            .padding(vertical = FlowSpace.s8, horizontal = FlowSpace.s8),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(label, style = Flow.type.caption, color = c.textTertiary)
+        Text(value, style = Flow.type.label, color = c.textPrimary, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title.uppercase(),
+        style = Flow.type.caption,
+        color = Flow.colors.textSecondary,
+        modifier = Modifier.padding(top = FlowSpace.s8, start = 4.dp),
+    )
+}
