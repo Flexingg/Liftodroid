@@ -43,6 +43,7 @@ interface MotionSource {
     fun template(profileName: String): FloatArray?
     fun saveTemplate(profileName: String, template: FloatArray)
     fun hasPermission(): Boolean
+    fun heartRate(): Flow<Int?> = kotlinx.coroutines.flow.emptyFlow()
 }
 
 /** What the lifter should be told. */
@@ -74,6 +75,8 @@ data class TrackerConfig(
     val autoReps: Boolean = true,
     /** If the stop gesture is performed while stopped, request logging the set and moving to rest. */
     val logOnStopWhenStopped: Boolean = true,
+    /** User-defined custom gestures mapped to arbitrary actions */
+    val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
 )
 
 /** One counted rep. Speeds are the estimate from head acceleration; [lossPct] is against the fastest rep so far. */
@@ -101,6 +104,7 @@ data class TrackerUi(
     val message: String? = null,
     val lastGesture: GestureEvent? = null,
     val countingSinceMs: Long = 0L,
+    val heartRate: Int? = null,
 ) {
     val isLive: Boolean get() = status == TrackerStatus.ARMED || status == TrackerStatus.COUNTING || status == TrackerStatus.STANDBY || status == TrackerStatus.STOPPED
 }
@@ -111,6 +115,7 @@ sealed interface TrackerEvent {
     data class Rep(val index: Int) : TrackerEvent
     data class Stopped(val reps: Int) : TrackerEvent
     data class LogRequested(val reps: Int) : TrackerEvent
+    data class CustomGesture(val gesture: app.liftodroid.sensor.gesture.CustomHeadGesture) : TrackerEvent
 }
 
 /**
@@ -142,6 +147,7 @@ class SetTracker(
     val holdOff = MutableStateFlow(false)
 
     private val gestures = HeadGestureDetector()
+    private val customGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
     private val velocity = VelocityEstimator()
     private val lobes = ConcentricLobes()
     /** Recent upward pushes not yet matched to a counted rep, and counted reps still waiting for their push. */
@@ -168,6 +174,7 @@ class SetTracker(
     private var frozen: List<VelocityPoint>? = null
     private val marks = ArrayList<RepMark>()
     private val trace = ArrayDeque<VelocityPoint>()
+    private var currentHr: Int? = null
     private val retry = Channel<Unit>(Channel.CONFLATED)
 
     // ------------------------------------------------------------------------------------------ configuration
@@ -176,6 +183,7 @@ class SetTracker(
         cfg = c
         gestures.strength = c.strength
         gestures.sensitivity = c.sensitivity
+        customGestureDetector.gestures = c.customGestures
         if (!c.enabled) {
             link = Link.IDLE
             linkMessage = null
@@ -256,6 +264,13 @@ class SetTracker(
         val g = if (listening) gestures.process(s) else null.also { gestures.reset() }
         if (g != null) lastGesture = g
 
+        if (cfg.enabled) {
+            val cg = customGestureDetector.process(s)
+            if (cg != null) {
+                _events.tryEmit(TrackerEvent.CustomGesture(cg))
+            }
+        }
+
         when {
             counting -> {
                 if (s.timestampMs >= settleUntil) detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
@@ -281,6 +296,14 @@ class SetTracker(
     suspend fun run() = coroutineScope {
         // The signal light and "lost" state need a heartbeat even when no samples arrive.
         val ticker = launch { while (isActive) { delay(1000); locked { } } }
+        val hrCollector = launch {
+            try {
+                source.heartRate().collect { hr ->
+                    locked { currentHr = hr }
+                }
+            } catch (_: Throwable) {
+            }
+        }
         var backoff = FIRST_BACKOFF_MS
         try {
             while (currentCoroutineContext().isActive) {
@@ -305,6 +328,7 @@ class SetTracker(
             }
         } finally {
             ticker.cancel()
+            hrCollector.cancel()
             setLink(Link.IDLE, null)
         }
     }
@@ -446,6 +470,7 @@ class SetTracker(
             },
             lastGesture = lastGesture,
             countingSinceMs = countingSince,
+            heartRate = currentHr,
         )
     }
 

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -56,6 +57,9 @@ class MotionSensorManager(
     // Telemetry diagnostics
     val airpodsDiagnostics = MutableStateFlow("Ready")
     val airpodsPacketCount = MutableStateFlow(0)
+
+    val garminDriver = app.liftodroid.sensor.garmin.GarminBleDriver(context, scope)
+    val liveHeartRate: StateFlow<app.liftodroid.sensor.garmin.GarminMetrics.HeartRate?> = garminDriver.heartRate
 
     // Exercise-to-sensor routing rules
     val exerciseRules = MutableStateFlow(ExerciseSensorRule.DEFAULT_RULES)
@@ -152,7 +156,29 @@ class MotionSensorManager(
                 emitAll(PhoneInternalSensorDriver(context).startMotionStream())
             }
             SensorSourceType.BLUETOOTH_LE -> {
-                throw IOException("Bluetooth LE sensor support coming soon.")
+                val state = garminDriver.connectionState.value
+                if (state !is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+                    throw IOException("Garmin watch is not connected. Please connect your Garmin watch in Sensor Diagnostics.")
+                }
+                emitAll(
+                    garminDriver.accelSamples.map { sample ->
+                        val ax = sample.xG * 9.80665f
+                        val ay = sample.yG * 9.80665f
+                        val az = sample.zG * 9.80665f
+                        val pitch = Math.toDegrees(kotlin.math.atan2(sample.yG.toDouble(), kotlin.math.sqrt(sample.xG * sample.xG + sample.zG * sample.zG).toDouble())).toFloat()
+                        val roll = Math.toDegrees(kotlin.math.atan2(sample.xG.toDouble(), sample.zG.toDouble())).toFloat()
+                        HeadMotionSample(
+                            timestampMs = System.currentTimeMillis(),
+                            pitchDeg = pitch,
+                            yawDeg = 0f,
+                            rollDeg = roll,
+                            accelX = ax,
+                            accelY = ay,
+                            accelZ = az,
+                            verticalAccel = az - 9.80665f
+                        )
+                    }
+                )
             }
         }
     }
@@ -180,6 +206,7 @@ class MotionSensorManager(
         override fun template(profileName: String) = personalTemplates[profileName]
         override fun saveTemplate(profileName: String, template: FloatArray) { personalTemplates[profileName] = template }
         override fun hasPermission() = hasPermission()
+        override fun heartRate() = liveHeartRate.map { it?.bpm }
     }
 
     /**

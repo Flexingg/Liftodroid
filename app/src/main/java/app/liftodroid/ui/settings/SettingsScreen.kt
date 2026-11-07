@@ -19,6 +19,7 @@ import app.liftodroid.nfc.NfcAction
 import app.liftodroid.session.GestureBinding
 import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
+import app.liftodroid.ui.sensor.HeadGestureStudioScreen
 import app.liftodroid.ui.sensor.SensorTestScreen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,6 +69,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var gestureStudioOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
@@ -91,7 +93,11 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onOpenEquipment = { equipmentOpen = true },
         onOpenNfc = { nfcOpen = true },
         onOpenSensorTest = { sensorTestOpen = true },
+        onOpenGestureStudio = { gestureStudioOpen = true },
     )
+    if (gestureStudioOpen) {
+        HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
+    }
     if (sensorTestOpen) {
         SensorTestScreen(app = app, onClose = { sensorTestOpen = false })
     }
@@ -142,6 +148,7 @@ fun SettingsContent(
     onOpenEquipment: () -> Unit = {},
     onOpenNfc: () -> Unit = {},
     onOpenSensorTest: () -> Unit = {},
+    onOpenGestureStudio: () -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -212,6 +219,16 @@ fun SettingsContent(
                 Column(Modifier.weight(1f)) {
                     Text("Sensor Testing & Limb Setup", style = Flow.type.bodyLg, color = c.textPrimary)
                     Text("Test accelerometer live, assign body locations (ears, wrist, ankle), and configure exercise routing.", style = Flow.type.caption, color = c.textSecondary)
+                }
+                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+            }
+            Row(
+                Modifier.fillMaxWidth().flowPressable(onClick = onOpenGestureStudio).padding(FlowSpace.s16),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Custom Head Gestures Studio", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("Record, calibrate & map custom head strokes to sets, weights, reps, and rest.", style = Flow.type.caption, color = c.textSecondary)
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
             }

@@ -1,0 +1,680 @@
+package app.liftodroid.ui.sensor
+
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.liftodroid.AppContainer
+import app.liftodroid.sensor.gesture.CustomGestureDetector
+import app.liftodroid.sensor.gesture.CustomHeadGesture
+import app.liftodroid.sensor.model.HeadMotionSample
+import app.liftodroid.sensor.model.SensorSourceType
+import app.liftodroid.session.HeadphoneAction
+import app.liftodroid.ui.components.FlowButton
+import app.liftodroid.ui.components.FlowButtonStyle
+import app.liftodroid.ui.components.flowCard
+import app.liftodroid.ui.theme.Flow
+import app.liftodroid.ui.theme.FlowRadius
+import app.liftodroid.ui.theme.FlowSpace
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@Composable
+fun HeadGestureStudioScreen(
+    app: AppContainer,
+    onClose: () -> Unit,
+) {
+    val c = Flow.colors
+    val scope = rememberCoroutineScope()
+    val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
+    val customGestures = prefs?.customGestures ?: emptyList()
+
+    var showRecorderDialog by remember { mutableStateOf(false) }
+
+    // Live testing detector
+    val liveDetector = remember { CustomGestureDetector() }
+    LaunchedEffect(customGestures) {
+        liveDetector.gestures = customGestures
+    }
+
+    var liveTestedGesture by remember { mutableStateOf<CustomHeadGesture?>(null) }
+    var liveTestActive by remember { mutableStateOf(false) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        app.tracker.holdOff.value = true
+        onDispose {
+            app.tracker.holdOff.value = false
+            testJob?.cancel()
+        }
+    }
+
+    fun toggleLiveTest() {
+        if (liveTestActive) {
+            testJob?.cancel()
+            testJob = null
+            liveTestActive = false
+        } else {
+            liveTestActive = true
+            liveTestedGesture = null
+            liveDetector.reset()
+            testJob = scope.launch {
+                app.motion.testMotionStream(SensorSourceType.AIRPODS)
+                    .catch { liveTestActive = false }
+                    .collect { sample ->
+                        val matched = liveDetector.process(sample)
+                        if (matched != null) {
+                            liveTestedGesture = matched
+                            app.haptics.setLogged()
+                        }
+                    }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.bgBase)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = c.textPrimary
+                )
+            }
+            Spacer(modifier = Modifier.width(FlowSpace.s4))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Head Gestures Studio",
+                    style = Flow.type.headline,
+                    color = c.textPrimary
+                )
+                Text(
+                    "Record, calibrate & map custom head gestures",
+                    style = Flow.type.caption,
+                    color = c.textSecondary
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = FlowSpace.s16),
+            verticalArrangement = Arrangement.spacedBy(FlowSpace.s16)
+        ) {
+            item {
+                // Info banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .flowCard(FlowRadius.card)
+                        .padding(FlowSpace.s16)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(FlowSpace.s4)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Face, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(FlowSpace.s4))
+                            Text("Motion Template Matching", style = Flow.type.body, color = c.accent)
+                        }
+                        Text(
+                            "Record any head stroke (look left twice, chin tuck, head tilt) while wearing AirPods. " +
+                                "The on-device DTW engine matches your movement profile hands-free during workouts.",
+                            style = Flow.type.caption,
+                            color = c.textSecondary
+                        )
+                    }
+                }
+            }
+
+            item {
+                // Live test bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .flowCard(FlowRadius.card)
+                        .padding(FlowSpace.s16)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Live Test Mode", style = Flow.type.body, color = c.textPrimary)
+                            Text(
+                                if (liveTestedGesture != null) "Triggered: ${liveTestedGesture!!.name} (${liveTestedGesture!!.action.label})"
+                                else if (liveTestActive) "Perform any saved gesture now..."
+                                else "Test all active gestures with AirPods in ear",
+                                style = Flow.type.caption,
+                                color = if (liveTestedGesture != null) Color(0xFF4CAF50) else c.textSecondary
+                            )
+                        }
+                        FlowButton(
+                            text = if (liveTestActive) "Stop" else "Test",
+                            onClick = { toggleLiveTest() },
+                            icon = if (liveTestActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            style = if (liveTestActive) FlowButtonStyle.Danger else FlowButtonStyle.Tonal,
+                            height = 40.dp
+                        )
+                    }
+                }
+            }
+
+            if (customGestures.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = FlowSpace.s32),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Rounded.Face,
+                                contentDescription = null,
+                                tint = c.textSecondary.copy(alpha = 0.4f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(Modifier.height(FlowSpace.s8))
+                            Text("No custom gestures yet", style = Flow.type.body, color = c.textSecondary)
+                            Text("Tap '+ Record Gesture' below to create your first one", style = Flow.type.caption, color = c.textSecondary.copy(alpha = 0.7f))
+                        }
+                    }
+                }
+            } else {
+                items(customGestures, key = { it.id }) { gesture ->
+                    CustomGestureItem(
+                        gesture = gesture,
+                        onToggle = { enabled ->
+                            val updated = customGestures.map {
+                                if (it.id == gesture.id) it.copy(isEnabled = enabled) else it
+                            }
+                            scope.launch { app.settings.setCustomGestures(updated) }
+                        },
+                        onActionChanged = { newAction ->
+                            val updated = customGestures.map {
+                                if (it.id == gesture.id) it.copy(actionKey = newAction.key) else it
+                            }
+                            scope.launch { app.settings.setCustomGestures(updated) }
+                        },
+                        onThresholdChanged = { newThresh ->
+                            val updated = customGestures.map {
+                                if (it.id == gesture.id) it.copy(threshold = newThresh) else it
+                            }
+                            scope.launch { app.settings.setCustomGestures(updated) }
+                        },
+                        onDelete = {
+                            val updated = customGestures.filter { it.id != gesture.id }
+                            scope.launch { app.settings.setCustomGestures(updated) }
+                        }
+                    )
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(FlowSpace.s16)) }
+        }
+
+        // Bottom CTA
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(FlowSpace.s16)
+        ) {
+            FlowButton(
+                text = "+ Record New Gesture",
+                onClick = { showRecorderDialog = true },
+                icon = Icons.Rounded.Add,
+                style = FlowButtonStyle.Primary,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    if (showRecorderDialog) {
+        GestureRecorderDialog(
+            app = app,
+            onDismiss = { showRecorderDialog = false },
+            onSave = { newGesture ->
+                val updated = customGestures + newGesture
+                scope.launch { app.settings.setCustomGestures(updated) }
+                showRecorderDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomGestureItem(
+    gesture: CustomHeadGesture,
+    onToggle: (Boolean) -> Unit,
+    onActionChanged: (HeadphoneAction) -> Unit,
+    onThresholdChanged: (Float) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val c = Flow.colors
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .flowCard(FlowRadius.card)
+            .padding(FlowSpace.s16)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Switch(
+                        checked = gesture.isEnabled,
+                        onCheckedChange = onToggle
+                    )
+                    Spacer(Modifier.width(FlowSpace.s8))
+                    Column {
+                        Text(gesture.name, style = Flow.type.body, color = c.textPrimary)
+                        Text("32-point normalized stroke", style = Flow.type.caption, color = c.textSecondary)
+                    }
+                }
+
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = Color(0xFFEF5350))
+                }
+            }
+
+            // Action Picker Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Action:", style = Flow.type.caption, color = c.textSecondary)
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(FlowRadius.sm))
+                            .background(c.accent.copy(alpha = 0.15f))
+                            .clickable { menuExpanded = true }
+                            .padding(horizontal = FlowSpace.s8, vertical = 6.dp)
+                    ) {
+                        Text(
+                            gesture.action.label,
+                            style = Flow.type.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accent
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(c.surfaceRaised)
+                    ) {
+                        val actions = listOf(
+                            HeadphoneAction.LOG_SET,
+                            HeadphoneAction.START_SET,
+                            HeadphoneAction.STOP_SET,
+                            HeadphoneAction.WEIGHT_UP,
+                            HeadphoneAction.WEIGHT_DOWN,
+                            HeadphoneAction.REP_UP,
+                            HeadphoneAction.REP_DOWN,
+                            HeadphoneAction.SKIP_REST,
+                            HeadphoneAction.ADD_30,
+                            HeadphoneAction.SUB_15,
+                            HeadphoneAction.UNDO_LAST_SET
+                        )
+                        actions.forEach { action ->
+                            DropdownMenuItem(
+                                text = { Text(action.label, color = c.textPrimary) },
+                                onClick = {
+                                    onActionChanged(action)
+                                    menuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sensitivity slider
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Sensitivity Threshold", style = Flow.type.caption, color = c.textSecondary)
+                    Text("%.2f".format(gesture.threshold), style = Flow.type.caption, color = c.textPrimary)
+                }
+                Slider(
+                    value = gesture.threshold,
+                    onValueChange = onThresholdChanged,
+                    valueRange = 0.40f..0.85f
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureRecorderDialog(
+    app: AppContainer,
+    onDismiss: () -> Unit,
+    onSave: (CustomHeadGesture) -> Unit,
+) {
+    val c = Flow.colors
+    val scope = rememberCoroutineScope()
+
+    var step by remember { mutableStateOf("PREP") } // PREP, COUNTDOWN, RECORDING, REVIEW
+    var countdown by remember { mutableIntStateOf(3) }
+    var gestureName by remember { mutableStateOf("") }
+    var selectedAction by remember { mutableStateOf(HeadphoneAction.LOG_SET) }
+    var actionMenuOpen by remember { mutableStateOf(false) }
+
+    val capturedSamples = remember { mutableStateListOf<HeadMotionSample>() }
+    var recordJob by remember { mutableStateOf<Job?>(null) }
+
+    // Waveform visualization data
+    val pitchWave = remember { mutableStateListOf<Float>() }
+    val yawWave = remember { mutableStateListOf<Float>() }
+
+    fun startRecordingCountdown() {
+        step = "COUNTDOWN"
+        countdown = 3
+        capturedSamples.clear()
+        pitchWave.clear()
+        yawWave.clear()
+
+        recordJob = scope.launch {
+            for (i in 3 downTo 1) {
+                countdown = i
+                app.haptics.countdownTick(1)
+                delay(1000)
+            }
+            step = "RECORDING"
+            app.haptics.countStarted()
+
+            val recordStartMs = System.currentTimeMillis()
+            app.motion.testMotionStream(SensorSourceType.AIRPODS)
+                .catch { }
+                .collect { sample ->
+                    capturedSamples.add(sample)
+                    pitchWave.add(sample.pitchDeg)
+                    yawWave.add(sample.yawDeg)
+
+                    // Capture exactly 1.5 seconds of motion
+                    if (System.currentTimeMillis() - recordStartMs > 1500L) {
+                        recordJob?.cancel()
+                        app.haptics.countStopped()
+                        if (gestureName.isBlank()) {
+                            gestureName = "Custom Gesture #${(1..99).random()}"
+                        }
+                        step = "REVIEW"
+                    }
+                }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            recordJob?.cancel()
+            onDismiss()
+        },
+        containerColor = c.surfaceRaised,
+        title = {
+            Text(
+                when (step) {
+                    "PREP" -> "Record Head Gesture"
+                    "COUNTDOWN" -> "Get Ready..."
+                    "RECORDING" -> "Move Your Head Now!"
+                    else -> "Review & Bind Action"
+                },
+                style = Flow.type.headline,
+                color = c.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(FlowSpace.s16)
+            ) {
+                when (step) {
+                    "PREP" -> {
+                        Text(
+                            "Put on your AirPods and sit or stand upright. When you tap Start, you'll have a 3-second countdown before performing your head movement.",
+                            style = Flow.type.body,
+                            color = c.textSecondary
+                        )
+                    }
+                    "COUNTDOWN" -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "$countdown",
+                                fontSize = 64.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = c.accent
+                            )
+                        }
+                    }
+                    "RECORDING" -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Capturing motion stroke...", style = Flow.type.body, color = Color(0xFFEF5350))
+                                Spacer(Modifier.height(FlowSpace.s8))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.8f))
+                            }
+                        }
+                    }
+                    "REVIEW" -> {
+                        OutlinedTextField(
+                            value = gestureName,
+                            onValueChange = { gestureName = it },
+                            label = { Text("Gesture Name") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // Action selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Bound Action:", style = Flow.type.caption, color = c.textSecondary)
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(FlowRadius.sm))
+                                        .background(c.accent.copy(alpha = 0.15f))
+                                        .clickable { actionMenuOpen = true }
+                                        .padding(horizontal = FlowSpace.s8, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        selectedAction.label,
+                                        style = Flow.type.caption,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.accent
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = actionMenuOpen,
+                                    onDismissRequest = { actionMenuOpen = false }
+                                ) {
+                                    val actions = listOf(
+                                        HeadphoneAction.LOG_SET,
+                                        HeadphoneAction.START_SET,
+                                        HeadphoneAction.STOP_SET,
+                                        HeadphoneAction.WEIGHT_UP,
+                                        HeadphoneAction.WEIGHT_DOWN,
+                                        HeadphoneAction.REP_UP,
+                                        HeadphoneAction.REP_DOWN,
+                                        HeadphoneAction.SKIP_REST,
+                                        HeadphoneAction.ADD_30,
+                                        HeadphoneAction.SUB_15
+                                    )
+                                    actions.forEach { act ->
+                                        DropdownMenuItem(
+                                            text = { Text(act.label) },
+                                            onClick = {
+                                                selectedAction = act
+                                                actionMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Stroke waveform preview
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(80.dp)
+                                .clip(RoundedCornerShape(FlowRadius.sm))
+                                .background(c.bgBase)
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize().padding(FlowSpace.s4)) {
+                                if (pitchWave.size >= 2) {
+                                    val stepX = size.width / (pitchWave.size - 1)
+                                    val midY = size.height / 2f
+                                    val path = Path()
+                                    pitchWave.forEachIndexed { i, deg ->
+                                        val x = i * stepX
+                                        val y = (midY - deg * 1.5f).coerceIn(0f, size.height)
+                                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                    }
+                                    drawPath(path, color = Color(0xFF4CAF50), style = Stroke(width = 3f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when (step) {
+                "PREP" -> {
+                    FlowButton(
+                        text = "Start Recording",
+                        onClick = { startRecordingCountdown() },
+                        style = FlowButtonStyle.Primary
+                    )
+                }
+                "REVIEW" -> {
+                    FlowButton(
+                        text = "Save Gesture",
+                        onClick = {
+                            val (pitchSig, yawSig, rollSig) = CustomHeadGesture.extractTemplate(capturedSamples)
+                            val gesture = CustomHeadGesture(
+                                id = UUID.randomUUID().toString(),
+                                name = gestureName.ifBlank { "Head Gesture" },
+                                actionKey = selectedAction.key,
+                                pitchSeries = pitchSig,
+                                yawSeries = yawSig,
+                                rollSeries = rollSig,
+                                threshold = 0.60f
+                            )
+                            onSave(gesture)
+                        },
+                        style = FlowButtonStyle.Primary
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                recordJob?.cancel()
+                onDismiss()
+            }) {
+                Text("Cancel", color = c.textSecondary)
+            }
+        }
+    )
+}

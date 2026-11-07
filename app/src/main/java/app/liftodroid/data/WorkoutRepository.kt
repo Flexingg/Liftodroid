@@ -176,6 +176,59 @@ class WorkoutRepository(
         dao.upsertActive(a.copy(restEndsAtMs = (a.restEndsAtMs + deltaSec * 1000L).coerceAtLeast(now()), restTotalSec = (a.restTotalSec + deltaSec).coerceAtLeast(1), updatedAtMs = now()))
     }
 
+    suspend fun adjustNextSetWeight(delta: Double) = stateLock.withLock {
+        val a = dao.active() ?: return@withLock
+        val w = decode(a.snapshotJson)
+        val targets = app.liftodroid.ui.workout.SetFlow.targets(w)
+        val next = app.liftodroid.ui.workout.SetFlow.executionOrder(targets).firstOrNull { it.completed == null } ?: return@withLock
+
+        val updatedEntries = w.entries.map { entry ->
+            if (entry.entryId != next.entryId) entry
+            else {
+                val updateSets = { sets: List<app.liftodroid.data.remote.SetDto> ->
+                    sets.map { s ->
+                        if (s.setId != next.setId) s
+                        else {
+                            val currentWeight = s.weight?.toDoubleOrNull() ?: 0.0
+                            val newWeight = (currentWeight + delta).coerceAtLeast(0.0)
+                            val formatted = if (newWeight % 1.0 == 0.0) newWeight.toInt().toString() else "%.1f".format(newWeight)
+                            s.copy(weight = formatted, originalWeight = formatted)
+                        }
+                    }
+                }
+                entry.copy(warmupSets = updateSets(entry.warmupSets), sets = updateSets(entry.sets))
+            }
+        }
+        val updatedWorkout = w.copy(entries = updatedEntries)
+        dao.upsertActive(a.copy(snapshotJson = encode(updatedWorkout), updatedAtMs = now()))
+    }
+
+    suspend fun adjustNextSetReps(delta: Int) = stateLock.withLock {
+        val a = dao.active() ?: return@withLock
+        val w = decode(a.snapshotJson)
+        val targets = app.liftodroid.ui.workout.SetFlow.targets(w)
+        val next = app.liftodroid.ui.workout.SetFlow.executionOrder(targets).firstOrNull { it.completed == null } ?: return@withLock
+
+        val updatedEntries = w.entries.map { entry ->
+            if (entry.entryId != next.entryId) entry
+            else {
+                val updateSets = { sets: List<app.liftodroid.data.remote.SetDto> ->
+                    sets.map { s ->
+                        if (s.setId != next.setId) s
+                        else {
+                            val curReps = s.reps ?: 1
+                            val newReps = (curReps + delta).coerceAtLeast(1)
+                            s.copy(reps = newReps)
+                        }
+                    }
+                }
+                entry.copy(warmupSets = updateSets(entry.warmupSets), sets = updateSets(entry.sets))
+            }
+        }
+        val updatedWorkout = w.copy(entries = updatedEntries)
+        dao.upsertActive(a.copy(snapshotJson = encode(updatedWorkout), updatedAtMs = now()))
+    }
+
     /** Start a rest countdown by hand (when auto-start is off in Settings). */
     suspend fun startRest(sec: Int) = stateLock.withLock {
         val a = dao.active() ?: return@withLock

@@ -37,11 +37,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import app.liftodroid.sensor.garmin.DiscoveredGarminDevice
+import app.liftodroid.sensor.garmin.GarminBleScanner
+import app.liftodroid.sensor.garmin.GarminConnectionState
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -94,10 +102,21 @@ fun SensorTestScreen(
     val scope = rememberCoroutineScope()
     val motionManager = app.motion
 
+    var gestureStudioOpen by remember { mutableStateOf(false) }
+    var garminScanJob by remember { mutableStateOf<Job?>(null) }
+
     // Only one app connection to the AirPods can be open: the workout's live tracker steps aside while this screen is.
     androidx.compose.runtime.DisposableEffect(Unit) {
         app.tracker.holdOff.value = true
-        onDispose { app.tracker.holdOff.value = false }
+        onDispose {
+            app.tracker.holdOff.value = false
+            garminScanJob?.cancel()
+        }
+    }
+
+    if (gestureStudioOpen) {
+        HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
+        return
     }
 
     // Head-gesture test: the same detector the workout uses, with the lifter's own settings.
@@ -122,6 +141,11 @@ fun SensorTestScreen(
     val phoneLoc by motionManager.phoneLocation.collectAsStateWithLifecycle()
     val airpodsDiag by motionManager.airpodsDiagnostics.collectAsStateWithLifecycle()
     val airpodsPkts by motionManager.airpodsPacketCount.collectAsStateWithLifecycle()
+
+    val garminConnState by motionManager.garminDriver.connectionState.collectAsStateWithLifecycle()
+    val garminHr by motionManager.liveHeartRate.collectAsStateWithLifecycle()
+    var discoveredGarminDevices by remember { mutableStateOf<List<DiscoveredGarminDevice>>(emptyList()) }
+    var isScanningGarmin by remember { mutableStateOf(false) }
 
     // Live sensor values
     var latestSample by remember { mutableStateOf<HeadMotionSample?>(null) }
@@ -174,6 +198,27 @@ fun SensorTestScreen(
     }
 
     val context = LocalContext.current
+
+    fun startGarminScan() {
+        garminScanJob?.cancel()
+        isScanningGarmin = true
+        val bluetoothManager = context.getSystemService(android.content.Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = bluetoothManager?.adapter
+        garminScanJob = scope.launch {
+            GarminBleScanner.scan(adapter)
+                .catch { isScanningGarmin = false }
+                .collect { list ->
+                    discoveredGarminDevices = list
+                }
+        }
+    }
+
+    fun stopGarminScan() {
+        garminScanJob?.cancel()
+        garminScanJob = null
+        isScanningGarmin = false
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -240,23 +285,153 @@ fun SensorTestScreen(
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             FlowSegmented(
                 options = listOf(
-                    SensorSourceType.AIRPODS to "AirPods (AACP)",
+                    SensorSourceType.AIRPODS to "AirPods",
                     SensorSourceType.PHONE_IMU to "Phone IMU",
+                    SensorSourceType.BLUETOOTH_LE to "Garmin BLE",
                 ),
                 selected = selectedSource,
                 onSelect = {
                     stopStream()
                     selectedSource = it
+                    if (it == SensorSourceType.BLUETOOTH_LE) {
+                        motionManager.phoneLocation.value = BodyLocation.WRIST
+                        scope.launch { app.settings.setPhoneLocation(BodyLocation.WRIST.id) }
+                    }
                 },
             )
             Text(
                 when (selectedSource) {
                     SensorSourceType.AIRPODS -> "Reads orientation registers and vertical acceleration from connected AirPods via Bluetooth Classic L2CAP."
                     SensorSourceType.PHONE_IMU -> "Reads internal hardware accelerometer and orientation sensors. Great for testing movement without earbuds."
-                    SensorSourceType.BLUETOOTH_LE -> "Generic Bluetooth Low Energy peripheral."
+                    SensorSourceType.BLUETOOTH_LE -> "Connects directly to Garmin Venu 2 over Bluetooth Low Energy to stream wrist accelerometer and live heart rate."
                 },
                 style = Flow.type.caption, color = c.textSecondary,
             )
+
+            // Custom Head Gestures Studio shortcut button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(FlowRadius.sm))
+                    .background(c.accent.copy(alpha = 0.12f))
+                    .clickable { gestureStudioOpen = true }
+                    .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(FlowSpace.s8))
+                    Text("Custom Head Gestures Studio", style = Flow.type.body, color = c.accent)
+                }
+                Text("Open", style = Flow.type.caption, color = c.accent)
+            }
+        }
+
+        // Garmin BLE Watch Connection card (shown when Garmin is selected)
+        if (selectedSource == SensorSourceType.BLUETOOTH_LE) {
+            SectionHeader("Garmin Watch Connection")
+            Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when (val st = garminConnState) {
+                                is GarminConnectionState.Connected -> st.deviceName
+                                GarminConnectionState.Connecting -> "Connecting to watch..."
+                                GarminConnectionState.Handshake -> "Negotiating GFDI protocol..."
+                                is GarminConnectionState.Error -> "Connection error"
+                                GarminConnectionState.Disconnected -> "Garmin Watch (BLE)"
+                            },
+                            style = Flow.type.bodyLg,
+                            color = c.textPrimary
+                        )
+                        Text(
+                            when (val st = garminConnState) {
+                                is GarminConnectionState.Connected -> "Model: ${st.model ?: "Garmin"} · Firmware: ${st.firmware ?: "Active"}"
+                                is GarminConnectionState.Error -> st.message
+                                else -> "Compatible with Garmin Venu 2, Fenix, Forerunner, and Vivo series"
+                            },
+                            style = Flow.type.caption,
+                            color = if (garminConnState is GarminConnectionState.Connected) c.accent else c.textTertiary
+                        )
+                    }
+
+                    if (garminConnState is GarminConnectionState.Connected) {
+                        FlowButton(
+                            text = "Disconnect",
+                            onClick = { motionManager.garminDriver.disconnect() },
+                            style = FlowButtonStyle.Tonal,
+                            height = FlowTargets.min
+                        )
+                    } else {
+                        FlowButton(
+                            text = if (isScanningGarmin) "Stop" else "Scan",
+                            icon = Icons.Rounded.Bluetooth,
+                            onClick = {
+                                if (isScanningGarmin) stopGarminScan() else startGarminScan()
+                            },
+                            style = if (isScanningGarmin) FlowButtonStyle.Tonal else FlowButtonStyle.Primary,
+                            height = FlowTargets.min
+                        )
+                    }
+                }
+
+                // Heart rate pill if available
+                if (garminHr != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(FlowRadius.sm))
+                            .background(Color(0xFFEF5350).copy(alpha = 0.15f))
+                            .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color(0xFFEF5350), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(FlowSpace.s8))
+                        Text(
+                            "Live Heart Rate: ${garminHr!!.bpm} bpm" + (garminHr!!.restingBpm?.let { " (Resting $it)" } ?: ""),
+                            style = Flow.type.body,
+                            color = Color(0xFFEF5350)
+                        )
+                    }
+                }
+
+                // Discovered Garmin Devices list
+                if (garminConnState !is GarminConnectionState.Connected && discoveredGarminDevices.isNotEmpty()) {
+                    Text("Found Devices:", style = Flow.type.caption, color = c.textSecondary)
+                    discoveredGarminDevices.forEach { dev ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(FlowRadius.sm))
+                                .background(c.surfaceRaised)
+                                .padding(FlowSpace.s12),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(dev.name, style = Flow.type.body, color = c.textPrimary)
+                                Text("${dev.address} · RSSI: ${dev.rssi} dBm", style = Flow.type.caption, color = c.textTertiary)
+                            }
+                            FlowButton(
+                                text = "Connect",
+                                onClick = {
+                                    stopGarminScan()
+                                    motionManager.garminDriver.connect(dev.device)
+                                    scope.launch {
+                                        app.settings.setGarminDevice(dev.address, dev.name)
+                                    }
+                                },
+                                style = FlowButtonStyle.Primary,
+                                height = FlowTargets.min
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Body Placement / Limb Assignment

@@ -185,7 +185,13 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
             StatusDot(ui.status, tintAnimated, ui.reps)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(trackerHeadline(ui), style = Flow.type.headline, color = tintAnimated, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(trackerHeadline(ui), style = Flow.type.headline, color = tintAnimated, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ui.heartRate != null && ui.heartRate > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("❤️ ${ui.heartRate} bpm", style = Flow.type.caption, color = c.danger)
+                    }
+                }
                 Text(trackerSubline(ui), style = Flow.type.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (ui.status == TrackerStatus.COUNTING || ui.status == TrackerStatus.STOPPED) {

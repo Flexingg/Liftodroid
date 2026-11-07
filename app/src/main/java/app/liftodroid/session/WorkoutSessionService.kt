@@ -89,6 +89,9 @@ class WorkoutSessionService : LifecycleService() {
                     is app.liftodroid.sensor.hub.TrackerEvent.LogRequested -> {
                         headphoneRemote?.executeAction(HeadphoneAction.LOG_SET)
                     }
+                    is app.liftodroid.sensor.hub.TrackerEvent.CustomGesture -> {
+                        headphoneRemote?.executeAction(e.gesture.action)
+                    }
                     app.liftodroid.sensor.hub.TrackerEvent.Connected -> Unit
                 }
             }

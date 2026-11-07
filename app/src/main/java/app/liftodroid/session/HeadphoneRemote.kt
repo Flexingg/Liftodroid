@@ -24,6 +24,12 @@ import kotlinx.coroutines.launch
 enum class HeadphoneAction(val key: String, val label: String) {
     LOG_OR_SKIP("log_or_skip", "Log Set / Skip Rest"),
     LOG_SET("log_set", "Log Current Set"),
+    START_SET("start_set", "Start Counting Set"),
+    STOP_SET("stop_set", "Stop Counting Set"),
+    WEIGHT_UP("weight_up", "Weight +"),
+    WEIGHT_DOWN("weight_down", "Weight −"),
+    REP_UP("rep_up", "Reps +1"),
+    REP_DOWN("rep_down", "Reps −1"),
     SKIP_REST("skip_rest", "Skip Rest Timer"),
     ADD_30("add_30", "+30s Rest"),
     SUB_15("sub_15", "−15s Rest"),
@@ -80,6 +86,7 @@ data class HeadphonePrefs(
     val gestureStrength: app.liftodroid.sensor.engine.GestureStrength = app.liftodroid.sensor.engine.GestureStrength.DOUBLE,
     val gestureSensitivity: app.liftodroid.sensor.engine.GestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.NORMAL,
     val logSetOnStopGestureWhenStopped: Boolean = true,
+    val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
 )
 
 /** The tracker's settings, from the headphone preferences. */
@@ -91,6 +98,7 @@ fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
     sensitivity = gestureSensitivity,
     autoReps = autoPopulateDetectedReps,
     logOnStopWhenStopped = logSetOnStopGestureWhenStopped,
+    customGestures = customGestures,
 )
 
 /**
@@ -303,6 +311,32 @@ class HeadphoneRemote(
                 }
             }
             HeadphoneAction.LOG_SET -> completeCurrentSet(curActive)
+            HeadphoneAction.START_SET -> {
+                tracker?.startCounting()
+                haptics.countStarted()
+            }
+            HeadphoneAction.STOP_SET -> {
+                tracker?.stopCounting()
+                haptics.countStopped()
+            }
+            HeadphoneAction.WEIGHT_UP -> {
+                val delta = if (settings.prefs.first().units == "lbs") 5.0 else 2.5
+                repo.adjustNextSetWeight(delta)
+                haptics.countdownTick(1)
+            }
+            HeadphoneAction.WEIGHT_DOWN -> {
+                val delta = if (settings.prefs.first().units == "lbs") -5.0 else -2.5
+                repo.adjustNextSetWeight(delta)
+                haptics.countdownTick(1)
+            }
+            HeadphoneAction.REP_UP -> {
+                repo.adjustNextSetReps(1)
+                haptics.repCounted()
+            }
+            HeadphoneAction.REP_DOWN -> {
+                repo.adjustNextSetReps(-1)
+                haptics.repCounted()
+            }
             HeadphoneAction.SKIP_REST -> {
                 repo.skipRest()
                 haptics.restOver()

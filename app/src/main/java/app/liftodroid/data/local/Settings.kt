@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.liftodroid.data.remote.ClientIdentity
+import app.liftodroid.data.remote.LiftosaurApi.Companion.LiftoJson
+import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,6 +34,9 @@ data class UserPrefs(
     val activeGymProfile: String = "Default Gym",
     val airpodsLocation: String = "ears",
     val phoneLocation: String = "wrist",
+    val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
+    val garminDeviceAddress: String? = null,
+    val garminDeviceName: String? = null,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -71,11 +76,15 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 gestureStrength = app.liftodroid.sensor.engine.GestureStrength.fromKey(it[GESTURE_STRENGTH]),
                 gestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.fromKey(it[GESTURE_SENSITIVITY]),
                 logSetOnStopGestureWhenStopped = it[GESTURE_LOG_ON_STOP] ?: true,
+                customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
             airpodsLocation = it[AIRPODS_LOCATION] ?: "ears",
             phoneLocation = it[PHONE_LOCATION] ?: "wrist",
+            customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
+            garminDeviceAddress = it[GARMIN_DEVICE_ADDRESS],
+            garminDeviceName = it[GARMIN_DEVICE_NAME],
         )
     }
 
@@ -122,6 +131,15 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     suspend fun setShowExerciseImages(on: Boolean) = ds.edit { it[SHOW_IMAGES] = on }
     suspend fun setUnitPref(pref: app.liftodroid.domain.UnitPref) = ds.edit { it[UNITS] = pref.key }
 
+    suspend fun setCustomGestures(gestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture>) = ds.edit {
+        it[CUSTOM_GESTURES_JSON] = LiftoJson.encodeToString(gestures)
+    }
+
+    suspend fun setGarminDevice(address: String?, name: String?) = ds.edit {
+        if (address == null) it.remove(GARMIN_DEVICE_ADDRESS) else it[GARMIN_DEVICE_ADDRESS] = address
+        if (name == null) it.remove(GARMIN_DEVICE_NAME) else it[GARMIN_DEVICE_NAME] = name
+    }
+
     /** Stable for the life of the installation; the API uses it to attribute writes. */
     suspend fun identity(): ClientIdentity {
         val existing = ds.data.first()[DEVICE_ID]
@@ -148,6 +166,9 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val GESTURE_STRENGTH = stringPreferencesKey("gesture_strength")
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val GESTURE_LOG_ON_STOP = booleanPreferencesKey("gesture_log_on_stop")
+        val CUSTOM_GESTURES_JSON = stringPreferencesKey("custom_gestures_json")
+        val GARMIN_DEVICE_ADDRESS = stringPreferencesKey("garmin_device_address")
+        val GARMIN_DEVICE_NAME = stringPreferencesKey("garmin_device_name")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")
         val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
         val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")
