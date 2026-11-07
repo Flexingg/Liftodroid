@@ -184,4 +184,43 @@ class AirPodsAacpDriverTest {
         // AirPods 5 CMA service 79 (0x4F)
         assertEquals(0x4F.toByte(), AirPodsAacpDriver.START_MOTION_AIRPODS_5_CMA[17])
     }
+
+    @Test
+    fun testDescribePacket_earDetection() {
+        val driver = AirPodsAacpDriver()
+        // In-ear: Left=0 (in-ear), Right=0 (in-ear)
+        val inEarPkt = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x00)
+        val descIn = driver.describePacket(inEarPkt, inEarPkt.size)
+        assertTrue("Expected In-Ear description, got: $descIn", descIn.contains("In-Ear"))
+
+        // Out-of-ear: Left=1 (out), Right=1 (out)
+        val outEarPkt = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x01, 0x01)
+        val descOut = driver.describePacket(outEarPkt, outEarPkt.size)
+        assertTrue("Expected Out-of-ear description, got: $descOut", descOut.contains("Out-of-ear"))
+    }
+
+    @Test
+    fun testParseAllPackets_extractsMultipleSamples() {
+        val driver = AirPodsAacpDriver()
+
+        fun make58BytePayload(vertG: Short): ByteArray {
+            val payload = ByteArray(58)
+            val buffer = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.putShort(20, 0.toShort())
+            buffer.putShort(22, 16000.toShort())
+            buffer.putShort(24, 16000.toShort()) // 90 deg pitch
+            buffer.putShort(30, vertG)           // az
+            return byteArrayOf(0x1A, 0x3A) + payload
+        }
+
+        val frame1 = make58BytePayload(800)
+        val frame2 = make58BytePayload(1200)
+        val combined = frame1 + frame2
+
+        val samples = driver.parseAllPackets(combined, combined.size, 5000L)
+        assertEquals(2, samples.size)
+        assertEquals(0.8f, samples[0].verticalAccel, 0.01f)
+        assertEquals(1.2f, samples[1].verticalAccel, 0.01f)
+    }
 }
+

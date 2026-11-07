@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -300,8 +301,9 @@ class AirPodsAacpDriver(
      * Creates a BluetoothSocket to the device on Classic L2CAP PSM 0x1001.
      * Incorporates LibrePods v2.0.0-alpha.4 constructor signatures (including Android 16/17 A16QPR3)
      * with auth=true, encrypt=true, and UUID 74ec2172-0bad-4d01-8f77-997b2be0722a.
+     * Returns the connected socket and the signature name used.
      */
-    fun createL2capSocket(targetDevice: BluetoothDevice): BluetoothSocket? {
+    fun createL2capSocket(targetDevice: BluetoothDevice): Pair<BluetoothSocket, String>? {
         val adapter: BluetoothAdapter? = try {
             BluetoothAdapter.getDefaultAdapter()
         } catch (_: Throwable) {
@@ -311,26 +313,28 @@ class AirPodsAacpDriver(
         val psm = AAP_PSM // 4097
         val uuid = AAP_UUID
 
-        // Constructor signatures matching LibrePods v2.0.0-alpha.4 Utils.kt
-        val constructorSpecs: List<Array<Any?>> = buildList {
+        // Constructor signatures matching LibrePods v2.0.0-alpha.4 Utils.kt + Android 16/17 (auth=true, encrypt=true)
+        val constructorSpecs: List<Pair<String, Array<Any?>>> = buildList {
             if (adapter != null) {
-                add(arrayOf(adapter, targetDevice, type, true, true, psm, uuid)) // Android 16/17 (A16QPR3)
-                add(arrayOf(adapter, targetDevice, type, false, false, psm, uuid))
+                // Android 16 / 17 (A16QPR3): constructors with adapter
+                add("ctor[adapter,device,type,auth,enc,psm,uuid]" to arrayOf(adapter, targetDevice, type, true, true, psm, uuid))
+                add("ctor[adapter,device,type,fd1,auth,enc,psm,uuid]" to arrayOf(adapter, targetDevice, type, 1, true, true, psm, uuid))
+                add("ctor[adapter,device,type,fd-1,auth,enc,psm,uuid]" to arrayOf(adapter, targetDevice, type, -1, true, true, psm, uuid))
+                add("ctor[adapter,type,fd1,auth,enc,device,psm,uuid]" to arrayOf(adapter, type, 1, true, true, targetDevice, psm, uuid))
+                add("ctor[adapter,type,fd-1,auth,enc,device,psm,uuid]" to arrayOf(adapter, type, -1, true, true, targetDevice, psm, uuid))
             }
-            add(arrayOf(targetDevice, type, true, true, psm, uuid))
-            add(arrayOf(targetDevice, type, 1, true, true, psm, uuid))
-            add(arrayOf(type, 1, true, true, targetDevice, psm, uuid))
-            add(arrayOf(type, true, true, targetDevice, psm, uuid))
-            add(arrayOf(targetDevice, type, false, false, psm, uuid))
-            add(arrayOf(type, false, false, targetDevice, psm, uuid))
+            // Classic Android constructors (LibrePods alpha 4 Utils.kt)
+            add("ctor[device,type,auth,enc,psm,uuid]" to arrayOf(targetDevice, type, true, true, psm, uuid))
+            add("ctor[device,type,fd1,auth,enc,psm,uuid]" to arrayOf(targetDevice, type, 1, true, true, psm, uuid))
+            add("ctor[device,type,fd-1,auth,enc,psm,uuid]" to arrayOf(targetDevice, type, -1, true, true, psm, uuid))
+            add("ctor[type,fd1,auth,enc,device,psm,uuid]" to arrayOf(type, 1, true, true, targetDevice, psm, uuid))
+            add("ctor[type,fd-1,auth,enc,device,psm,uuid]" to arrayOf(type, -1, true, true, targetDevice, psm, uuid))
+            add("ctor[type,auth,enc,device,psm,uuid]" to arrayOf(type, true, true, targetDevice, psm, uuid))
         }
 
-        val constructors = BluetoothSocket::class.java.declaredConstructors
-        Log.d(TAG, "BluetoothSocket has ${constructors.size} constructors:")
-
-        for ((index, params) in constructorSpecs.withIndex()) {
+        // Attempt 1: Exact signature matching via getDeclaredConstructor (LibrePods Utils.kt logic)
+        for ((name, params) in constructorSpecs) {
             try {
-                Log.d(TAG, "Trying constructor signature #${index + 1}")
                 val paramTypes = params.map {
                     when (it) {
                         is Int -> Int::class.javaPrimitiveType ?: Int::class.java
@@ -339,38 +343,55 @@ class AirPodsAacpDriver(
                         else -> it::class.java
                     }
                 }.toTypedArray()
-
-                // Try finding matching constructor by parameter types
-                val matchingCtor = constructors.firstOrNull { ctor ->
-                    val ctorParams = ctor.parameterTypes
-                    if (ctorParams.size != paramTypes.size) return@firstOrNull false
-                    ctorParams.indices.all { i ->
-                        ctorParams[i].isAssignableFrom(paramTypes[i]) ||
-                            (ctorParams[i] == Int::class.javaPrimitiveType && paramTypes[i] == Int::class.javaPrimitiveType) ||
-                            (ctorParams[i] == Boolean::class.javaPrimitiveType && paramTypes[i] == Boolean::class.javaPrimitiveType)
-                    }
-                }
-
-                if (matchingCtor != null) {
-                    matchingCtor.isAccessible = true
-                    val socket = matchingCtor.newInstance(*params) as BluetoothSocket
-                    Log.d(TAG, "Successfully created BluetoothSocket with signature #${index + 1}")
-                    return socket
-                }
+                val constructor = BluetoothSocket::class.java.getDeclaredConstructor(*paramTypes)
+                constructor.isAccessible = true
+                val socket = constructor.newInstance(*params) as BluetoothSocket
+                Log.i(TAG, "Successfully created BluetoothSocket via $name")
+                return Pair(socket, name)
             } catch (e: Exception) {
-                Log.w(TAG, "Constructor signature #${index + 1} failed: ${e.message}")
+                Log.d(TAG, "$name failed: ${e.message}")
             }
         }
 
-        // Fallback: BluetoothDevice.createInsecureL2capSocket / createL2capSocket
-        for (methodName in listOf("createInsecureL2capSocket", "createL2capSocket")) {
+        // Attempt 2: Flexible search across all declared constructors matching parameter count and types
+        val declaredCtors = BluetoothSocket::class.java.declaredConstructors
+        for (ctor in declaredCtors) {
+            val ctorParams = ctor.parameterTypes
+            for ((name, params) in constructorSpecs) {
+                if (ctorParams.size != params.size) continue
+                val paramTypes = params.map {
+                    when (it) {
+                        is Int -> Int::class.javaPrimitiveType ?: Int::class.java
+                        is Boolean -> Boolean::class.javaPrimitiveType ?: Boolean::class.java
+                        null -> Any::class.java
+                        else -> it::class.java
+                    }
+                }
+                val matches = ctorParams.indices.all { i ->
+                    ctorParams[i] == paramTypes[i] || ctorParams[i].isAssignableFrom(paramTypes[i])
+                }
+                if (matches) {
+                    try {
+                        ctor.isAccessible = true
+                        val socket = ctor.newInstance(*params) as BluetoothSocket
+                        Log.i(TAG, "Successfully created BluetoothSocket via flexible $name")
+                        return Pair(socket, "flex-$name")
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Flexible match $name failed: ${e.message}")
+                    }
+                }
+            }
+        }
+
+        // Attempt 3: Public / Hidden device methods (SECURE first)
+        for (methodName in listOf("createL2capSocket", "createL2capChannel", "createInsecureL2capSocket")) {
             try {
                 val method = targetDevice.javaClass.getMethod(methodName, Int::class.javaPrimitiveType)
                 method.isAccessible = true
                 val socket = method.invoke(targetDevice, AAP_PSM) as? BluetoothSocket
                 if (socket != null) {
-                    Log.d(TAG, "Created L2CAP socket via BluetoothDevice.$methodName")
-                    return socket
+                    Log.i(TAG, "Created L2CAP socket via BluetoothDevice.$methodName")
+                    return Pair(socket, "method-$methodName")
                 }
             } catch (t: Throwable) {
                 Log.d(TAG, "Method $methodName failed: ${t.message}")
@@ -381,29 +402,102 @@ class AirPodsAacpDriver(
     }
 
     /**
-     * Connects to the AirPods and emits a continuous stream of [HeadMotionSample] objects.
-     * Executes the LibrePods v2.0.0-alpha.4 session initialization and motion activation.
+     * Inspects raw AACP byte header and payload to produce a human-readable diagnostic status.
      */
-    fun startMotionStream(): Flow<HeadMotionSample> = flow {
+    fun describePacket(bytes: ByteArray, length: Int): String {
+        if (length < 6) return "Raw data (${length}B)"
+        val type = bytes[0]
+        val opcode = bytes[4]
+
+        if (type == 0x01.toByte()) {
+            return "Connect Ack (AACP Svc 4)"
+        }
+        if (type == 0x04.toByte()) {
+            return when (opcode) {
+                0x06.toByte() -> {
+                    // Ear detection response (LibrePods EarDetectionResponsePacket)
+                    val l = if (length > 6) bytes[6].toInt() and 0xFF else -1
+                    val r = if (length > 7) bytes[7].toInt() and 0xFF else -1
+                    fun status(s: Int) = when (s) {
+                        0 -> "In-Ear"
+                        1 -> "Out-Ear"
+                        2 -> "In-Case"
+                        3 -> "Disc"
+                        else -> "$s"
+                    }
+                    if (l == 0 || r == 0) "In-Ear (L:${status(l)}, R:${status(r)})"
+                    else "Out-of-ear (L:${status(l)}, R:${status(r)}) - Place in ear!"
+                }
+                0x04.toByte() -> "Battery info received"
+                0x08.toByte() -> "Bud role assigned"
+                0x02.toByte() -> "Capabilities response"
+                0x09.toByte() -> "Control command state"
+                0x17.toByte() -> "Motion / Buddy frame"
+                0x31.toByte() -> "Magic keys response"
+                0x19.toByte() -> "Stem press event"
+                0x29.toByte() -> "Country code response"
+                0x4D.toByte() -> "Feature capabilities ack"
+                else -> "AACP Opcode 0x%02X".format(opcode)
+            }
+        }
+        return "Packet (${length}B)"
+    }
+
+    /**
+     * Parses all [HeadMotionSample] instances from a buffer (e.g. if multiple concatenated packets arrive).
+     */
+    fun parseAllPackets(bytes: ByteArray, length: Int = bytes.size, timestampMs: Long = System.currentTimeMillis()): List<HeadMotionSample> {
+        val results = mutableListOf<HeadMotionSample>()
+
+        // Fast Path 1: Search for protobuf payload tag `0x1A 0x3A` (Field 3 bytes, length 58)
+        var i = 0
+        while (i <= length - 60) {
+            if (bytes[i] == 0x1A.toByte() && bytes[i + 1] == 0x3A.toByte()) {
+                val payload = bytes.copyOfRange(i + 2, i + 2 + 58)
+                val sample = decode58BytePayload(payload, timestampMs)
+                if (sample != null) {
+                    results.add(sample)
+                    i += 60
+                    continue
+                }
+            }
+            i++
+        }
+
+        if (results.isNotEmpty()) return results
+
+        // Path 2: Single packet parse fallback
+        val single = parsePacket(bytes, length, timestampMs)
+        if (single != null) {
+            results.add(single)
+        }
+
+        return results
+    }
+
+    /**
+     * Connects to the AirPods and emits a continuous stream of [HeadMotionSample] objects.
+     * Uses parallel reader and sender coroutines matching LibrePods v2.0.0-alpha.4.
+     */
+    fun startMotionStream(): Flow<HeadMotionSample> = kotlinx.coroutines.flow.channelFlow {
         val target = device ?: throw IOException("No BluetoothDevice provided to AirPodsAacpDriver")
-        val socket = try {
+        val pair = try {
             createL2capSocket(target)
         } catch (t: Throwable) {
             throw IOException("Failed to create L2CAP socket: ${t.message}", t)
         } ?: throw IOException("Could not initialize Classic L2CAP channel for ${runCatching { target.name }.getOrNull() ?: "AirPods"}. Ensure device is paired.")
 
+        val (socket, ctorName) = pair
+
         try {
-            Log.i(TAG, "Connecting Classic L2CAP socket to ${target.address} PSM 0x1001...")
+            Log.i(TAG, "Connecting Classic L2CAP socket to ${target.address} PSM 0x1001 via $ctorName...")
             socket.connect()
-            Log.i(TAG, "Connected to AirPods L2CAP control channel successfully.")
+            Log.i(TAG, "Connected to AirPods L2CAP control channel successfully via $ctorName.")
 
             val outStream: OutputStream = socket.outputStream
             val inStream: InputStream = socket.inputStream
 
-            var totalPackets = 0
-            var totalBytes = 0
-
-            onDiagnostics?.invoke(0, 0, "Connected (PSM 4097). Initializing AACP session...")
+            onDiagnostics?.invoke(0, 0, "Connected (via $ctorName). Starting AACP...")
 
             // Helper to send a packet over L2CAP
             fun send(packet: ByteArray, desc: String) {
@@ -416,45 +510,32 @@ class AirPodsAacpDriver(
                 }
             }
 
-            // Execute LibrePods v2.0.0-alpha.4 sendDelayedInitPackets sequence:
-            withContext(Dispatchers.IO) {
-                send(CONNECT_SERVICE_4, "connectService4")
-                Thread.sleep(200)
-
-                send(SOURCE_FEATURE_CAPABILITIES, "sendSourceFeatureCapabilities")
-                Thread.sleep(200)
-
-                send(NOTIFICATION_REQUEST, "sendNotificationRequest")
-                Thread.sleep(200)
-
-                send(COUNTRY_CODE, "sendCountryCode")
-                Thread.sleep(200)
-
-                send(REQUEST_MAGIC_KEYS, "sendRequestMagicKeys")
-                Thread.sleep(200)
-
-                // Start head tracking:
-                // Primary for AirPods 5: CMA_COMMAND (Service 79)
-                send(START_MOTION_AIRPODS_5_CMA, "START_MOTION_AIRPODS_5_CMA (Service 79)")
-                Thread.sleep(100)
-
-                // Secondary for AirPods Pro 2 / Max: DEVMOTION6 (Service 16)
-                send(START_MOTION_DEVMOTION_16, "START_MOTION_DEVMOTION_16 (Service 16)")
-                Thread.sleep(100)
-
-                // Legacy for AirPods Pro 1: ACTIVITY (Service 14)
-                send(START_MOTION_ACTIVITY_14, "START_MOTION_ACTIVITY_14 (Service 14)")
-                Thread.sleep(100)
-
-                // RemoteHID HostConnect & SetReport (for AirPods 3 / Non-Pro HID channel)
-                send(REMOTE_HID_HOST_CONNECT, "REMOTE_HID_HOST_CONNECT")
-                Thread.sleep(100)
-                send(REMOTE_HID_START_DEVMOTION, "REMOTE_HID_START_DEVMOTION")
-            }
-
-            // LibrePods "delayed init again after 3 seconds // just android stuff ig"
-            CoroutineScope(Dispatchers.IO).launch {
+            // Launch LibrePods v2.0.0-alpha.4 sendDelayedInitPackets sequence in background coroutine
+            val senderJob = launch(Dispatchers.IO) {
                 try {
+                    send(CONNECT_SERVICE_4, "connectService4")
+                    delay(200)
+
+                    send(SOURCE_FEATURE_CAPABILITIES, "sendSourceFeatureCapabilities")
+                    delay(200)
+
+                    send(NOTIFICATION_REQUEST, "sendNotificationRequest")
+                    delay(200)
+
+                    send(COUNTRY_CODE, "sendCountryCode")
+                    delay(200)
+
+                    send(REQUEST_MAGIC_KEYS, "sendRequestMagicKeys")
+                    delay(200)
+
+                    // Start head tracking: CMA_COMMAND (Service 79) for AirPods 5
+                    send(START_MOTION_AIRPODS_5_CMA, "START_MOTION_AIRPODS_5_CMA (Service 79)")
+                    delay(200)
+
+                    // Secondary fallback for AirPods Pro 2 / Max: DEVMOTION6 (Service 16)
+                    send(START_MOTION_DEVMOTION_16, "START_MOTION_DEVMOTION_16 (Service 16)")
+
+                    // Secondary init pass after 3s (matches LibrePods alpha 4: "just android stuff ig")
                     delay(3000)
                     if (socket.isConnected) {
                         Log.d(TAG, "Executing secondary 3s init pass...")
@@ -463,49 +544,56 @@ class AirPodsAacpDriver(
                         send(NOTIFICATION_REQUEST, "re-sendNotificationRequest")
                         delay(200)
                         send(START_MOTION_AIRPODS_5_CMA, "re-START_MOTION_AIRPODS_5_CMA")
-                        delay(100)
+                        delay(200)
                         send(START_MOTION_DEVMOTION_16, "re-START_MOTION_DEVMOTION_16")
-                        delay(100)
-                        send(REMOTE_HID_START_DEVMOTION, "re-REMOTE_HID_START_DEVMOTION")
                     }
-                } catch (_: Throwable) {}
+
+                    // Keepalive loop (resend CMA_COMMAND every 2.5s)
+                    while (isActive && socket.isConnected) {
+                        delay(2500)
+                        send(START_MOTION_AIRPODS_5_CMA, "keepalive CMA (Service 79)")
+                    }
+                } catch (_: CancellationException) {
+                    // Normal coroutine cancellation
+                } catch (e: Exception) {
+                    Log.w(TAG, "Sender coroutine exception: ${e.message}")
+                }
             }
 
             onDiagnostics?.invoke(0, 0, "Listening for motion frames... (Place in ear)")
 
-            val buffer = ByteArray(2048)
-            var lastKeepAliveMs = System.currentTimeMillis()
+            // Read loop running immediately and concurrently on Dispatchers.IO
+            withContext(Dispatchers.IO) {
+                val buffer = ByteArray(2048)
+                var totalPackets = 0
+                var totalBytes = 0
 
-            while (true) {
-                val bytesRead = inStream.read(buffer)
-                if (bytesRead <= 0) break
+                try {
+                    while (socket.isConnected) {
+                        val bytesRead = inStream.read(buffer)
+                        if (bytesRead <= 0) break
 
-                totalPackets++
-                totalBytes += bytesRead
+                        totalPackets++
+                        totalBytes += bytesRead
 
-                val hex = buffer.take(minOf(bytesRead, 12)).joinToString(" ") { "%02X".format(it) }
-                onDiagnostics?.invoke(totalPackets, totalBytes, "Rx ${totalPackets} pkts (${totalBytes}B) • [$hex]")
+                        val desc = describePacket(buffer, bytesRead)
+                        val hex = buffer.take(minOf(bytesRead, 8)).joinToString(" ") { "%02X".format(it) }
+                        onDiagnostics?.invoke(totalPackets, totalBytes, "Rx ${totalPackets} pkts (${totalBytes}B) • $desc [$hex]")
 
-                val sample = parsePacket(buffer, bytesRead)
-                if (sample != null) {
-                    emit(sample)
-                }
-
-                // Apple firmware keepalive refresh (every 2.5s)
-                val now = System.currentTimeMillis()
-                if (now - lastKeepAliveMs > 2500) {
-                    send(START_MOTION_AIRPODS_5_CMA, "keepalive CMA")
-                    send(START_MOTION_DEVMOTION_16, "keepalive devmotion6")
-                    send(REMOTE_HID_START_DEVMOTION, "keepalive RemoteHID")
-                    lastKeepAliveMs = now
+                        val samples = parseAllPackets(buffer, bytesRead)
+                        for (s in samples) {
+                            send(s)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in AirPods L2CAP motion stream: ${e.message}", e)
+                    throw IOException("AirPods L2CAP error: ${e.message ?: "Connection closed"}", e)
+                } finally {
+                    senderJob.cancel()
                 }
             }
-        } catch (e: CancellationException) {
-            Log.d(TAG, "Motion stream cancelled by caller.")
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in AirPods L2CAP motion stream: ${e.message}", e)
-            throw IOException("AirPods L2CAP error: ${e.message ?: "Connection closed"}", e)
         } finally {
             runCatching {
                 socket.outputStream?.run {
