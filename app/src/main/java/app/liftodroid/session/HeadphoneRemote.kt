@@ -39,6 +39,8 @@ enum class HeadphoneAction(val key: String, val label: String) {
 data class HeadphonePrefs(
     val enabled: Boolean = true,
     val librepodsSupport: Boolean = true,
+    val airpodsMotionTracking: Boolean = false,
+    val autoPopulateDetectedReps: Boolean = true,
     val liftingSingle: HeadphoneAction = HeadphoneAction.LOG_SET,
     val liftingDouble: HeadphoneAction = HeadphoneAction.UNDO_LAST_SET,
     val restingSingle: HeadphoneAction = HeadphoneAction.SKIP_REST,

@@ -54,6 +54,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             headphone = app.liftodroid.session.HeadphonePrefs(
                 enabled = it[HEADPHONE_ENABLED] ?: true,
                 librepodsSupport = it[HEADPHONE_LIBREPODS] ?: true,
+                airpodsMotionTracking = it[HEADPHONE_MOTION_TRACKING] ?: false,
+                autoPopulateDetectedReps = it[HEADPHONE_AUTO_REPS] ?: true,
                 liftingSingle = app.liftodroid.session.HeadphoneAction.fromKey(it[HEADPHONE_LIFTING_SINGLE]),
                 liftingDouble = it[HEADPHONE_LIFTING_DOUBLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.UNDO_LAST_SET,
                 restingSingle = it[HEADPHONE_RESTING_SINGLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.SKIP_REST,
@@ -86,6 +88,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     suspend fun setHeadphone(h: app.liftodroid.session.HeadphonePrefs) = ds.edit {
         it[HEADPHONE_ENABLED] = h.enabled
         it[HEADPHONE_LIBREPODS] = h.librepodsSupport
+        it[HEADPHONE_MOTION_TRACKING] = h.airpodsMotionTracking
+        it[HEADPHONE_AUTO_REPS] = h.autoPopulateDetectedReps
         it[HEADPHONE_LIFTING_SINGLE] = h.liftingSingle.key
         it[HEADPHONE_LIFTING_DOUBLE] = h.liftingDouble.key
         it[HEADPHONE_RESTING_SINGLE] = h.restingSingle.key
@@ -122,6 +126,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val REST_TICKS = booleanPreferencesKey("rest_ticks")
         val HEADPHONE_ENABLED = booleanPreferencesKey("headphone_enabled")
         val HEADPHONE_LIBREPODS = booleanPreferencesKey("headphone_librepods")
+        val HEADPHONE_MOTION_TRACKING = booleanPreferencesKey("headphone_motion_tracking")
+        val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")
         val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
         val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")
         val HEADPHONE_RESTING_SINGLE = stringPreferencesKey("headphone_resting_single")

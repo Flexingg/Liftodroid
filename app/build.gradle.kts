@@ -54,6 +54,19 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            val localTrustStore = file("/home/antigravity/truststore.jks")
+            if (localTrustStore.exists()) {
+                it.jvmArgs(
+                    "-Djavax.net.ssl.trustStore=${localTrustStore.absolutePath}",
+                    "-Djavax.net.ssl.trustStorePassword=changeit",
+                    "-Dhttp.proxyHost=127.0.0.1",
+                    "-Dhttp.proxyPort=44449",
+                    "-Dhttps.proxyHost=127.0.0.1",
+                    "-Dhttps.proxyPort=44449"
+                )
+            }
+        }
     }
 }
 

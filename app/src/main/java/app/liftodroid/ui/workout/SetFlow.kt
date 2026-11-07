@@ -107,11 +107,11 @@ sealed interface SetFlowState {
     /** AnimatedContent key: changes only when the card should morph, not on every stepper tap. */
     val phaseKey: String
 
-    data class Ready(val target: SetTarget) : SetFlowState {
+    data class Ready(val target: SetTarget, val detectedReps: Int? = null) : SetFlowState {
         override val phaseKey get() = "ready:${target.setId}"
     }
 
-    data class Logging(val target: SetTarget, val draft: SetDraft, val adding: AddKind? = null) : SetFlowState {
+    data class Logging(val target: SetTarget, val draft: SetDraft, val adding: AddKind? = null, val detectedReps: Int? = null) : SetFlowState {
         override val phaseKey get() = "logging:${target.setId}:$adding"
         /** Changing a set that's already logged: saving updates it in place and doesn't start a rest. */
         val editing: Boolean get() = adding == null && target.completed != null
