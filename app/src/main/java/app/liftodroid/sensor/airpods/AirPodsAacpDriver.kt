@@ -5,9 +5,9 @@ import android.bluetooth.BluetoothSocket
 import android.os.ParcelUuid
 import android.util.Log
 import app.liftodroid.sensor.model.HeadMotionSample
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.lang.reflect.Constructor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
@@ -119,24 +119,37 @@ class AirPodsAacpDriver(
 
     /**
      * Creates a BluetoothSocket to the device on Classic L2CAP PSM 0x1001.
-     * Uses reflection on hidden constructors for Android 14/15/16/17 compatibility.
+     * Uses Android BluetoothDevice hidden methods and reflection fallback for Android 10-17 compatibility.
      */
     fun createL2capSocket(targetDevice: BluetoothDevice): BluetoothSocket? {
-        val clazz = BluetoothSocket::class.java
-        val constructors = clazz.declaredConstructors
-
-        // Candidate parameter signatures across Android versions
-        for (ctor in constructors) {
-            ctor.isAccessible = true
-            val paramTypes = ctor.parameterTypes
+        // Attempt 1: BluetoothDevice.createInsecureL2capSocket / createL2capSocket (Android 10+)
+        for (methodName in listOf("createInsecureL2capSocket", "createL2capSocket")) {
             try {
+                val method = targetDevice.javaClass.getMethod(methodName, Int::class.javaPrimitiveType)
+                method.isAccessible = true
+                val socket = method.invoke(targetDevice, AAP_PSM) as? BluetoothSocket
+                if (socket != null) {
+                    Log.d(TAG, "Created L2CAP socket via BluetoothDevice.$methodName")
+                    return socket
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "Method $methodName failed: ${t.message}")
+            }
+        }
+
+        // Attempt 2: BluetoothSocket constructors via reflection
+        val clazz = BluetoothSocket::class.java
+        for (ctor in clazz.declaredConstructors) {
+            try {
+                ctor.isAccessible = true
+                val paramTypes = ctor.parameterTypes
                 when (paramTypes.size) {
                     7 -> {
                         // BluetoothSocket(type, fd, auth, encrypt, device, port, uuid)
                         if (paramTypes[0] == Int::class.javaPrimitiveType &&
                             paramTypes[4] == BluetoothDevice::class.java &&
                             paramTypes[5] == Int::class.javaPrimitiveType) {
-                            return ctor.newInstance(3 /* TYPE_L2CAP */, -1, true, true, targetDevice, AAP_PSM, null) as BluetoothSocket
+                            return ctor.newInstance(3 /* TYPE_L2CAP */, -1, false, false, targetDevice, AAP_PSM, null) as BluetoothSocket
                         }
                     }
                     6 -> {
@@ -144,19 +157,19 @@ class AirPodsAacpDriver(
                         if (paramTypes[0] == Int::class.javaPrimitiveType &&
                             paramTypes[4] == BluetoothDevice::class.java &&
                             paramTypes[5] == Int::class.javaPrimitiveType) {
-                            return ctor.newInstance(3, -1, true, true, targetDevice, AAP_PSM) as BluetoothSocket
+                            return ctor.newInstance(3, -1, false, false, targetDevice, AAP_PSM) as BluetoothSocket
                         }
                     }
                     5 -> {
                         // BluetoothSocket(type, fd, auth, encrypt, port)
                         if (paramTypes[0] == Int::class.javaPrimitiveType &&
                             paramTypes[4] == Int::class.javaPrimitiveType) {
-                            return ctor.newInstance(3, -1, true, true, AAP_PSM) as BluetoothSocket
+                            return ctor.newInstance(3, -1, false, false, AAP_PSM) as BluetoothSocket
                         }
                     }
                 }
-            } catch (e: Exception) {
-                Log.d(TAG, "Constructor attempt failed: ${e.message}")
+            } catch (t: Throwable) {
+                Log.d(TAG, "Constructor attempt failed: ${t.message}")
             }
         }
         return null
@@ -166,8 +179,12 @@ class AirPodsAacpDriver(
      * Connects to the AirPods and emits a continuous stream of [HeadMotionSample] objects.
      */
     fun startMotionStream(): Flow<HeadMotionSample> = flow {
-        val target = device ?: throw IllegalStateException("No BluetoothDevice provided to AirPodsAacpDriver")
-        val socket = createL2capSocket(target) ?: throw IllegalStateException("Failed to create Classic L2CAP socket for PSM 0x1001")
+        val target = device ?: throw IOException("No BluetoothDevice provided to AirPodsAacpDriver")
+        val socket = try {
+            createL2capSocket(target)
+        } catch (t: Throwable) {
+            throw IOException("Failed to create L2CAP socket: ${t.message}", t)
+        } ?: throw IOException("Could not initialize Classic L2CAP channel for ${runCatching { target.name }.getOrNull() ?: "AirPods"}. Ensure device is paired.")
 
         try {
             Log.i(TAG, "Connecting Classic L2CAP socket to ${target.address} PSM 0x1001...")
@@ -217,14 +234,15 @@ class AirPodsAacpDriver(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error in AirPods L2CAP motion stream: ${e.message}", e)
+            throw IOException("AirPods L2CAP error: ${e.message ?: "Connection closed"}", e)
         } finally {
             runCatching {
                 socket.outputStream?.run {
                     write(STOP_MOTION_PACKET)
                     flush()
                 }
-                socket.close()
             }
+            runCatching { socket.close() }
             Log.i(TAG, "Closed AirPods L2CAP socket.")
         }
     }.flowOn(Dispatchers.IO)

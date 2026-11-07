@@ -12,6 +12,8 @@ import app.liftodroid.data.ActiveWorkout
 import app.liftodroid.data.WorkoutRepository
 import app.liftodroid.data.local.SettingsStore
 import app.liftodroid.data.remote.CompletedSet
+import app.liftodroid.sensor.hub.MotionSensorManager
+import app.liftodroid.ui.workout.SetFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -61,6 +63,7 @@ class HeadphoneRemote(
     private val settings: SettingsStore,
     private val haptics: Haptics,
     private val scope: CoroutineScope,
+    private val motion: MotionSensorManager? = null,
 ) {
     private var mediaSession: MediaSession? = null
     private var librepodsReceiver: BroadcastReceiver? = null
@@ -277,28 +280,35 @@ class HeadphoneRemote(
     }
 
     private suspend fun completeCurrentSet(active: ActiveWorkout) {
-        val next = active.workout.entries.firstNotNullOfOrNull { e ->
-            e.sets.firstOrNull { it.completed == null }?.let { s -> e to s }
-        } ?: return
+        val targets = SetFlow.targets(active.workout)
+        val order = SetFlow.executionOrder(targets)
+        val next = order.firstOrNull { it.completed == null } ?: return
 
-        val (entry, set) = next
+        val prefs = settings.prefs.first()
+        val detectedReps = if (prefs.headphone.autoPopulateDetectedReps && motion != null && motion.isTracking.value && motion.liveReps.value > 0) {
+            val r = motion.liveReps.value
+            motion.stopAndCalibrate(r)
+            r
+        } else {
+            next.reps ?: 1
+        }
+
         val completed = CompletedSet(
-            reps = set.reps ?: 1,
-            weight = set.weight,
+            reps = detectedReps,
+            weight = next.originalWeight ?: next.weight?.toApi(),
             rpe = null,
         )
-        val restSec = settings.prefs.first().rest.autoRestFor(set.timer)
-        repo.logSet(set.setId, entry.entryId, completed, restSec)
+        val restSec = prefs.rest.autoRestFor(next.restSec)
+        repo.logSet(next.setId, next.entryId, completed, restSec)
         haptics.setLogged()
     }
 
     private suspend fun undoLastSet(active: ActiveWorkout) {
-        val last = active.workout.entries.asReversed().firstNotNullOfOrNull { e ->
-            e.sets.asReversed().firstOrNull { it.completed != null }?.let { s -> e to s }
-        } ?: return
+        val targets = SetFlow.targets(active.workout)
+        val order = SetFlow.executionOrder(targets)
+        val last = order.lastOrNull { it.completed != null } ?: return
 
-        val (entry, set) = last
-        repo.uncomplete(set.setId, entry.entryId)
+        repo.uncomplete(last.setId, last.entryId)
         haptics.reject()
     }
 

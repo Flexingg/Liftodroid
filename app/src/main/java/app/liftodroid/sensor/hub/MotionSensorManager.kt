@@ -24,8 +24,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /**
  * High-level coordinator managing motion sensor bindings, limb assignments,
@@ -127,21 +130,18 @@ class MotionSensorManager(
     /**
      * Returns a live diagnostic stream from the selected sensor source for real-time testing.
      */
-    fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> {
-        return when (sourceType) {
+    fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> = flow {
+        when (sourceType) {
             SensorSourceType.AIRPODS -> {
                 val target = findConnectedAirPods()
-                if (target != null) {
-                    AirPodsAacpDriver(target).startMotionStream()
-                } else {
-                    emptyFlow()
-                }
+                    ?: throw IOException("No connected AirPods found. Please ensure your AirPods are paired and connected in Bluetooth settings.")
+                emitAll(AirPodsAacpDriver(target).startMotionStream())
             }
             SensorSourceType.PHONE_IMU -> {
-                PhoneInternalSensorDriver(context).startMotionStream()
+                emitAll(PhoneInternalSensorDriver(context).startMotionStream())
             }
             SensorSourceType.BLUETOOTH_LE -> {
-                emptyFlow()
+                throw IOException("Bluetooth LE sensor support coming soon.")
             }
         }
     }
@@ -173,10 +173,18 @@ class MotionSensorManager(
      * Attempts to find a connected AirPods device from bonded devices.
      */
     fun findConnectedAirPods(): BluetoothDevice? {
-        val adapter = runCatching { BluetoothAdapter.getDefaultAdapter() }.getOrNull() ?: return null
-        return adapter.bondedDevices?.firstOrNull { d ->
-            val name = d.name?.lowercase() ?: ""
-            name.contains("airpod") || name.contains("airpods")
-        }
+        return runCatching {
+            val adapter = BluetoothAdapter.getDefaultAdapter() ?: return null
+            if (!adapter.isEnabled) return null
+            val bonded = adapter.bondedDevices ?: return null
+            bonded.firstOrNull { d ->
+                val name = runCatching { d.name }.getOrNull()?.lowercase().orEmpty()
+                name.contains("airpod") || name.contains("airpods") || name.contains("pods")
+            } ?: bonded.firstOrNull { d ->
+                val deviceClass = runCatching { d.bluetoothClass?.deviceClass }.getOrNull()
+                // AUDIO_VIDEO_WEARABLE_HEADSET (0x0404) or AUDIO_VIDEO_HEADPHONES (0x0418)
+                deviceClass == 0x0404 || deviceClass == 0x0418
+            }
+        }.getOrNull()
     }
 }

@@ -36,6 +36,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +145,36 @@ fun SensorTestScreen(
         streamJob?.cancel()
         streamJob = null
         isStreaming = false
+    }
+
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startStream()
+        } else {
+            errorMessage = "Bluetooth permission is required to connect to AirPods."
+            isStreaming = false
+        }
+    }
+
+    fun onToggleStream() {
+        if (isStreaming) {
+            stopStream()
+        } else {
+            if (selectedSource == SensorSourceType.AIRPODS && Build.VERSION.SDK_INT >= 31) {
+                val hasPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPerm) {
+                    permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    return
+                }
+            }
+            startStream()
+        }
     }
 
     DisposableEffect(selectedSource) {
@@ -264,7 +301,7 @@ fun SensorTestScreen(
 
                 FlowButton(
                     text = if (isStreaming) "Stop" else "Start Test",
-                    onClick = { if (isStreaming) stopStream() else startStream() },
+                    onClick = { onToggleStream() },
                     icon = if (isStreaming) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                     style = if (isStreaming) FlowButtonStyle.Tonal else FlowButtonStyle.Primary,
                     height = FlowTargets.min,

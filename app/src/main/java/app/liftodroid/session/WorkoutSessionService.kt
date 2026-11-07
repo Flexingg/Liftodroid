@@ -41,7 +41,7 @@ class WorkoutSessionService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         haptics = Haptics(this)
-        headphoneRemote = HeadphoneRemote(this, container.workouts, container.settings, haptics, lifecycleScope).apply {
+        headphoneRemote = HeadphoneRemote(this, container.workouts, container.settings, haptics, lifecycleScope, container.motion).apply {
             start()
         }
         ensureChannels(this)
