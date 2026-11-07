@@ -84,6 +84,25 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
   doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
   Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
+* **AirPods set tracking** (Settings → Motion Sensors → AirPods Motion Tracking): while a workout is live, the
+  workout service keeps one AirPods motion link open (it asks for Bluetooth permission the first time). On the set card
+  a panel says exactly where you stand:
+  * **"NOD TWICE TO START"** (or whichever gesture you chose): the AirPods are on the line and the set hasn't begun.
+  * **"COUNTING"** with a big live rep number, a rolling **speed graph** (up is positive, dashed line is zero, a marker per
+    counted rep) and a bar per rep. Each stretch of the graph takes the speed colour of its rep, green fading toward red
+    as you slow down; the label shows how much slower than your fastest rep you are.
+  * **"4 REPS COUNTED"** once you stop. The count goes onto the Done button ("Log 4 reps") and into the logging
+    steppers; logging also teaches the rep counter from what you confirmed.
+  Connection problems are spelled out on the card (no AirPods found, allow Bluetooth, disconnected) with a button to
+  fix them; a pill under the workout title and a chip on the folded set card show the same at a glance. A short tick
+  marks each rep, two quick ticks a start, one long buzz a stop. **Start** / **Stop** buttons always work too.
+  * **Gestures** are chosen in Settings: start and stop independently (Nod / Shake / Off, the same one for both just
+    toggles), once or twice (twice, the default, is far harder to trigger by accident) and sensitivity. Defaults: nod
+    twice to start, shake twice to stop. Shake is the safer stop, because a nod can look like your head tilting through
+    a rep. Try them live under **Sensor Testing → Gesture test**, which shows what was recognised and how big the
+    movement was on each axis.
+  * Speed is estimated from head acceleration, so judge reps against each other (the % slower than your best) rather
+    than trusting the absolute m/s. Lifts where the head stays still (bench) aren't tracked with AirPods.
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
   halved). The open exercise lists what to load on each side for every weight still to lift.
 * **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where

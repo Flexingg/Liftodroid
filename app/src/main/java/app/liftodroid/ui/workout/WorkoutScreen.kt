@@ -107,16 +107,22 @@ class WorkoutActions(
     val onAdd: (entryIndex: Int, kind: AddKind) -> Unit = { _, _ -> },
     /** Tap on a logged set: reopen it to correct the numbers. */
     val onEdit: (setId: String) -> Unit = {},
+    /** The AirPods tracker's buttons (start, stop, redo, retry, allow Bluetooth). */
+    val tracker: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
 )
 
 @Composable
 fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
+    val tracker = vm.tracker.collectAsStateWithLifecycle()
     WorkoutContent(
         ui,
-        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet),
+        WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet,
+            app.liftodroid.ui.sensor.TrackerActions(vm::trackerStart, vm::trackerStop, vm::trackerRestart, vm::trackerRetry, vm::trackerAllowBluetooth),
+        ),
         bottomInset,
+        tracker = tracker,
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
 }
@@ -129,7 +135,13 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
  * Nothing inside the list may be glass: Haze throws if a blurred element is a descendant of its source.
  */
 @Composable
-fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.dp) {
+fun WorkoutContent(
+    ui: WorkoutUi,
+    actions: WorkoutActions,
+    bottomInset: Dp = 0.dp,
+    /** The AirPods tracker's live state. Passed as State so only the pill and panel redraw as samples arrive. */
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+) {
     val active = ui.active ?: return
     val c = Flow.colors
     var cardHeight by remember { mutableStateOf(0) }
@@ -170,6 +182,7 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 WorkoutHeader(
                     active.workout.dayName, active.workout.programName, active.workout.startTime, active.queuedWrites, active.startConfirmed, ui.sync,
                     onFinish = { confirmFinish = true }, onDiscard = { confirmDiscard = true },
+                    tracker = tracker, trackerActions = actions.tracker,
                 )
             }
             // Keyed by the first set's id: entryId is not unique within a workout, and a duplicate key crashes.
@@ -213,6 +226,8 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
                 isRecord = { t, w, reps -> w != null && ui.prProgress[t.entryIndex]?.let { PrTargets.isPr(it, w, reps) } == true },
                 collapsed = cardFolded,
                 onCollapsedChange = { cardFolded = it },
+                tracker = tracker,
+                trackerActions = actions.tracker,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
@@ -261,8 +276,11 @@ fun WorkoutContent(ui: WorkoutUi, actions: WorkoutActions, bottomInset: Dp = 0.d
 private fun WorkoutHeader(
     dayName: String?, program: String?, startTime: Long, queued: Int, startConfirmed: Boolean, sync: DrainResult,
     onFinish: () -> Unit, onDiscard: () -> Unit,
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
 ) {
     val c = Flow.colors
+    Column(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             buildAnnotatedString {
@@ -276,6 +294,11 @@ private fun WorkoutHeader(
         FlowButton("Finish", onFinish, style = FlowButtonStyle.Tonal, height = 40.dp, color = c.success)
         Spacer(Modifier.width(FlowSpace.s8))
         FlowTonalIconButton(Icons.Rounded.Delete, "Discard workout", onDiscard, size = 40.dp)
+    }
+    // What the AirPods are doing, on its own line so the title keeps its room.
+    if (tracker != null) {
+        Box(Modifier.padding(top = 6.dp)) { app.liftodroid.ui.sensor.TrackerPill(tracker, trackerActions) }
+    }
     }
 }
 

@@ -16,6 +16,7 @@ import app.liftodroid.domain.RestPrefs
 import app.liftodroid.domain.RestSource
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.nfc.NfcAction
+import app.liftodroid.session.GestureBinding
 import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
 import app.liftodroid.ui.sensor.SensorTestScreen
@@ -80,7 +81,11 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         rest = prefs?.rest ?: RestPrefs(),
         onRest = { scope.launch { app.settings.setRest(it) } },
         headphone = prefs?.headphone ?: HeadphonePrefs(),
-        onHeadphone = { scope.launch { app.settings.setHeadphone(it) } },
+        onHeadphone = { h ->
+            // Switching AirPods motion tracking on needs Bluetooth permission to reach the AirPods: ask right away.
+            if (h.airpodsMotionTracking && prefs?.headphone?.airpodsMotionTracking != true) app.bluetoothPermissionRequests.tryEmit(Unit)
+            scope.launch { app.settings.setHeadphone(h) }
+        },
         syncHealthConnect = prefs?.syncHealthConnect ?: true,
         onSyncHealthConnect = { scope.launch { app.settings.setSyncHealthConnect(it) } },
         onOpenEquipment = { equipmentOpen = true },
@@ -199,6 +204,7 @@ fun SettingsContent(
             SwitchRow("Auto-populate Reps", "Automatically populate set logging with counted reps.", headphone.autoPopulateDetectedReps) {
                 onHeadphone(headphone.copy(autoPopulateDetectedReps = it))
             }
+            if (headphone.airpodsMotionTracking) GestureSettings(headphone, onHeadphone)
             Row(
                 Modifier.fillMaxWidth().flowPressable(onClick = onOpenSensorTest).padding(FlowSpace.s16),
                 verticalAlignment = Alignment.CenterVertically,
@@ -323,6 +329,38 @@ private fun RestLengthPicker(selected: Int, onSelect: (Int) -> Unit) {
 private fun Section(title: String) {
     Text(title.uppercase(), style = Flow.type.caption, color = Flow.colors.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8, start = 4.dp))
 }
+
+/**
+ * Head gestures that start and stop counting a set. Each is Nod, Shake or Off, independently; the same one for both
+ * just toggles. "Twice" (default) needs the movement repeated, which is much harder to do by accident.
+ */
+@Composable
+private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> Unit) {
+    val c = Flow.colors
+    val bindings = GestureBinding.entries.map { it to it.label }
+    Column(Modifier.padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+        Text("Start counting with", style = Flow.type.bodyLg, color = c.textPrimary)
+        Segmented(bindings, h.startGesture) { onHeadphone(h.copy(startGesture = it)) }
+        Text("Stop counting with", style = Flow.type.bodyLg, color = c.textPrimary)
+        Segmented(bindings, h.stopGesture) { onHeadphone(h.copy(stopGesture = it)) }
+        Text("How many", style = Flow.type.bodyLg, color = c.textPrimary)
+        Segmented(app.liftodroid.sensor.engine.GestureStrength.entries.map { it to it.label }, h.gestureStrength) { onHeadphone(h.copy(gestureStrength = it)) }
+        Text("Sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
+        Segmented(app.liftodroid.sensor.engine.GestureSensitivity.entries.map { it to it.label }, h.gestureSensitivity) { onHeadphone(h.copy(gestureSensitivity = it)) }
+        gestureHint(h)?.let { Text(it, style = Flow.type.caption, color = c.textSecondary) }
+        Text(
+            "Twice is much harder to trigger by accident. Try your gestures live in Sensor Testing.",
+            style = Flow.type.caption, color = c.textTertiary,
+        )
+    }
+}
+
+/** What's worth knowing about the current choice, if anything. */
+internal fun gestureHint(h: HeadphonePrefs): String? = listOfNotNull(
+    if (h.startGesture != GestureBinding.OFF && h.startGesture == h.stopGesture) "The same gesture starts and stops a set: each one toggles." else null,
+    if (h.stopGesture == GestureBinding.NOD) "A nod can look like your head tilting through a rep, especially on squats and deadlifts. Shake is the safer way to stop." else null,
+    if (h.startGesture == GestureBinding.OFF || h.stopGesture == GestureBinding.OFF) "With a gesture off, tap Start or Stop on the set card instead." else null,
+).joinToString(" ").ifEmpty { null }
 
 /** The whole row toggles, not just the switch: a big target for a thumb. */
 @Composable

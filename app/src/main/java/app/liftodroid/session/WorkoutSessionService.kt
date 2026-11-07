@@ -21,6 +21,8 @@ import app.liftodroid.domain.RestAlert
 import app.liftodroid.domain.Weight
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -41,9 +43,10 @@ class WorkoutSessionService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         haptics = Haptics(this)
-        headphoneRemote = HeadphoneRemote(this, container.workouts, container.settings, haptics, lifecycleScope, container.motion).apply {
+        headphoneRemote = HeadphoneRemote(this, container.workouts, container.settings, haptics, lifecycleScope, container.motion, container.tracker).apply {
             start()
         }
+        startTracker()
         ensureChannels(this)
         ServiceCompat.startForeground(
             this, NOTIF_ID, baseBuilder().setContentTitle(getString(R.string.app_name)).build(),
@@ -64,7 +67,34 @@ class WorkoutSessionService : LifecycleService() {
         }
     }
 
+    /**
+     * Holds the AirPods motion link for as long as the workout is live and tracking is switched on: the gestures,
+     * the rep count and the velocity trace the workout screen shows all come from it.
+     */
+    private fun startTracker() {
+        val tracker = container.tracker
+        val prefs = container.settings.prefs.map { it.headphone }
+        lifecycleScope.launch { prefs.map { it.toTrackerConfig() }.distinctUntilChanged().collect { tracker.configure(it) } }
+        lifecycleScope.launch {
+            combine(prefs.map { it.airpodsMotionTracking }.distinctUntilChanged(), tracker.permissionVersion, tracker.holdOff) { on, _, hold -> on && !hold }
+                .distinctUntilChanged()
+                .collectLatest { run -> if (run) tracker.run() }
+        }
+        lifecycleScope.launch {
+            tracker.events.collect { e ->
+                when (e) {
+                    is app.liftodroid.sensor.hub.TrackerEvent.Started -> haptics.countStarted()
+                    is app.liftodroid.sensor.hub.TrackerEvent.Rep -> haptics.repCounted()
+                    is app.liftodroid.sensor.hub.TrackerEvent.Stopped -> haptics.countStopped()
+                    app.liftodroid.sensor.hub.TrackerEvent.Connected -> Unit
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
+        // The workout is over: let go of the AirPods and forget the set.
+        container.tracker.configure(container.tracker.ui.value.config.copy(enabled = false))
         headphoneRemote?.stop()
         headphoneRemote = null
         super.onDestroy()

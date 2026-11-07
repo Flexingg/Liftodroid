@@ -66,6 +66,10 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 leftStemAction = it[HEADPHONE_LEFT_STEM]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.ADD_30,
                 rightStemAction = it[HEADPHONE_RIGHT_STEM]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.LOG_SET,
                 pauseOnEarOut = it[HEADPHONE_EAR_OUT] ?: true,
+                startGesture = app.liftodroid.session.GestureBinding.fromKey(it[GESTURE_START], app.liftodroid.session.GestureBinding.NOD),
+                stopGesture = app.liftodroid.session.GestureBinding.fromKey(it[GESTURE_STOP], app.liftodroid.session.GestureBinding.SHAKE),
+                gestureStrength = app.liftodroid.sensor.engine.GestureStrength.fromKey(it[GESTURE_STRENGTH]),
+                gestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.fromKey(it[GESTURE_SENSITIVITY]),
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
@@ -102,6 +106,10 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[HEADPHONE_LEFT_STEM] = h.leftStemAction.key
         it[HEADPHONE_RIGHT_STEM] = h.rightStemAction.key
         it[HEADPHONE_EAR_OUT] = h.pauseOnEarOut
+        it[GESTURE_START] = h.startGesture.key
+        it[GESTURE_STOP] = h.stopGesture.key
+        it[GESTURE_STRENGTH] = h.gestureStrength.key
+        it[GESTURE_SENSITIVITY] = h.gestureSensitivity.key
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
@@ -133,6 +141,10 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val HEADPHONE_ENABLED = booleanPreferencesKey("headphone_enabled")
         val HEADPHONE_LIBREPODS = booleanPreferencesKey("headphone_librepods")
         val HEADPHONE_MOTION_TRACKING = booleanPreferencesKey("headphone_motion_tracking")
+        val GESTURE_START = stringPreferencesKey("gesture_start")
+        val GESTURE_STOP = stringPreferencesKey("gesture_stop")
+        val GESTURE_STRENGTH = stringPreferencesKey("gesture_strength")
+        val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")
         val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
         val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")

@@ -35,6 +35,15 @@ class Haptics(context: Context) {
     /** Personal record: rising triple. */
     fun personalRecord() = wave(longArrayOf(0, 40, 50, 60, 50, 140), intArrayOf(0, 120, 0, 190, 0, 255))
 
+    /** Counting started (by a head gesture): two quick ticks. */
+    fun countStarted() = wave(longArrayOf(0, 25, 70, 25), intArrayOf(0, 180, 0, 180))
+
+    /** One rep counted: a light single tick you can feel mid-set. */
+    fun repCounted() = wave(longArrayOf(0, 14), intArrayOf(0, 110))
+
+    /** Counting stopped: one long firm buzz, unlike the rep tick. */
+    fun countStopped() = wave(longArrayOf(0, 90), intArrayOf(0, 230))
+
     /** Rejected input (e.g. API refused a value): double buzz. */
     fun reject() = predefinedOr(VibrationEffect.EFFECT_DOUBLE_CLICK, longArrayOf(0, 40, 60, 40), intArrayOf(0, 200, 0, 200))
 

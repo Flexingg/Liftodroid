@@ -29,6 +29,10 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    /** Bluetooth is what lets the app reach your AirPods' motion sensors; the tracker retries once it's granted. */
+    private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        (application as LiftoDroidApp).container.tracker.permissionVersion.value++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge-to-edge so content runs under the floating glass chrome.
@@ -41,6 +45,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         val app = (application as LiftoDroidApp).container
+        if (Build.VERSION.SDK_INT >= 31) {
+            lifecycleScope.launch {
+                app.bluetoothPermissionRequests.collect { askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }
+            }
+        }
         // Cold start only (not rotation or returning from the background), and never with animations turned off.
         val animationsOn = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         var splashPending = savedInstanceState == null && animationsOn

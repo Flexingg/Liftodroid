@@ -29,6 +29,16 @@ class AppContainer(context: Context) {
     val nfc = app.liftodroid.nfc.NfcManager(context)
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
     val motion = app.liftodroid.sensor.hub.MotionSensorManager(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
+    /** Live head-sensor tracking of the set on screen (gestures, rep count, velocity). Run by the workout service. */
+    val tracker = app.liftodroid.sensor.hub.SetTracker(
+        motion.asSource {
+            android.os.Build.VERSION.SDK_INT < 31 ||
+                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        },
+    )
+    /** Asks MainActivity to show the Bluetooth permission prompt (the tracker needs it to reach the AirPods). */
+    val bluetoothPermissionRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** The summary of the workout just finished; the shell shows it until dismissed. */
     val summary = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.ui.workout.WorkoutSummary?>(null)
     /** Bumped when the gym's equipment is edited, so open workouts reload their plates. */

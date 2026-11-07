@@ -158,6 +158,31 @@ class MotionSensorManager(
     }
 
     /**
+     * The motion stream for live workout tracking. Unlike [testMotionStream] it is meant to stay open for a whole
+     * workout and says clearly when there are simply no AirPods to connect to.
+     */
+    fun openLiveStream(): Flow<HeadMotionSample> = flow {
+        val target = findConnectedAirPods()
+            ?: throw NoAirPodsException("No AirPods found. Pair them in Bluetooth settings and put them in.")
+        airpodsPacketCount.value = 0
+        airpodsDiagnostics.value = "Connecting to ${runCatching { target.name }.getOrNull() ?: "AirPods"}..."
+        val driver = AirPodsAacpDriver(target) { pkts, _, status ->
+            airpodsPacketCount.value = pkts
+            airpodsDiagnostics.value = status
+        }
+        emitAll(driver.startMotionStream())
+    }
+
+    /** What [SetTracker] sees of this manager: the live stream, the exercise routing rules and learned templates. */
+    fun asSource(hasPermission: () -> Boolean): MotionSource = object : MotionSource {
+        override fun stream() = openLiveStream()
+        override fun isLocationAllowed(exercise: String) = this@MotionSensorManager.isLocationAllowed(exercise, airpodsLocation.value)
+        override fun template(profileName: String) = personalTemplates[profileName]
+        override fun saveTemplate(profileName: String, template: FloatArray) { personalTemplates[profileName] = template }
+        override fun hasPermission() = hasPermission()
+    }
+
+    /**
      * Stops live tracking and runs the online calibration loop with the user's logged rep count.
      */
     fun stopAndCalibrate(confirmedReps: Int) {
