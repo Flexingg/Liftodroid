@@ -97,6 +97,8 @@ fun SensorTestScreen(
     // Body location assignment state
     val airpodsLoc by motionManager.airpodsLocation.collectAsStateWithLifecycle()
     val phoneLoc by motionManager.phoneLocation.collectAsStateWithLifecycle()
+    val airpodsDiag by motionManager.airpodsDiagnostics.collectAsStateWithLifecycle()
+    val airpodsPkts by motionManager.airpodsPacketCount.collectAsStateWithLifecycle()
 
     // Live sensor values
     var latestSample by remember { mutableStateOf<HeadMotionSample?>(null) }
@@ -306,6 +308,21 @@ fun SensorTestScreen(
                     style = if (isStreaming) FlowButtonStyle.Tonal else FlowButtonStyle.Primary,
                     height = FlowTargets.min,
                 )
+            }
+
+            if (selectedSource == SensorSourceType.AIRPODS && isStreaming) {
+                Text(
+                    text = airpodsDiag,
+                    style = Flow.type.caption,
+                    color = if (airpodsPkts > 0) c.accent else c.textTertiary,
+                )
+                if (airpodsPkts == 0) {
+                    Text(
+                        text = "💡 Tip: Make sure at least one AirPod is placed in your ear. Apple firmware suspends IMU telemetry while earbuds are resting in the case or on a table.",
+                        style = Flow.type.caption,
+                        color = c.textSecondary,
+                    )
+                }
             }
 
             if (errorMessage != null) {

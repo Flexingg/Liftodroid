@@ -53,6 +53,10 @@ class MotionSensorManager(
     val airpodsLocation = MutableStateFlow(BodyLocation.EARS)
     val phoneLocation = MutableStateFlow(BodyLocation.WRIST)
 
+    // Telemetry diagnostics
+    val airpodsDiagnostics = MutableStateFlow("Ready")
+    val airpodsPacketCount = MutableStateFlow(0)
+
     // Exercise-to-sensor routing rules
     val exerciseRules = MutableStateFlow(ExerciseSensorRule.DEFAULT_RULES)
 
@@ -133,9 +137,16 @@ class MotionSensorManager(
     fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> = flow {
         when (sourceType) {
             SensorSourceType.AIRPODS -> {
+                airpodsDiagnostics.value = "Searching for paired AirPods..."
+                airpodsPacketCount.value = 0
                 val target = findConnectedAirPods()
                     ?: throw IOException("No connected AirPods found. Please ensure your AirPods are paired and connected in Bluetooth settings.")
-                emitAll(AirPodsAacpDriver(target).startMotionStream())
+                airpodsDiagnostics.value = "Connecting to ${runCatching { target.name }.getOrNull() ?: "AirPods"}..."
+                val driver = AirPodsAacpDriver(target) { pkts, bytes, status ->
+                    airpodsPacketCount.value = pkts
+                    airpodsDiagnostics.value = status
+                }
+                emitAll(driver.startMotionStream())
             }
             SensorSourceType.PHONE_IMU -> {
                 emitAll(PhoneInternalSensorDriver(context).startMotionStream())

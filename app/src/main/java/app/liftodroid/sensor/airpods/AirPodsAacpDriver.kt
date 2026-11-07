@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
  */
 class AirPodsAacpDriver(
     private val device: BluetoothDevice? = null,
+    private val onDiagnostics: ((packets: Int, bytes: Int, status: String) -> Unit)? = null,
 ) {
     companion object {
         private const val TAG = "AirPodsAacpDriver"
@@ -44,12 +45,48 @@ class AirPodsAacpDriver(
             0x01, 0x00, 0x00, 0x00
         )
 
-        // Opcode 0x17: Start streaming motion / devmotion reports
+        // Opcode 0x0F: Subscribe to active notifications (status, in-ear, stem events)
+        val NOTIFICATION_SUBSCRIBE_PACKET = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0x01, 0x00,
+            0x01, 0x00, 0x00, 0x00
+        )
+
+        // Opcode 0x17: SensorDataWX service 14 (Standard AirPods Pro / Pro 2)
         val START_MOTION_PACKET = byteArrayOf(
             0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x00,
             0x10, 0x00, 0x10, 0x00, 0x08, 0xA1.toByte(), 0x02, 0x42,
             0x0B, 0x08, 0x0E, 0x10, 0x02, 0x1A, 0x05, 0x01,
             0x40, 0x9C.toByte(), 0x00, 0x00
+        )
+
+        // Opcode 0x17: SensorDataWX service 6 (devmotion6 on AirPods 4 / Max 2)
+        val START_MOTION_SERVICE_6 = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x00,
+            0x10, 0x00, 0x10, 0x00, 0x08, 0xA1.toByte(), 0x02, 0x42,
+            0x0B, 0x08, 0x06, 0x10, 0x02, 0x1A, 0x05, 0x01,
+            0x40, 0x9C.toByte(), 0x00, 0x00
+        )
+
+        // Opcode 0x17: SensorDataWX service 16
+        val START_MOTION_SERVICE_16 = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x00,
+            0x10, 0x00, 0x10, 0x00, 0x08, 0xA1.toByte(), 0x02, 0x42,
+            0x0B, 0x08, 0x10, 0x10, 0x02, 0x1A, 0x05, 0x01,
+            0x40, 0x9C.toByte(), 0x00, 0x00
+        )
+
+        // RemoteHID HostConnect for non-pro AirPods (AirPods 3, AirPods 4/5 non-pro)
+        val REMOTE_HID_HOST_CONNECT = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x08,
+            0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x02, 0x00, 0x00
+        )
+
+        // RemoteHID SetReport for device 7 (devmotion6) with 10ms / 100Hz interval
+        val REMOTE_HID_START_DEVMOTION = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x08,
+            0x00, 0x00, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x07, 0x05, 0x06, 0x00, 0x02, 0x01, 0x10, 0x27, 0x00, 0x00
         )
 
         // Opcode 0x17: Stop streaming motion reports
@@ -61,44 +98,74 @@ class AirPodsAacpDriver(
         )
 
         /**
-         * Parses a raw AAP byte buffer and extracts a [HeadMotionSample] if it matches Opcode 0x17 motion frame.
+         * Parses a raw AAP byte buffer and extracts a [HeadMotionSample] if it matches motion frames
+         * from either SensorDataWX or RemoteHID protocols across Pro and Non-Pro AirPods.
          */
         fun parsePacket(bytes: ByteArray, length: Int = bytes.size, timestampMs: Long = System.currentTimeMillis()): HeadMotionSample? {
-            if (length < 48) return null
-
-            // Validate header prefix: 04 00 04 00
-            if (bytes[0] != 0x04.toByte() || bytes[1] != 0x00.toByte() ||
-                bytes[2] != 0x04.toByte() || bytes[3] != 0x00.toByte()) {
-                return null
-            }
-
-            // Opcode is bytes[4..5] in Little-Endian. Opcode 0x17 = 23
-            val opcode = (bytes[4].toInt() and 0xFF) or ((bytes[5].toInt() and 0xFF) shl 8)
-            if (opcode != 0x17) return null
+            if (length < 24) return null
 
             val buffer = ByteBuffer.wrap(bytes, 0, length).order(ByteOrder.LITTLE_ENDIAN)
 
-            // In AAP motion reports, orientation offsets are typically at bytes 43, 45, 47 (or 42/44/46 depending on descriptor)
-            // Or within the RTBuddy devmotion payload.
+            // Strategy 1: Find Opcode 0x17 (Opcode 23 in uint16 LE: 0x17, 0x00)
+            var opcodeIdx = -1
+            for (i in 0 until minOf(length - 16, 24)) {
+                if (bytes[i] == 0x17.toByte() && bytes[i + 1] == 0x00.toByte()) {
+                    opcodeIdx = i
+                    break
+                }
+            }
+
+            if (opcodeIdx != -1) {
+                // Try Candidate A: Standard SensorDataWX offset (41 relative to header, meaning opcodeIdx + 37)
+                val candA = opcodeIdx + 37
+                if (candA + 6 <= length) {
+                    val s = decodeCandidate(buffer, candA, length, timestampMs)
+                    if (s != null) return s
+                }
+
+                // Try Candidate B: Protobuf-relative offset (payload around opcodeIdx + 20)
+                val candB = opcodeIdx + 20
+                if (candB + 6 <= length) {
+                    val s = decodeCandidate(buffer, candB, length, timestampMs)
+                    if (s != null) return s
+                }
+            }
+
+            // Strategy 2: Check for RemoteHID devmotion device 7 report (subpacket header 0x07, 0x05)
+            for (i in 0 until minOf(length - 12, 32)) {
+                if (bytes[i] == 0x07.toByte() && bytes[i + 1] == 0x05.toByte()) {
+                    val pos = i + 6
+                    if (pos + 6 <= length) {
+                        val s = decodeCandidate(buffer, pos, length, timestampMs)
+                        if (s != null) return s
+                    }
+                }
+            }
+
+            return null
+        }
+
+        private fun decodeCandidate(buffer: ByteBuffer, pos: Int, length: Int, timestampMs: Long): HeadMotionSample? {
             return try {
-                val o1 = buffer.getShort(41)
-                val o2 = buffer.getShort(43)
-                val o3 = buffer.getShort(45)
+                val o1 = buffer.getShort(pos)
+                val o2 = buffer.getShort(pos + 2)
+                val o3 = buffer.getShort(pos + 4)
 
-                // Linear acceleration values (horizontal & vertical)
-                val ax = if (length >= 51) buffer.getShort(47).toFloat() / 1000f else 0f
-                val ay = if (length >= 53) buffer.getShort(49).toFloat() / 1000f else 0f
-                val az = if (length >= 55) buffer.getShort(51).toFloat() / 1000f else 0f
+                // Non-zero check: motion frame registers shouldn't be all zero
+                if (o1 == 0.toShort() && o2 == 0.toShort() && o3 == 0.toShort()) return null
 
-                // Convert orientation registers to degrees:
-                // pitch = ((o2 + o3) / 2 / 32000) * 180
-                // yaw = ((o2 - o3) / 2 / 32000) * 180
+                // Compute orientation angles
                 val pitch = ((o2.toFloat() + o3.toFloat()) / 2f / 32000f * 180f).coerceIn(-90f, 90f)
                 val yaw = ((o2.toFloat() - o3.toFloat()) / 2f / 32000f * 180f).coerceIn(-180f, 180f)
                 val roll = (o1.toFloat() / 32000f * 180f).coerceIn(-180f, 180f)
 
-                // Vertical acceleration relative to gravity baseline
-                val verticalAccel = ay
+                // Acceleration values (next 6 bytes if available)
+                val ax = if (pos + 8 <= length) buffer.getShort(pos + 6).toFloat() / 1000f else 0f
+                val ay = if (pos + 10 <= length) buffer.getShort(pos + 8).toFloat() / 1000f else 0f
+                val az = if (pos + 12 <= length) buffer.getShort(pos + 10).toFloat() / 1000f else 0f
+
+                // Use vertical axis acceleration
+                val verticalAccel = if (ay != 0f) ay else az
 
                 HeadMotionSample(
                     timestampMs = timestampMs,
@@ -111,7 +178,6 @@ class AirPodsAacpDriver(
                     verticalAccel = verticalAccel,
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Error decoding motion payload: ${e.message}")
                 null
             }
         }
@@ -194,27 +260,64 @@ class AirPodsAacpDriver(
             val outStream: OutputStream = socket.outputStream
             val inStream: InputStream = socket.inputStream
 
+            var totalPackets = 0
+            var totalBytes = 0
+
+            onDiagnostics?.invoke(0, 0, "Connected to ${runCatching { target.name }.getOrNull() ?: "AirPods"} (PSM 4097). Activating...")
+
             // Step 1: Handshake
             outStream.write(HANDSHAKE_PACKET)
             outStream.flush()
-            withContext(Dispatchers.IO) { Thread.sleep(150) }
+            withContext(Dispatchers.IO) { Thread.sleep(80) }
 
             // Step 2: Set feature flags
             outStream.write(FEATURE_FLAGS_PACKET)
             outStream.flush()
-            withContext(Dispatchers.IO) { Thread.sleep(150) }
+            withContext(Dispatchers.IO) { Thread.sleep(80) }
 
-            // Step 3: Start motion reporting
+            // Step 3: Subscribe to notifications
+            outStream.write(NOTIFICATION_SUBSCRIBE_PACKET)
+            outStream.flush()
+            withContext(Dispatchers.IO) { Thread.sleep(80) }
+
+            // Step 4: Multi-variant devmotion start commands:
+            // 4a. SensorDataWX Service 14 (AirPods Pro / Pro 2)
             outStream.write(START_MOTION_PACKET)
             outStream.flush()
-            Log.i(TAG, "Sent devmotion start command to AirPods.")
+            withContext(Dispatchers.IO) { Thread.sleep(50) }
 
-            val buffer = ByteArray(512)
+            // 4b. SensorDataWX Service 6 (AirPods 4 / Max 2 devmotion6)
+            outStream.write(START_MOTION_SERVICE_6)
+            outStream.flush()
+            withContext(Dispatchers.IO) { Thread.sleep(50) }
+
+            // 4c. SensorDataWX Service 16
+            outStream.write(START_MOTION_SERVICE_16)
+            outStream.flush()
+            withContext(Dispatchers.IO) { Thread.sleep(50) }
+
+            // 4d. RemoteHID HostConnect & SetReport (AirPods 3 / 4 / 5 Non-Pro)
+            outStream.write(REMOTE_HID_HOST_CONNECT)
+            outStream.flush()
+            withContext(Dispatchers.IO) { Thread.sleep(50) }
+            outStream.write(REMOTE_HID_START_DEVMOTION)
+            outStream.flush()
+
+            Log.i(TAG, "Sent multi-variant devmotion start commands to AirPods.")
+            onDiagnostics?.invoke(0, 0, "Listening for motion frames... (Place in ear)")
+
+            val buffer = ByteArray(2048)
             var lastKeepAliveMs = System.currentTimeMillis()
 
             while (true) {
                 val bytesRead = inStream.read(buffer)
                 if (bytesRead <= 0) break
+
+                totalPackets++
+                totalBytes += bytesRead
+
+                val hex = buffer.take(minOf(bytesRead, 12)).joinToString(" ") { "%02X".format(it) }
+                onDiagnostics?.invoke(totalPackets, totalBytes, "Rx ${totalPackets} pkts (${totalBytes}B) • [$hex]")
 
                 val sample = parsePacket(buffer, bytesRead)
                 if (sample != null) {
@@ -225,6 +328,8 @@ class AirPodsAacpDriver(
                 val now = System.currentTimeMillis()
                 if (now - lastKeepAliveMs > 2500) {
                     outStream.write(START_MOTION_PACKET)
+                    outStream.write(START_MOTION_SERVICE_6)
+                    outStream.write(REMOTE_HID_START_DEVMOTION)
                     outStream.flush()
                     lastKeepAliveMs = now
                 }

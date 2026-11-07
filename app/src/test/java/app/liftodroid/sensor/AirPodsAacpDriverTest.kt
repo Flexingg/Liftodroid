@@ -81,4 +81,28 @@ class AirPodsAacpDriverTest {
         // Verify stop has disable flag 0x00
         assertEquals(0x00.toByte(), AirPodsAacpDriver.STOP_MOTION_PACKET[23])
     }
+
+    @Test
+    fun testParsePacket_remoteHidDevmotionFrame() {
+        val packet = ByteArray(40)
+        // Subpacket header for device 7 (devmotion6): 0x07, 0x05
+        packet[4] = 0x07
+        packet[5] = 0x05
+
+        val buffer = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
+        // pos = 4 + 6 = 10
+        buffer.putShort(10, 0.toShort()) // o1
+        buffer.putShort(12, 16000.toShort()) // o2
+        buffer.putShort(14, 16000.toShort()) // o3 -> pitch = 90 deg, yaw = 0 deg
+        buffer.putShort(16, 0.toShort()) // ax
+        buffer.putShort(18, 980.toShort()) // ay -> 0.98g
+        buffer.putShort(20, 0.toShort()) // az
+
+        val sample = AirPodsAacpDriver.parsePacket(packet, packet.size, 2000L)
+        assertNotNull(sample)
+        assertEquals(2000L, sample!!.timestampMs)
+        assertEquals(90f, sample.pitchDeg, 0.1f)
+        assertEquals(0f, sample.yawDeg, 0.1f)
+        assertEquals(0.98f, sample.verticalAccel, 0.01f)
+    }
 }
