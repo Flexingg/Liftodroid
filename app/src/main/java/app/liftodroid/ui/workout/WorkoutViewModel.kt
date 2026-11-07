@@ -139,6 +139,16 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch {
             records.value = runCatching { app.insights.history() }.getOrDefault(emptyList())
         }
+        // Tell the tracker which set the lifter is on, so a start gesture only counts at a set that hasn't started.
+        viewModelScope.launch {
+            ui.map { u ->
+                when (val f = u.flow) {
+                    is SetFlowState.Ready -> TrackerContext(f.target.setId, f.target.exerciseName, armed = !f.target.isTimed)
+                    is SetFlowState.Logging -> TrackerContext(f.target.setId, f.target.exerciseName, armed = false)
+                    else -> TrackerContext(null, null, armed = false)
+                }
+            }.distinctUntilChanged().collect { app.tracker.setContext(it.setId, it.exercise, it.armed) }
+        }
         // Personal-record detection compares against past e1RMs in the unit being shown.
         viewModelScope.launch {
             combine(records, unitPref) { recs, pref -> recs to pref }.collect { (recs, pref) ->
@@ -148,6 +158,16 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             }
         }
     }
+
+    /** The AirPods set tracker (gestures, rep count, speed) for the set on screen. */
+    val tracker: StateFlow<app.liftodroid.sensor.hub.TrackerUi> = app.tracker.ui
+    fun trackerStart() = app.tracker.startCounting()
+    fun trackerStop() = app.tracker.stopCounting()
+    fun trackerRestart() = app.tracker.restart()
+    fun trackerRetry() = app.tracker.retryNow()
+    fun trackerAllowBluetooth() { app.bluetoothPermissionRequests.tryEmit(Unit) }
+
+    private data class TrackerContext(val setId: String?, val exercise: String?, val armed: Boolean)
 
     fun focus(setId: String) {
         phase.value = LocalPhase.Idle
@@ -164,8 +184,11 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     fun onEvent(e: SetFlowEvent) {
         val state = ui.value.flow
         when (e) {
-            SetFlowEvent.LogAsPrescribed -> (state as? SetFlowState.Ready)?.target?.let { save(it, SetDraft.from(it)) }
-            SetFlowEvent.OpenLogging -> (state as? SetFlowState.Ready)?.target?.let { phase.value = LocalPhase.Logging(it.setId, SetDraft.from(it)) }
+            // Reps the AirPods counted replace the prescribed ones; logging ends any count still running.
+            SetFlowEvent.LogAsPrescribed -> (state as? SetFlowState.Ready)?.target?.let { save(it, SetDraft.from(it).withDetectedReps(app.tracker.takeReps())) }
+            SetFlowEvent.OpenLogging -> (state as? SetFlowState.Ready)?.target?.let {
+                phase.value = LocalPhase.Logging(it.setId, SetDraft.from(it).withDetectedReps(app.tracker.takeReps()))
+            }
             SetFlowEvent.CancelLogging -> phase.value = LocalPhase.Idle
             is SetFlowEvent.Reps -> editDraft { d ->
                 if (e.left) d.copy(repsLeft = ((d.repsLeft ?: 0) + e.delta).coerceAtLeast(0))
@@ -282,6 +305,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             // Fire-and-forget into Room: the UI is already in Rest from the optimistic snapshot.
             repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = restPrefs.value.autoRestFor(t.restSec))
         }
+        app.tracker.afterLogged(d.reps) // teach the rep counter what you actually did, then get ready for the next set
     }
 
     /** History labels are "Name, Equipment" with the equipment's display name; fall back to bare name. */

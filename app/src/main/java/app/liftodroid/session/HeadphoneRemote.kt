@@ -36,6 +36,26 @@ enum class HeadphoneAction(val key: String, val label: String) {
 }
 
 /**
+ * What a head gesture does. Start and stop are chosen separately, and can be the same gesture: then it toggles.
+ */
+enum class GestureBinding(val key: String, val label: String) {
+    NOD("nod", "Nod"),
+    SHAKE("shake", "Shake"),
+    OFF("off", "Off");
+
+    val gesture: app.liftodroid.sensor.engine.HeadGesture?
+        get() = when (this) {
+            NOD -> app.liftodroid.sensor.engine.HeadGesture.NOD
+            SHAKE -> app.liftodroid.sensor.engine.HeadGesture.SHAKE
+            OFF -> null
+        }
+
+    companion object {
+        fun fromKey(k: String?, default: GestureBinding) = entries.firstOrNull { it.key == k } ?: default
+    }
+}
+
+/**
  * Preferences for Bluetooth headset & AirPods stem gestures.
  */
 data class HeadphonePrefs(
@@ -51,6 +71,24 @@ data class HeadphonePrefs(
     val leftStemAction: HeadphoneAction = HeadphoneAction.ADD_30,
     val rightStemAction: HeadphoneAction = HeadphoneAction.LOG_SET,
     val pauseOnEarOut: Boolean = true,
+    /**
+     * Head gestures that start and stop counting a set. Shake is the default stop because yaw barely moves while
+     * lifting; a nod can look like the head tilting through a rep.
+     */
+    val startGesture: GestureBinding = GestureBinding.NOD,
+    val stopGesture: GestureBinding = GestureBinding.SHAKE,
+    val gestureStrength: app.liftodroid.sensor.engine.GestureStrength = app.liftodroid.sensor.engine.GestureStrength.DOUBLE,
+    val gestureSensitivity: app.liftodroid.sensor.engine.GestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.NORMAL,
+)
+
+/** The tracker's settings, from the headphone preferences. */
+fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
+    enabled = airpodsMotionTracking,
+    start = startGesture.gesture,
+    stop = stopGesture.gesture,
+    strength = gestureStrength,
+    sensitivity = gestureSensitivity,
+    autoReps = autoPopulateDetectedReps,
 )
 
 /**
@@ -64,6 +102,7 @@ class HeadphoneRemote(
     private val haptics: Haptics,
     private val scope: CoroutineScope,
     private val motion: MotionSensorManager? = null,
+    private val tracker: app.liftodroid.sensor.hub.SetTracker? = null,
 ) {
     private var mediaSession: MediaSession? = null
     private var librepodsReceiver: BroadcastReceiver? = null
@@ -285,13 +324,8 @@ class HeadphoneRemote(
         val next = order.firstOrNull { it.completed == null } ?: return
 
         val prefs = settings.prefs.first()
-        val detectedReps = if (prefs.headphone.autoPopulateDetectedReps && motion != null && motion.isTracking.value && motion.liveReps.value > 0) {
-            val r = motion.liveReps.value
-            motion.stopAndCalibrate(r)
-            r
-        } else {
-            next.reps ?: 1
-        }
+        // Reps the head sensor counted (if it's on and the lifter wants them), else what the program prescribes.
+        val detectedReps = tracker?.takeReps() ?: next.reps ?: 1
 
         val completed = CompletedSet(
             reps = detectedReps,
@@ -300,6 +334,7 @@ class HeadphoneRemote(
         )
         val restSec = prefs.rest.autoRestFor(next.restSec)
         repo.logSet(next.setId, next.entryId, completed, restSec)
+        tracker?.afterLogged(detectedReps)
         haptics.setLogged()
     }
 

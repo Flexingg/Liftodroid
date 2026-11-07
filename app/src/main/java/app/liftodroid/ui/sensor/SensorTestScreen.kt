@@ -57,11 +57,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.AppContainer
 import app.liftodroid.sensor.engine.ExerciseProfile
+import app.liftodroid.sensor.engine.GestureEvent
+import app.liftodroid.sensor.engine.HeadGestureDetector
 import app.liftodroid.sensor.engine.RepDetector
 import app.liftodroid.sensor.model.BodyLocation
 import app.liftodroid.sensor.model.ExerciseSensorRule
@@ -89,6 +93,25 @@ fun SensorTestScreen(
     val c = Flow.colors
     val scope = rememberCoroutineScope()
     val motionManager = app.motion
+
+    // Only one app connection to the AirPods can be open: the workout's live tracker steps aside while this screen is.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        app.tracker.holdOff.value = true
+        onDispose { app.tracker.holdOff.value = false }
+    }
+
+    // Head-gesture test: the same detector the workout uses, with the lifter's own settings.
+    val headphone by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
+    val gestureDetector = remember { HeadGestureDetector() }
+    androidx.compose.runtime.LaunchedEffect(headphone?.headphone?.gestureStrength, headphone?.headphone?.gestureSensitivity) {
+        headphone?.headphone?.let {
+            gestureDetector.strength = it.gestureStrength
+            gestureDetector.sensitivity = it.gestureSensitivity
+        }
+    }
+    var lastGesture by remember { mutableStateOf<GestureEvent?>(null) }
+    var lastGestureAt by remember { mutableStateOf(0L) }
+    var gestureCount by remember { mutableIntStateOf(0) }
 
     // Active diagnostic source
     var selectedSource by remember { mutableStateOf(SensorSourceType.AIRPODS) }
@@ -131,6 +154,7 @@ fun SensorTestScreen(
                 }
                 .collect { sample ->
                     latestSample = sample
+                    gestureDetector.process(sample)?.let { lastGesture = it; lastGestureAt = System.currentTimeMillis(); gestureCount++ }
                     val vertAbs = abs(sample.verticalAccel)
                     if (vertAbs > peakVertAccel) peakVertAccel = vertAbs
 
@@ -368,6 +392,8 @@ fun SensorTestScreen(
                 SensorMetricTile("Roll", "${roll.toInt()}°", Modifier.weight(1f))
                 SensorMetricTile("Magnitude", "${"%.2f".format(mag)}g", Modifier.weight(1.2f))
             }
+
+            GestureTestCard(lastGesture, lastGestureAt, gestureCount, headphone?.headphone)
         }
 
         // Interactive Rep Simulation Tester
@@ -489,4 +515,47 @@ private fun SectionHeader(title: String) {
         color = Flow.colors.textSecondary,
         modifier = Modifier.padding(top = FlowSpace.s8, start = 4.dp),
     )
+}
+
+/**
+ * Try the head gestures live. Do a nod or a shake: it lights up with what was recognised and how big the movement was
+ * on each axis, so a gesture that isn't catching can be tuned (Sensitivity in Settings) or switched.
+ */
+@Composable
+private fun GestureTestCard(
+    last: app.liftodroid.sensor.engine.GestureEvent?,
+    at: Long,
+    count: Int,
+    prefs: app.liftodroid.session.HeadphonePrefs?,
+) {
+    val c = Flow.colors
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(at) {
+        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }
+    }
+    val age = if (last == null) Long.MAX_VALUE else now - at
+    val fresh = age < 1500
+    val tint by androidx.compose.animation.animateColorAsState(if (fresh) c.success else c.textTertiary, Flow.motion.gentle(), label = "gestureTint")
+    Column(
+        Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = if (fresh) c.success else androidx.compose.ui.graphics.Color.Unspecified).padding(FlowSpace.s16),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Gesture test", style = Flow.type.headline, color = c.textPrimary)
+        Text(
+            prefs?.let { "Try a nod or a shake (set to: ${it.gestureStrength.label.lowercase()}, ${it.gestureSensitivity.label.lowercase()})." } ?: "Try a nod or a shake.",
+            style = Flow.type.caption, color = c.textSecondary,
+        )
+        Text(
+            if (last == null) "Nothing recognised yet" else "${last.gesture.label} recognised",
+            style = Flow.type.titleMd, color = tint,
+        )
+        if (last != null) {
+            Text(
+                "${last.onAxisDeg.toInt()}° on its axis · ${last.offAxisDeg.toInt()}° on the other · ${(age / 1000).coerceAtLeast(0)} s ago · $count so far",
+                style = Flow.type.caption, color = c.textSecondary,
+                modifier = Modifier.semantics { contentDescription = "${last.gesture.label} recognised ${age / 1000} seconds ago" },
+            )
+        }
+        Text("Nothing happening when you try? Set Sensitivity to Light in Settings, or use the other gesture.", style = Flow.type.caption, color = c.textTertiary)
+    }
 }

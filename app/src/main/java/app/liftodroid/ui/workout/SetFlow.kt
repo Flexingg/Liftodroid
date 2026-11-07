@@ -69,6 +69,9 @@ data class SetDraft(
     val holdLeftSec: Int?,
     val userVars: Map<String, Double>,
 ) {
+    /** Use the reps the AirPods counted, if there are any. */
+    fun withDetectedReps(n: Int?): SetDraft = if (n != null && n > 0) copy(reps = n) else this
+
     fun toCompleted() = CompletedSet(
         reps = reps,
         repsLeft = repsLeft,

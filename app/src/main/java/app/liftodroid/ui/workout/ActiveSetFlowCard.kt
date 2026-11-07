@@ -167,6 +167,9 @@ fun ActiveSetFlowCard(
      */
     collapsed: Boolean = false,
     onCollapsedChange: ((Boolean) -> Unit)? = null,
+    /** The AirPods set tracker. Read only inside its own panel, so the card isn't redrawn for every sample. */
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -199,12 +202,15 @@ fun ActiveSetFlowCard(
             ) { (s, f) ->
                 val shared = SharedScope(this@SharedTransitionLayout, this)
                 if (f) {
-                    FoldedContent(s, onEvent, onExpand = { onCollapsedChange?.invoke(false) })
+                    FoldedContent(s, onEvent, onExpand = { onCollapsedChange?.invoke(false) }, tracker = tracker, trackerActions = trackerActions)
                     return@AnimatedContent
                 }
                 Column(Modifier.fillMaxWidth().padding(start = FlowSpace.s20, end = FlowSpace.s20, bottom = FlowSpace.s20, top = if (onCollapsedChange != null) 0.dp else FlowSpace.s20)) {
                     when (s) {
-                        is SetFlowState.Ready -> ReadyContent(s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0))
+                        is SetFlowState.Ready -> ReadyContent(
+                            s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0),
+                            tracker = tracker, trackerActions = trackerActions,
+                        )
                         is SetFlowState.Logging -> LoggingContent(
                             s.target, s.draft, profile, shared, onEvent, s.adding, editing = s.editing,
                             record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
@@ -250,7 +256,11 @@ fun CollapseHandle(folded: Boolean, onChange: (Boolean) -> Unit) {
 
 /** The card folded to one row: what's happening, and the one action you most likely want. Tap the row to open. */
 @Composable
-private fun FoldedContent(s: SetFlowState, onEvent: (SetFlowEvent) -> Unit, onExpand: () -> Unit) {
+private fun FoldedContent(
+    s: SetFlowState, onEvent: (SetFlowEvent) -> Unit, onExpand: () -> Unit,
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+) {
     val c = Flow.colors
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "Expand", onClick = onExpand).padding(start = FlowSpace.s20, end = FlowSpace.s12, bottom = FlowSpace.s12),
@@ -265,6 +275,7 @@ private fun FoldedContent(s: SetFlowState, onEvent: (SetFlowEvent) -> Unit, onEx
                         listOfNotNull(if (t.isWarmup) "Warm-up ${t.number}/${t.count}" else "Set ${t.number}/${t.count}", t.weight?.takeIf { it.value > 0 }?.display()?.let { "$it × ${t.repsLabel}" } ?: "× ${t.repsLabel}").joinToString(" · "),
                         style = Flow.type.label, color = if (t.isWarmup) c.warning else c.accent, maxLines = 1,
                     )
+                    if (tracker != null && !t.isTimed) Box(Modifier.padding(top = 4.dp)) { app.liftodroid.ui.sensor.TrackerPill(tracker, trackerActions) }
                 }
                 if (t.isTimed) FlowIconButton(Icons.Rounded.PlayArrow, "Start ${t.exerciseName}", { onEvent(SetFlowEvent.StartHold) }, size = FlowTargets.primary, tint = c.accent)
                 else FlowIconButton(
@@ -319,7 +330,11 @@ private fun Modifier.shared(key: String, scope: SharedScope): Modifier = with(sc
 // ---------------------------------------------------------------- READY
 
 @Composable
-private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false, record: Boolean = false) {
+private fun ReadyContent(
+    t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false, record: Boolean = false,
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
     Spacer(Modifier.height(FlowSpace.s8))
@@ -345,6 +360,22 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
         Spacer(Modifier.height(FlowSpace.s12))
         PlateStrip(t.plates, modifier = Modifier.shared("plates:${t.setId}", shared))
     }
+    // AirPods: are they on, do I need to start the set, is it counting, how fast.
+    if (tracker != null && !t.isTimed) {
+        val shown by remember(tracker) { androidx.compose.runtime.derivedStateOf { tracker.value.status != app.liftodroid.sensor.hub.TrackerStatus.OFF } }
+        if (shown) {
+            Spacer(Modifier.height(FlowSpace.s12))
+            app.liftodroid.ui.sensor.TrackerPanel(tracker, trackerActions)
+        }
+    }
+    // Reps the AirPods have counted, to put on the Done button.
+    val counted by remember(tracker) {
+        androidx.compose.runtime.derivedStateOf {
+            tracker?.value?.takeIf {
+                (it.status == app.liftodroid.sensor.hub.TrackerStatus.COUNTING || it.status == app.liftodroid.sensor.hub.TrackerStatus.STOPPED) && it.config.autoReps
+            }?.reps?.takeIf { it > 0 }
+        }
+    }
     Spacer(Modifier.height(FlowSpace.s20))
     // Thumb zone: the primary action spans the card's full width at the very bottom of the screen.
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12), verticalAlignment = Alignment.CenterVertically) {
@@ -353,7 +384,10 @@ private fun ReadyContent(t: SetTarget, shared: SharedScope, onEvent: (SetFlowEve
         when {
             t.isTimed -> FlowButton("Start hold", { onEvent(SetFlowEvent.StartHold) }, Modifier.weight(1f), icon = Icons.Rounded.Timer, height = FlowTargets.primary)
             t.needsInput -> FlowButton(if (t.isAmrap) "Log reps" else "Log set", { onEvent(SetFlowEvent.OpenLogging) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary)
-            else -> FlowButton("Done", { onEvent(SetFlowEvent.LogAsPrescribed) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary)
+            else -> FlowButton(
+                counted?.let { n -> if (n == 1) "Log 1 rep" else "Log $n reps" } ?: "Done",
+                { onEvent(SetFlowEvent.LogAsPrescribed) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary,
+            )
         }
     }
 }
