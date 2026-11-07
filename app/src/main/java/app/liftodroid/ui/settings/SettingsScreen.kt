@@ -347,6 +347,12 @@ private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> 
         Segmented(app.liftodroid.sensor.engine.GestureStrength.entries.map { it to it.label }, h.gestureStrength) { onHeadphone(h.copy(gestureStrength = it)) }
         Text("Sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
         Segmented(app.liftodroid.sensor.engine.GestureSensitivity.entries.map { it to it.label }, h.gestureSensitivity) { onHeadphone(h.copy(gestureSensitivity = it)) }
+        SwitchRow(
+            title = "Repeat stop gesture to log & rest",
+            description = "After counting ends, repeating your stop gesture automatically logs the set and starts your rest timer.",
+            checked = h.logSetOnStopGestureWhenStopped,
+            onChange = { onHeadphone(h.copy(logSetOnStopGestureWhenStopped = it)) },
+        )
         gestureHint(h)?.let { Text(it, style = Flow.type.caption, color = c.textSecondary) }
         Text(
             "Twice is much harder to trigger by accident. Try your gestures live in Sensor Testing.",

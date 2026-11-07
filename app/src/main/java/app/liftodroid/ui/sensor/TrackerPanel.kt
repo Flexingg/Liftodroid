@@ -114,7 +114,11 @@ internal fun trackerHeadline(ui: TrackerUi): String = when (ui.status) {
 internal fun trackerSubline(ui: TrackerUi): String = when (ui.status) {
     TrackerStatus.ARMED -> "AirPods are on the line · or tap Start"
     TrackerStatus.COUNTING -> ui.config.stop?.let { "${gestureWords(it, ui.config.strength)} to stop · or tap Stop" } ?: "Tap Stop when you're done"
-    TrackerStatus.STOPPED -> ui.config.start?.let { "Tap Done to log · ${gestureWords(it, ui.config.strength).lowercase()} to keep counting" } ?: "Tap Done to log the set"
+    TrackerStatus.STOPPED -> when {
+        ui.config.logOnStopWhenStopped && ui.config.stop != null -> "${gestureWords(ui.config.stop, ui.config.strength)} to log & rest · or tap Done"
+        ui.config.start != null -> "Tap Done to log · ${gestureWords(ui.config.start, ui.config.strength).lowercase()} to keep counting"
+        else -> "Tap Done to log the set"
+    }
     TrackerStatus.STANDBY -> "Counts your next set"
     TrackerStatus.CONNECTING -> "Reaching your AirPods…"
     TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR, TrackerStatus.UNSUPPORTED -> ui.message.orEmpty()

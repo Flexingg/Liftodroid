@@ -75,6 +75,26 @@ class SetTrackerTest {
         assertEquals(3, tracker.detectedReps())
     }
 
+    @Test fun `when stopped, repeating the stop gesture emits LogRequested`() {
+        config(); arm()
+        val events = mutableListOf<app.liftodroid.sensor.hub.TrackerEvent>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            tracker.events.collect { events += it }
+        }
+
+        feed { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.COUNTING, status)
+        feed { squatRep(); squatRep(); still(600); shake(22f, 1f); still(1600) }
+        assertEquals(TrackerStatus.STOPPED, status)
+
+        // Shake again after cooldown
+        feed { shake(22f, 1f); still(600) }
+        val logEvent = events.filterIsInstance<app.liftodroid.sensor.hub.TrackerEvent.LogRequested>().firstOrNull()
+        assertNotNull("Expected LogRequested event", logEvent)
+        assertEquals(2, logEvent!!.reps)
+        job.cancel()
+    }
+
     @Test fun `nothing counts before the start gesture`() {
         config(); arm()
         feed { still(500); repeat(2) { squatRep() } }

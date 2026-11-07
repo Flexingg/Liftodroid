@@ -72,6 +72,8 @@ data class TrackerConfig(
     val sensitivity: GestureSensitivity = GestureSensitivity.NORMAL,
     /** Hand the counted reps to set logging. */
     val autoReps: Boolean = true,
+    /** If the stop gesture is performed while stopped, request logging the set and moving to rest. */
+    val logOnStopWhenStopped: Boolean = true,
 )
 
 /** One counted rep. Speeds are the estimate from head acceleration; [lossPct] is against the fastest rep so far. */
@@ -108,6 +110,7 @@ sealed interface TrackerEvent {
     data object Started : TrackerEvent
     data class Rep(val index: Int) : TrackerEvent
     data class Stopped(val reps: Int) : TrackerEvent
+    data class LogRequested(val reps: Int) : TrackerEvent
 }
 
 /**
@@ -258,7 +261,13 @@ class SetTracker(
                 if (s.timestampMs >= settleUntil) detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
                 if (g != null && g.gesture == cfg.stop && s.timestampMs - countingSince > MIN_COUNT_MS) end(g)
             }
-            stopped -> if (g != null && g.gesture == cfg.start) resume(g)
+            stopped -> {
+                if (g != null && g.gesture == cfg.start) {
+                    resume(g)
+                } else if (g != null && g.gesture == cfg.stop && cfg.logOnStopWhenStopped) {
+                    _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
+                }
+            }
             armedCtx && supported() -> if (g != null && g.gesture == cfg.start) begin(g)
         }
     }

@@ -70,6 +70,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 stopGesture = app.liftodroid.session.GestureBinding.fromKey(it[GESTURE_STOP], app.liftodroid.session.GestureBinding.SHAKE),
                 gestureStrength = app.liftodroid.sensor.engine.GestureStrength.fromKey(it[GESTURE_STRENGTH]),
                 gestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.fromKey(it[GESTURE_SENSITIVITY]),
+                logSetOnStopGestureWhenStopped = it[GESTURE_LOG_ON_STOP] ?: true,
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
@@ -110,6 +111,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[GESTURE_STOP] = h.stopGesture.key
         it[GESTURE_STRENGTH] = h.gestureStrength.key
         it[GESTURE_SENSITIVITY] = h.gestureSensitivity.key
+        it[GESTURE_LOG_ON_STOP] = h.logSetOnStopGestureWhenStopped
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
@@ -145,6 +147,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val GESTURE_STOP = stringPreferencesKey("gesture_stop")
         val GESTURE_STRENGTH = stringPreferencesKey("gesture_strength")
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
+        val GESTURE_LOG_ON_STOP = booleanPreferencesKey("gesture_log_on_stop")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")
         val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
         val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")

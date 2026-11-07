@@ -86,6 +86,9 @@ class WorkoutSessionService : LifecycleService() {
                     is app.liftodroid.sensor.hub.TrackerEvent.Started -> haptics.countStarted()
                     is app.liftodroid.sensor.hub.TrackerEvent.Rep -> haptics.repCounted()
                     is app.liftodroid.sensor.hub.TrackerEvent.Stopped -> haptics.countStopped()
+                    is app.liftodroid.sensor.hub.TrackerEvent.LogRequested -> {
+                        headphoneRemote?.executeAction(HeadphoneAction.LOG_SET)
+                    }
                     app.liftodroid.sensor.hub.TrackerEvent.Connected -> Unit
                 }
             }
