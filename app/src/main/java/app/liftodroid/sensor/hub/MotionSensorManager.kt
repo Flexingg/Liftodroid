@@ -14,6 +14,7 @@ import app.liftodroid.sensor.model.HeadMotionSample
 import app.liftodroid.sensor.model.RepDetectionEvent
 import app.liftodroid.sensor.model.SensorSourceType
 import app.liftodroid.sensor.phone.PhoneInternalSensorDriver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emptyFlow
@@ -59,9 +61,10 @@ class MotionSensorManager(
     val phoneLocation = MutableStateFlow(BodyLocation.WRIST)
     val garminLocation = MutableStateFlow(BodyLocation.WRIST)
 
-    // Active sensor source and per-exercise user preferences
+    // Active sensor source, per-exercise user preferences, and learned sensor knowledge
     val activeSensorSource = MutableStateFlow(SensorSourceType.AIRPODS)
     val userExerciseSensorMap = MutableStateFlow<Map<String, SensorSourceType>>(emptyMap())
+    val exerciseKnowledge = MutableStateFlow<Map<String, SensorSourceType>>(emptyMap())
 
     // Telemetry diagnostics
     val airpodsDiagnostics = MutableStateFlow("Ready")
@@ -76,6 +79,10 @@ class MotionSensorManager(
                 settings.prefs.collect { prefs ->
                     airpodsLocation.value = BodyLocation.fromId(prefs.airpodsLocation)
                     phoneLocation.value = BodyLocation.fromId(prefs.phoneLocation)
+                    exerciseKnowledge.value = prefs.exerciseSensorKnowledge.mapNotNull { (ex, sName) ->
+                        val st = runCatching { SensorSourceType.valueOf(sName) }.getOrNull()
+                        if (st != null) ex to st else null
+                    }.toMap()
                     if (!prefs.garminDeviceAddress.isNullOrBlank() &&
                         garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected
                     ) {
@@ -213,7 +220,8 @@ class MotionSensorManager(
                     accelX = ax,
                     accelY = ay,
                     accelZ = az,
-                    verticalAccel = dynamicVertAccel
+                    verticalAccel = dynamicVertAccel,
+                    source = SensorSourceType.BLUETOOTH_LE
                 )
             }
         )
@@ -318,17 +326,73 @@ class MotionSensorManager(
         Log.i(TAG, "Manually switched active sensor to $source for '$activeExerciseName'")
     }
 
+    fun saveLearnedDominantSensor(exercise: String, dominant: SensorSourceType) {
+        val key = exercise.lowercase().trim()
+        if (key.isBlank()) return
+        val current = exerciseKnowledge.value
+        if (current[key] == dominant) return
+        val updated = current + (key to dominant)
+        exerciseKnowledge.value = updated
+        val sensorName = if (dominant == SensorSourceType.BLUETOOTH_LE) "Garmin (Wrist)" else "AirPods (Head)"
+        toastMessage?.value = "🧠 Model learned: $exercise moves mostly on $sensorName"
+        Log.i(TAG, "Learned sensor dominance for '$key': $dominant")
+        if (settings != null) {
+            scope.launch {
+                settings.setExerciseSensorKnowledge(updated.mapValues { it.value.name })
+            }
+        }
+    }
+
+    fun getLearnedDominantSensor(exercise: String): SensorSourceType? {
+        val key = exercise.lowercase().trim()
+        return exerciseKnowledge.value[key]
+    }
+
     /**
-     * The motion stream for live workout tracking. Automatically and dynamically routes to the active sensor
-     * (Garmin watch on wrist vs AirPods on head) based on the current exercise.
+     * The motion stream for live workout tracking. Concurrently ingests all available sensors
+     * (Garmin watch on wrist + AirPods on head) so all lifts benefit from multi-sensor intelligence.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun openLiveStream(): Flow<HeadMotionSample> = activeSensorSource.flatMapLatest { source ->
-        Log.i(TAG, "Opening live motion stream from active sensor: $source")
-        when (source) {
-            SensorSourceType.BLUETOOTH_LE -> streamGarminLive()
-            SensorSourceType.PHONE_IMU -> PhoneInternalSensorDriver(context).startMotionStream()
-            SensorSourceType.AIRPODS -> streamAirPodsLive()
+    fun openLiveStream(): Flow<HeadMotionSample> = channelFlow {
+        val garminState = garminDriver.connectionState.value
+        val garminConnected = garminState is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+        val airpodsFound = findConnectedAirPods() != null
+
+        Log.i(TAG, "Opening live multi-sensor stream (Garmin: $garminConnected, AirPods: $airpodsFound)")
+
+        // Stream Garmin watch if connected or when it connects
+        launch {
+            garminDriver.connectionState.collect { state ->
+                if (state is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+                    try {
+                        streamGarminLive().collect { sample ->
+                            send(sample.copy(source = SensorSourceType.BLUETOOTH_LE))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Garmin stream ended or dropped: ${e.message}")
+                    }
+                }
+            }
+        }
+
+        // Stream AirPods if connected
+        launch {
+            try {
+                streamAirPodsLive().collect { sample ->
+                    send(sample.copy(source = SensorSourceType.AIRPODS))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "AirPods stream ended or dropped: ${e.message}")
+                val isGarminLive = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+                // If Garmin is NOT connected, throw so SetTracker reports proper connection status
+                if (!isGarminLive) {
+                    throw e
+                }
+            }
         }
     }
 
@@ -354,6 +418,10 @@ class MotionSensorManager(
         override fun notifyCalibration(profileName: String, message: String) {
             toastMessage?.value = "⚡ $profileName: $message"
         }
+        override fun saveLearnedDominantSensor(exercise: String, dominant: SensorSourceType) =
+            this@MotionSensorManager.saveLearnedDominantSensor(exercise, dominant)
+        override fun getLearnedDominantSensor(exercise: String): SensorSourceType? =
+            this@MotionSensorManager.getLearnedDominantSensor(exercise)
     }
 
     /**

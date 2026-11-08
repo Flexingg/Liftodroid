@@ -28,11 +28,17 @@ private class FakeSource(
     val benchBlocked: Boolean = true,
 ) : MotionSource {
     val templates = mutableMapOf<String, FloatArray>()
+    val learnedDominance = mutableMapOf<String, app.liftodroid.sensor.model.SensorSourceType>()
     override fun stream() = stream.invoke()
     override fun isLocationAllowed(exercise: String) = !(benchBlocked && exercise.contains("Bench", ignoreCase = true))
     override fun template(profileName: String) = templates[profileName]
     override fun saveTemplate(profileName: String, template: FloatArray) { templates[profileName] = template }
     override fun hasPermission() = permission
+    override fun saveLearnedDominantSensor(exercise: String, dominant: app.liftodroid.sensor.model.SensorSourceType) {
+        learnedDominance[exercise.lowercase().trim()] = dominant
+    }
+    override fun getLearnedDominantSensor(exercise: String): app.liftodroid.sensor.model.SensorSourceType? =
+        learnedDominance[exercise.lowercase().trim()]
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -278,5 +284,38 @@ class SetTrackerTest {
         assertEquals(TrackerStatus.ERROR, status)
         assertEquals("the reps counted before it dropped are kept", 2, reps)
         job.cancel()
+    }
+
+    @Test fun `both AirPods and Garmin samples populate their velocity traces simultaneously`() {
+        config(); arm("Overhead Press")
+        val now = 10_000L
+        tracker.ingest(HeadMotionSample(timestampMs = now, pitchDeg = 0f, yawDeg = 0f, verticalAccel = 0.5f, source = app.liftodroid.sensor.model.SensorSourceType.AIRPODS))
+        tracker.ingest(HeadMotionSample(timestampMs = now + 20, pitchDeg = 0f, yawDeg = 0f, verticalAccel = 1.2f, source = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE))
+
+        val ui = tracker.ui.value
+        assertTrue("AirPods trace populated", ui.trace.isNotEmpty())
+        assertTrue("Garmin trace populated", ui.garminTrace.isNotEmpty())
+    }
+
+    @Test fun `learning dominant sensor saves to knowledge store after completed set`() {
+        config(); arm("Overhead Press")
+        feed { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.COUNTING, status)
+
+        // Feed strong wrist motion (Garmin) and near stillness for head (AirPods)
+        var t = next
+        repeat(20) {
+            tracker.ingest(HeadMotionSample(t, pitchDeg = 0f, yawDeg = 0f, verticalAccel = 0.02f, source = app.liftodroid.sensor.model.SensorSourceType.AIRPODS))
+            tracker.ingest(HeadMotionSample(t + 10, pitchDeg = 15f, yawDeg = 0f, verticalAccel = 2.4f, source = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE))
+            t += 40
+        }
+        next = t
+
+        tracker.afterLogged(5)
+        assertEquals(
+            "Wrist is learned as dominant for overhead press",
+            app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE,
+            source.learnedDominance["overhead press"]
+        )
     }
 }

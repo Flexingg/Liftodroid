@@ -49,6 +49,8 @@ interface MotionSource {
     fun availableSensors(): List<app.liftodroid.sensor.model.SensorSourceType> = listOf(app.liftodroid.sensor.model.SensorSourceType.AIRPODS)
     fun setActiveSensor(source: app.liftodroid.sensor.model.SensorSourceType) {}
     fun notifyCalibration(profileName: String, message: String) {}
+    fun saveLearnedDominantSensor(exercise: String, dominant: app.liftodroid.sensor.model.SensorSourceType) {}
+    fun getLearnedDominantSensor(exercise: String): app.liftodroid.sensor.model.SensorSourceType? = null
 }
 
 /** What the lifter should be told. */
@@ -101,6 +103,7 @@ data class TrackerUi(
     val exercise: String? = null,
     /** The live speed trace (up positive), newest last. Frozen while [status] is STOPPED. */
     val trace: List<VelocityPoint> = emptyList(),
+    val garminTrace: List<VelocityPoint> = emptyList(),
     val marks: List<RepMark> = emptyList(),
     /** Slowdown of the latest rep against the fastest, in percent; null until a rep has a speed. */
     val lossPct: Float? = null,
@@ -112,6 +115,9 @@ data class TrackerUi(
     val heartRate: Int? = null,
     val activeSensor: app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS,
     val availableSensors: List<app.liftodroid.sensor.model.SensorSourceType> = emptyList(),
+    val dominantSensor: app.liftodroid.sensor.model.SensorSourceType? = null,
+    val airpodsActive: Boolean = false,
+    val garminActive: Boolean = false,
 ) {
     val isLive: Boolean get() = status == TrackerStatus.ARMED || status == TrackerStatus.COUNTING || status == TrackerStatus.STANDBY || status == TrackerStatus.STOPPED
 }
@@ -156,6 +162,7 @@ class SetTracker(
     private val gestures = HeadGestureDetector()
     private val customGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
     private val velocity = VelocityEstimator()
+    private val garminVelocity = VelocityEstimator()
     private val lobes = ConcentricLobes()
     /** Recent upward pushes not yet matched to a counted rep, and counted reps still waiting for their push. */
     private val freeLobes = ArrayList<Lobe>()
@@ -167,13 +174,19 @@ class SetTracker(
 
     private var cfg = TrackerConfig()
     private var link = Link.IDLE
-    private var linkMessage: String? = null
+    private var linkMessage = null as String?
     private var counting = false
     private var stopped = false
     private var armedCtx = false
     private var exercise: String? = null
     private var setId: String? = null
     private var lastSampleMs = 0L
+    private var lastAirpodsSampleMs = 0L
+    private var lastGarminSampleMs = 0L
+    private var airpodsMotionSum = 0f
+    private var airpodsMotionCount = 0
+    private var garminMotionSum = 0f
+    private var garminMotionCount = 0
     /** Timestamp of the newest sample: "now" on the stream's own clock (equal to wall time on a real stream). */
     private var streamNowMs = 0L
     private var countingSince = 0L
@@ -181,8 +194,10 @@ class SetTracker(
     private var repOffset = 0
     private var lastGesture: GestureEvent? = null
     private var frozen: List<VelocityPoint>? = null
+    private var frozenGarmin: List<VelocityPoint>? = null
     private val marks = ArrayList<RepMark>()
     private val trace = ArrayDeque<VelocityPoint>()
+    private val garminTrace = ArrayDeque<VelocityPoint>()
     private var currentHr: Int? = null
     private val retry = Channel<Unit>(Channel.CONFLATED)
 
@@ -262,7 +277,55 @@ class SetTracker(
             d.personalTemplate?.let { source.saveTemplate(p.name, it) }
             source.notifyCalibration(p.name, report.message)
         }
+        learnDominance()
         resetSet()
+    }
+
+    private fun learnDominance() {
+        val ex = exercise ?: return
+        if (garminMotionCount >= 10 && airpodsMotionCount >= 10) {
+            val gAvg = garminMotionSum / garminMotionCount
+            val aAvg = airpodsMotionSum / airpodsMotionCount
+            val learned = when {
+                gAvg > aAvg * 1.25f -> app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+                aAvg > gAvg * 1.25f -> app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+                else -> null
+            }
+            if (learned != null) {
+                source.saveLearnedDominantSensor(ex, learned)
+            }
+        }
+    }
+
+    private fun currentDominantSensor(): app.liftodroid.sensor.model.SensorSourceType {
+        val ex = exercise
+        if (ex != null) {
+            val learned = source.getLearnedDominantSensor(ex)
+            if (learned != null) return learned
+
+            if (garminMotionCount >= 8 && airpodsMotionCount >= 8) {
+                val gAvg = garminMotionSum / garminMotionCount
+                val aAvg = airpodsMotionSum / airpodsMotionCount
+                if (gAvg > aAvg * 1.3f) return app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+                if (aAvg > gAvg * 1.3f) return app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+            }
+
+            val p = profile
+            if (p != null) {
+                if (p.name == "PRESS" || p.name == "ARM_ISOLATION") {
+                    if (lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 5000L) {
+                        return app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+                    }
+                }
+            }
+        }
+        val garminLive = lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 4000L
+        val airpodsLive = lastAirpodsSampleMs > 0 && clock() - lastAirpodsSampleMs < 4000L
+        return when {
+            garminLive && !airpodsLive -> app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+            airpodsLive && !garminLive -> app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+            else -> source.activeSensor()
+        }
     }
 
     // ------------------------------------------------------------------------------------------ samples
@@ -276,13 +339,46 @@ class SetTracker(
             linkMessage = null
             _events.tryEmit(TrackerEvent.Connected)
         }
-        val v = velocity.process(s)
-        lobes.feed(s.timestampMs, v)?.let { onLobe(it) }
-        trace.addLast(VelocityPoint(s.timestampMs, v))
-        while (trace.isNotEmpty() && trace.first().tMs < s.timestampMs - TRACE_KEEP_MS) trace.removeFirst()
+
+        val isGarmin = s.source == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+        val sampleSpeed: Float
+
+        if (isGarmin) {
+            lastGarminSampleMs = clock()
+            val gv = garminVelocity.process(s)
+            sampleSpeed = gv
+            garminTrace.addLast(VelocityPoint(s.timestampMs, gv))
+            while (garminTrace.isNotEmpty() && garminTrace.first().tMs < s.timestampMs - TRACE_KEEP_MS) {
+                garminTrace.removeFirst()
+            }
+            if (counting) {
+                garminMotionSum += kotlin.math.abs(s.verticalAccel)
+                garminMotionCount++
+            }
+        } else {
+            lastAirpodsSampleMs = clock()
+            val v = velocity.process(s)
+            sampleSpeed = v
+            trace.addLast(VelocityPoint(s.timestampMs, v))
+            while (trace.isNotEmpty() && trace.first().tMs < s.timestampMs - TRACE_KEEP_MS) {
+                trace.removeFirst()
+            }
+            if (counting) {
+                airpodsMotionSum += kotlin.math.abs(s.verticalAccel)
+                airpodsMotionCount++
+            }
+        }
+
+        val dominant = currentDominantSensor()
+        val isDominantSample = (dominant == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && isGarmin) ||
+                               (dominant != app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && !isGarmin)
+
+        if (isDominantSample) {
+            lobes.feed(s.timestampMs, sampleSpeed)?.let { onLobe(it) }
+        }
 
         val listening = cfg.enabled && (counting || stopped || (armedCtx && supported()))
-        val g = if (listening) gestures.process(s) else null.also { gestures.reset() }
+        val g = if (listening && !isGarmin) gestures.process(s) else null.also { if (!isGarmin) gestures.reset() }
         if (g != null) lastGesture = g
 
         if (cfg.enabled) {
@@ -294,7 +390,9 @@ class SetTracker(
 
         when {
             counting -> {
-                if (s.timestampMs >= settleUntil) detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
+                if (isDominantSample && s.timestampMs >= settleUntil) {
+                    detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
+                }
                 if (g != null && g.gesture == cfg.stop && s.timestampMs - countingSince > MIN_COUNT_MS) end(g)
             }
             stopped -> {
@@ -391,6 +489,7 @@ class SetTracker(
         counting = true
         stopped = false
         frozen = null
+        frozenGarmin = null
         repOffset = marks.size
         newDetector()
         val now = g?.endMs ?: streamNow()
@@ -412,9 +511,11 @@ class SetTracker(
         if (g != null) marks.removeAll { it.tMs >= g.startMs - 150 }
         awaiting.clear()
         frozen = trace.toList()
+        frozenGarmin = garminTrace.toList()
         lastCompletedDetector = detector
         lastCompletedProfile = profile
         gestures.reset()
+        learnDominance()
         _events.tryEmit(TrackerEvent.Stopped(marks.size))
     }
 
@@ -456,10 +557,16 @@ class SetTracker(
         awaiting.clear()
         lobes.reset()
         frozen = null
+        frozenGarmin = null
         detector = null
         repOffset = 0
         gestures.reset()
         velocity.reset()
+        garminVelocity.reset()
+        airpodsMotionSum = 0f
+        airpodsMotionCount = 0
+        garminMotionSum = 0f
+        garminMotionCount = 0
     }
 
     private fun status(): TrackerStatus = when {
@@ -478,17 +585,21 @@ class SetTracker(
     private fun publish() {
         val st = status()
         val speeds = marks.filter { it.hasSpeed }
+        val dom = currentDominantSensor()
+        val apLive = lastAirpodsSampleMs > 0 && clock() - lastAirpodsSampleMs < 3500L
+        val gmLive = lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 3500L
         _ui.value = TrackerUi(
             status = st,
             reps = marks.size,
             config = cfg,
             exercise = exercise,
             trace = if (st == TrackerStatus.OFF) emptyList() else (frozen ?: trace.toList()),
+            garminTrace = if (st == TrackerStatus.OFF) emptyList() else (frozenGarmin ?: garminTrace.toList()),
             marks = marks.toList(),
             lossPct = speeds.lastOrNull()?.lossPct,
             lastSampleMs = lastSampleMs,
             message = when (st) {
-                TrackerStatus.UNSUPPORTED -> if (source.activeSensor() == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
+                TrackerStatus.UNSUPPORTED -> if (dom == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
                     "Wrist movement on ${exercise ?: "this lift"} is ignored per sensor routing rules."
                 } else {
                     "The head stays still on ${exercise ?: "this lift"}, so AirPods can't count it."
@@ -498,8 +609,11 @@ class SetTracker(
             lastGesture = lastGesture,
             countingSinceMs = countingSince,
             heartRate = currentHr,
-            activeSensor = source.activeSensor(),
+            activeSensor = dom,
             availableSensors = source.availableSensors(),
+            dominantSensor = dom,
+            airpodsActive = apLive,
+            garminActive = gmLive,
         )
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
@@ -243,6 +244,7 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
         if (showGraph) {
             Spacer(Modifier.height(FlowSpace.s8))
             VelocityGraph(state, Modifier.fillMaxWidth().height(84.dp))
+            MultiSensorLegend(ui)
             SpeedSummary(ui)
         }
     }
@@ -334,6 +336,7 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
     val wall = rememberFrameClock()
     var scale by remember { mutableFloatStateOf(0.4f) }
     val markStyle = TextStyle(color = c.onAccent, fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp))
+    val garminColor = Color(0xFF00E5FF)
 
     Canvas(
         modifier
@@ -343,12 +346,17 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
     ) {
         val ui = state.value
         val pts = ui.trace
-        val right = if (frozenNow) (pts.lastOrNull()?.tMs ?: wall) else wall
+        val garminPts = ui.garminTrace
+        val latestTime = max(pts.lastOrNull()?.tMs ?: 0L, garminPts.lastOrNull()?.tMs ?: 0L)
+        val right = if (frozenNow) (if (latestTime > 0L) latestTime else wall) else wall
         val left = right - GRAPH_WINDOW_MS
         val inWindow = pts.filter { it.tMs >= left - 200 }
+        val garminInWindow = garminPts.filter { it.tMs >= left - 200 }
 
-        // Zoom smoothly to what's on screen, never below a small floor so a still head reads as flat.
-        val peak = inWindow.maxOfOrNull { abs(it.v) } ?: 0f
+        // Zoom smoothly to what's on screen across both sensors
+        val peakAirpods = inWindow.maxOfOrNull { abs(it.v) } ?: 0f
+        val peakGarmin = garminInWindow.maxOfOrNull { abs(it.v) } ?: 0f
+        val peak = max(peakAirpods, peakGarmin)
         scale += (max(0.35f, peak * 1.25f) - scale) * 0.12f
 
         val padV = 10.dp.toPx()
@@ -363,8 +371,35 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())),
         )
 
-        // Each stretch of the line takes the speed colour of the rep it leads up to, so the set fades from green
-        // toward red as you slow down, and the past stays as it was.
+        // 1. Garmin Watch (Cyan Line)
+        if (garminInWindow.size >= 2) {
+            val gPath = Path().apply {
+                moveTo(x(garminInWindow[0].tMs), y(garminInWindow[0].v))
+                for (k in 1 until garminInWindow.size) {
+                    lineTo(x(garminInWindow[k].tMs), y(garminInWindow[k].v))
+                }
+            }
+            val gArea = Path().apply {
+                addPath(gPath)
+                lineTo(x(garminInWindow.last().tMs), mid)
+                lineTo(x(garminInWindow.first().tMs), mid)
+                close()
+            }
+            drawPath(gArea, garminColor.copy(alpha = 0.10f))
+            val garminFade = Brush.horizontalGradient(
+                0f to garminColor.copy(alpha = 0f), 0.35f to garminColor.copy(alpha = 0.75f), 1f to garminColor,
+                startX = 0f, endX = size.width,
+            )
+            drawPath(gPath, garminFade, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+            if (!frozenNow) {
+                val lastG = garminInWindow.last()
+                drawCircle(garminColor.copy(alpha = 0.25f), 7.dp.toPx(), Offset(x(lastG.tMs), y(lastG.v)))
+                drawCircle(garminColor, 3.5.dp.toPx(), Offset(x(lastG.tMs), y(lastG.v)))
+            }
+        }
+
+        // 2. AirPods (Head) Line with dynamic speed/loss colouring
         val marks = ui.marks
         fun colorAt(t: Long): Color {
             val m = marks.firstOrNull { it.tMs >= t } ?: marks.lastOrNull()
@@ -416,6 +451,56 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
             drawCircle(markColor, 8.dp.toPx(), Offset(mx, top + 4.dp.toPx()))
             val text = measurer.measure(m.index.toString(), markStyle)
             drawText(text, topLeft = Offset(mx - text.size.width / 2f, top + 4.dp.toPx() - text.size.height / 2f))
+        }
+    }
+}
+
+@Composable
+private fun MultiSensorLegend(ui: TrackerUi) {
+    val c = Flow.colors
+    val garminColor = Color(0xFF00E5FF)
+    val hasAirpods = ui.trace.isNotEmpty() || ui.airpodsActive
+    val hasGarmin = ui.garminTrace.isNotEmpty() || ui.garminActive
+
+    if (hasAirpods && hasGarmin) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, start = 2.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
+            Spacer(Modifier.width(4.dp))
+            Text("AirPods (Head)", style = Flow.type.caption, color = c.textSecondary)
+
+            Spacer(Modifier.width(10.dp))
+
+            Box(Modifier.size(7.dp).clip(CircleShape).background(garminColor))
+            Spacer(Modifier.width(4.dp))
+            Text("Garmin (Wrist)", style = Flow.type.caption, color = garminColor)
+
+            if (ui.dominantSensor != null) {
+                Spacer(Modifier.weight(1f))
+                val isWrist = ui.dominantSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+                Text(
+                    if (isWrist) "🧠 Model: Wrist dominant" else "🧠 Model: Head dominant",
+                    style = Flow.type.caption,
+                    color = if (isWrist) garminColor else c.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else if (hasGarmin && !hasAirpods) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, start = 2.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(garminColor))
+            Spacer(Modifier.width(4.dp))
+            Text("Garmin (Wrist)", style = Flow.type.caption, color = garminColor)
         }
     }
 }

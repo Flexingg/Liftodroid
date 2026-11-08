@@ -37,6 +37,7 @@ data class UserPrefs(
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
     val garminDeviceAddress: String? = null,
     val garminDeviceName: String? = null,
+    val exerciseSensorKnowledge: Map<String, String> = emptyMap(),
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -85,6 +86,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
             garminDeviceAddress = it[GARMIN_DEVICE_ADDRESS],
             garminDeviceName = it[GARMIN_DEVICE_NAME],
+            exerciseSensorKnowledge = runCatching { LiftoJson.decodeFromString<Map<String, String>>(it[EXERCISE_SENSOR_KNOWLEDGE_JSON] ?: "") }.getOrNull().orEmpty(),
         )
     }
 
@@ -135,6 +137,10 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[CUSTOM_GESTURES_JSON] = LiftoJson.encodeToString(gestures)
     }
 
+    suspend fun setExerciseSensorKnowledge(knowledge: Map<String, String>) = ds.edit {
+        it[EXERCISE_SENSOR_KNOWLEDGE_JSON] = LiftoJson.encodeToString(knowledge)
+    }
+
     suspend fun setGarminDevice(address: String?, name: String?) = ds.edit {
         if (address == null) it.remove(GARMIN_DEVICE_ADDRESS) else it[GARMIN_DEVICE_ADDRESS] = address
         if (name == null) it.remove(GARMIN_DEVICE_NAME) else it[GARMIN_DEVICE_NAME] = name
@@ -167,6 +173,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val GESTURE_LOG_ON_STOP = booleanPreferencesKey("gesture_log_on_stop")
         val CUSTOM_GESTURES_JSON = stringPreferencesKey("custom_gestures_json")
+        val EXERCISE_SENSOR_KNOWLEDGE_JSON = stringPreferencesKey("exercise_sensor_knowledge_json")
         val GARMIN_DEVICE_ADDRESS = stringPreferencesKey("garmin_device_address")
         val GARMIN_DEVICE_NAME = stringPreferencesKey("garmin_device_name")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")

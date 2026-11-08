@@ -21,6 +21,7 @@ data class HeadMotionSample(
     val accelY: Float = 0f,
     val accelZ: Float = 0f,
     val verticalAccel: Float = 0f,
+    val source: SensorSourceType = SensorSourceType.AIRPODS,
 )
 
 /**
