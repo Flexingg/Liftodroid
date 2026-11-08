@@ -83,28 +83,18 @@ class SensorPlacementTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val manager = MotionSensorManager(context, scope)
 
-        // AirPods on ears: should track squats, ignore bench
-        manager.airpodsLocation.value = BodyLocation.EARS
-        assertTrue(manager.isLocationAllowed("Squat", manager.airpodsLocation.value))
-        assertFalse(manager.isLocationAllowed("Bench Press", manager.airpodsLocation.value))
-
-        // Smartwatch on wrist: should track bench, ignore squat
-        manager.phoneLocation.value = BodyLocation.WRIST
-        assertTrue(manager.isLocationAllowed("Bench Press", manager.phoneLocation.value))
-        assertFalse(manager.isLocationAllowed("Squat", manager.phoneLocation.value))
-
-        // Custom rule customization: allow Wrist for Squat
-        val updatedRules = manager.exerciseRules.value.map { rule ->
-            if (rule.categoryName.contains("Squats")) {
-                rule.copy(allowedLocations = rule.allowedLocations + BodyLocation.WRIST)
-            } else {
-                rule
-            }
-        }
-        manager.exerciseRules.value = updatedRules
-
-        // Now Wrist is allowed for Squat
+        // All sensors are ingested concurrently and allowed across all exercises
+        assertTrue(manager.isLocationAllowed("Squat", BodyLocation.EARS))
+        assertTrue(manager.isLocationAllowed("Bench Press", BodyLocation.EARS))
+        assertTrue(manager.isLocationAllowed("Bench Press", BodyLocation.WRIST))
         assertTrue(manager.isLocationAllowed("Squat", BodyLocation.WRIST))
+
+        // Dominance learning and manual persistence
+        manager.saveLearnedDominantSensor("Bench Press", SensorSourceType.BLUETOOTH_LE)
+        assertEquals(SensorSourceType.BLUETOOTH_LE, manager.getLearnedDominantSensor("Bench Press"))
+
+        manager.saveLearnedDominantSensor("Squat", SensorSourceType.AIRPODS)
+        assertEquals(SensorSourceType.AIRPODS, manager.getLearnedDominantSensor("Squat"))
     }
 
     @Test

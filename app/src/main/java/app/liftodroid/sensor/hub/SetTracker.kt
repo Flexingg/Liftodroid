@@ -179,6 +179,7 @@ class SetTracker(
     private var stopped = false
     private var armedCtx = false
     private var exercise: String? = null
+    private var manualDominance: app.liftodroid.sensor.model.SensorSourceType? = null
     private var setId: String? = null
     private var lastSampleMs = 0L
     private var lastAirpodsSampleMs = 0L
@@ -226,20 +227,24 @@ class SetTracker(
         }
         if (exercise != this.exercise) {
             this.exercise = exercise
+            manualDominance = exercise?.let { source.getLearnedDominantSensor(it) }
             profile = exercise?.let(ExerciseProfile::forExercise)
             source.onExerciseChanged(exercise)
         }
         armedCtx = armed
     }
 
-    /** Toggles the active sensor between available connected devices (e.g. Garmin Watch vs AirPods). */
+    /** Easily swaps between Wrist dominant and Head dominant, immediately remembering the choice for this lift. */
     fun toggleSensor() = locked {
-        val available = source.availableSensors()
-        if (available.size > 1) {
-            val current = source.activeSensor()
-            val next = available.firstOrNull { it != current } ?: available.first()
-            source.setActiveSensor(next)
+        val current = currentDominantSensor()
+        val next = if (current == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
+            app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+        } else {
+            app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
         }
+        manualDominance = next
+        exercise?.let { source.saveLearnedDominantSensor(it, next) }
+        source.setActiveSensor(next)
     }
 
     // ------------------------------------------------------------------------------------------ the set
@@ -283,6 +288,7 @@ class SetTracker(
 
     private fun learnDominance() {
         val ex = exercise ?: return
+        if (manualDominance != null) return // Lifter's manual selection takes precedence!
         if (garminMotionCount >= 10 && airpodsMotionCount >= 10) {
             val gAvg = garminMotionSum / garminMotionCount
             val aAvg = airpodsMotionSum / airpodsMotionCount
@@ -298,6 +304,8 @@ class SetTracker(
     }
 
     private fun currentDominantSensor(): app.liftodroid.sensor.model.SensorSourceType {
+        manualDominance?.let { return it }
+
         val ex = exercise
         if (ex != null) {
             val learned = source.getLearnedDominantSensor(ex)
@@ -567,6 +575,7 @@ class SetTracker(
         airpodsMotionCount = 0
         garminMotionSum = 0f
         garminMotionCount = 0
+        manualDominance = exercise?.let { source.getLearnedDominantSensor(it) }
     }
 
     private fun status(): TrackerStatus = when {

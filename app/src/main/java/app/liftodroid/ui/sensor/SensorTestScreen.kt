@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -607,57 +608,76 @@ fun SensorTestScreen(
             }
         }
 
-        // Exercise Routing Rules
-        SectionHeader("5. Exercise-to-Sensor Routing Rules")
+        // Multi-Sensor Lift Intelligence
+        SectionHeader("5. Multi-Sensor Lift Intelligence")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             Text(
-                "Which body locations count reps vs. are ignored for each exercise category:",
+                "All connected sensors (AirPods and Garmin watch) track motion concurrently across all lifts. Rep counting automatically routes to the sensor with the clearest movement signature for each lift, or you can manually swap dominance below.",
                 style = Flow.type.caption, color = c.textSecondary,
             )
 
-            val rules = motionManager.exerciseRules.collectAsStateWithLifecycle().value
-            rules.forEach { rule ->
-                Column(
+            val knowledge = motionManager.exerciseKnowledge.collectAsStateWithLifecycle().value
+            val defaultLifts = listOf(
+                "Overhead / Shoulder Press",
+                "Bench Press",
+                "Barbell Squat",
+                "Deadlift / Hinge",
+                "Barbell Row",
+                "Bicep Curl",
+                "Pull-up / Dip",
+            )
+            val displayExercises = (knowledge.keys.map { it.replaceFirstChar(Char::titlecase) } + defaultLifts)
+                .distinctBy { it.lowercase().trim() }
+
+            displayExercises.forEach { exName ->
+                val key = exName.lowercase().trim()
+                val isWristDominant = knowledge[key]?.let { it == SensorSourceType.BLUETOOTH_LE }
+                    ?: (!key.contains("squat") && !key.contains("deadlift") && !key.contains("hinge"))
+
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(FlowRadius.card)
                         .background(c.surfaceRaised)
-                        .padding(FlowSpace.s12),
-                    verticalArrangement = Arrangement.spacedBy(FlowSpace.s4),
+                        .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(rule.categoryName, style = Flow.type.bodyLg, color = c.textPrimary)
-                    Text("Keywords: ${rule.keywords.take(4).joinToString(", ")}", style = Flow.type.caption, color = c.textTertiary)
+                    Column(Modifier.weight(1f)) {
+                        Text(exName, style = Flow.type.bodyLg, color = c.textPrimary)
+                        Text(
+                            if (isWristDominant) "Dominant: ⌚ Garmin Wrist" else "Dominant: 🎧 AirPods Head",
+                            style = Flow.type.caption,
+                            color = if (isWristDominant) Color(0xFF00E5FF) else c.accent,
+                        )
+                    }
 
-                    Row(
-                        Modifier.padding(top = FlowSpace.s4),
-                        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
-                    ) {
-                        BodyLocation.entries.forEach { loc ->
-                            val isAllowed = rule.allowedLocations.contains(loc)
-                            Box(
-                                Modifier
-                                    .clip(FlowRadius.pill)
-                                    .background(if (isAllowed) c.accent.copy(alpha = 0.15f) else Color.Transparent)
-                                    .border(1.dp, if (isAllowed) c.accent else c.divider, FlowRadius.pill)
-                                    .clickable {
-                                        val newAllowed = if (isAllowed) {
-                                            rule.allowedLocations - loc
-                                        } else {
-                                            rule.allowedLocations + loc
-                                        }
-                                        val updated = rules.map {
-                                            if (it.categoryName == rule.categoryName) it.copy(allowedLocations = newAllowed) else it
-                                        }
-                                        motionManager.exerciseRules.value = updated
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    loc.label.split(" ").first(),
-                                    style = Flow.type.caption,
-                                    color = if (isAllowed) c.accent else c.textTertiary,
-                                )
+                    Box(
+                        Modifier
+                            .clip(FlowRadius.pill)
+                            .background(c.surfaceSolid)
+                            .border(1.dp, c.divider, FlowRadius.pill)
+                            .clickable {
+                                val next = if (isWristDominant) SensorSourceType.AIRPODS else SensorSourceType.BLUETOOTH_LE
+                                motionManager.saveLearnedDominantSensor(exName, next)
                             }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.SwapHoriz,
+                                contentDescription = "Swap dominance",
+                                tint = c.textPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                "Swap",
+                                style = Flow.type.caption,
+                                color = c.textPrimary,
+                            )
                         }
                     }
                 }

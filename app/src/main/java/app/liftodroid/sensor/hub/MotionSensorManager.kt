@@ -109,10 +109,7 @@ class MotionSensorManager(
     /**
      * Checks whether a sensor mounted at [location] is allowed to count reps for [exerciseName].
      */
-    fun isLocationAllowed(exerciseName: String, location: BodyLocation): Boolean {
-        val allowed = ExerciseSensorRule.allowedLocationsFor(exerciseName, exerciseRules.value)
-        return allowed.contains(location)
-    }
+    fun isLocationAllowed(exerciseName: String, location: BodyLocation): Boolean = true
 
     /**
      * Starts tracking an active exercise set if the sensor's body location is permitted.
@@ -399,14 +396,7 @@ class MotionSensorManager(
     /** What [SetTracker] sees of this manager: the live stream, the exercise routing rules and learned templates. */
     fun asSource(hasPermission: () -> Boolean): MotionSource = object : MotionSource {
         override fun stream() = openLiveStream()
-        override fun isLocationAllowed(exercise: String): Boolean {
-            val loc = when (activeSensorSource.value) {
-                SensorSourceType.BLUETOOTH_LE -> garminLocation.value
-                SensorSourceType.PHONE_IMU -> phoneLocation.value
-                SensorSourceType.AIRPODS -> airpodsLocation.value
-            }
-            return this@MotionSensorManager.isLocationAllowed(exercise, loc)
-        }
+        override fun isLocationAllowed(exercise: String): Boolean = true
         override fun template(profileName: String) = personalTemplates[profileName]
         override fun saveTemplate(profileName: String, template: FloatArray) { personalTemplates[profileName] = template }
         override fun hasPermission() = hasPermission()
