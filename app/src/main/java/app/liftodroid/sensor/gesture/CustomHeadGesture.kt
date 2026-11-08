@@ -8,17 +8,46 @@ import java.util.UUID
 import kotlin.math.abs
 
 /**
- * A user-defined head gesture template recorded from motion sensors.
+ * 6-channel gesture signature containing resampled, normalized curves and dynamic spans.
+ */
+data class GestureTemplateData(
+    val pitchSeries: List<Float>,
+    val yawSeries: List<Float>,
+    val rollSeries: List<Float>,
+    val accelXSeries: List<Float>,
+    val accelYSeries: List<Float>,
+    val accelZSeries: List<Float>,
+    val pitchSpan: Float,
+    val yawSpan: Float,
+    val rollSpan: Float,
+    val accelXSpan: Float,
+    val accelYSpan: Float,
+    val accelZSpan: Float,
+    val durationMs: Long,
+)
+
+/**
+ * A user-defined gesture template recorded from motion sensors (AirPods head motion or Garmin wrist motion).
  */
 @Serializable
 data class CustomHeadGesture(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val actionKey: String = HeadphoneAction.LOG_SET.key,
-    val pitchSeries: List<Float>,
-    val yawSeries: List<Float>,
+    val pitchSeries: List<Float> = emptyList(),
+    val yawSeries: List<Float> = emptyList(),
     val rollSeries: List<Float> = emptyList(),
-    val threshold: Float = 0.60f,
+    val accelXSeries: List<Float> = emptyList(),
+    val accelYSeries: List<Float> = emptyList(),
+    val accelZSeries: List<Float> = emptyList(),
+    val pitchSpan: Float = 0f,
+    val yawSpan: Float = 0f,
+    val rollSpan: Float = 0f,
+    val accelXSpan: Float = 0f,
+    val accelYSpan: Float = 0f,
+    val accelZSpan: Float = 0f,
+    val durationMs: Long = 1000L,
+    val threshold: Float = 0.50f,
     val isEnabled: Boolean = true,
 ) {
     val action: HeadphoneAction get() = HeadphoneAction.fromKey(actionKey)
@@ -27,32 +56,109 @@ data class CustomHeadGesture(
         const val TEMPLATE_LENGTH = 32
 
         /**
-         * Normalizes a recorded list of raw motion samples into a 32-sample gesture signature.
+         * Normalizes a recorded list of raw motion samples into a 6-channel gesture signature.
+         * Automatically trims leading and trailing stillness so the template captures the actual
+         * gesture stroke without being diluted by stationary periods.
          */
-        fun extractTemplate(samples: List<HeadMotionSample>): Triple<List<Float>, List<Float>, List<Float>> {
+        fun extractTemplate(
+            samples: List<HeadMotionSample>,
+            trimStillness: Boolean = true,
+        ): GestureTemplateData {
             if (samples.isEmpty()) {
                 val flat = List(TEMPLATE_LENGTH) { 0f }
-                return Triple(flat, flat, flat)
+                return GestureTemplateData(
+                    pitchSeries = flat, yawSeries = flat, rollSeries = flat,
+                    accelXSeries = flat, accelYSeries = flat, accelZSeries = flat,
+                    pitchSpan = 0f, yawSpan = 0f, rollSpan = 0f,
+                    accelXSpan = 0f, accelYSpan = 0f, accelZSpan = 0f,
+                    durationMs = 0L
+                )
             }
 
-            // Calculate angle deltas from baseline (first sample)
-            val basePitch = samples.first().pitchDeg
-            val baseYaw = samples.first().yawDeg
-            val baseRoll = samples.first().rollDeg
+            var strokeSamples = samples
+            if (trimStillness && samples.size >= 8) {
+                val p0 = samples.first().pitchDeg
+                val y0 = samples.first().yawDeg
+                val r0 = samples.first().rollDeg
+                val ax0 = samples.first().accelX
+                val ay0 = samples.first().accelY
+                val az0 = samples.first().accelZ
 
-            val rawPitch = FloatArray(samples.size) { samples[it].pitchDeg - basePitch }
-            val rawYaw = FloatArray(samples.size) { samples[it].yawDeg - baseYaw }
-            val rawRoll = FloatArray(samples.size) { samples[it].rollDeg - baseRoll }
+                fun energy(s: HeadMotionSample): Float {
+                    val angleDev = (abs(s.pitchDeg - p0) + abs(s.yawDeg - y0) + abs(s.rollDeg - r0)) / 10f
+                    val accelDev = (abs(s.accelX - ax0) + abs(s.accelY - ay0) + abs(s.accelZ - az0)) / 0.20f
+                    return angleDev + accelDev
+                }
 
-            val resampledPitch = DynamicTimeWarping.resample(rawPitch, TEMPLATE_LENGTH)
-            val resampledYaw = DynamicTimeWarping.resample(rawYaw, TEMPLATE_LENGTH)
-            val resampledRoll = DynamicTimeWarping.resample(rawRoll, TEMPLATE_LENGTH)
+                val maxEnergy = samples.maxOf { energy(it) }
+                if (maxEnergy >= 1.0f) {
+                    val threshold = maxOf(0.40f, maxEnergy * 0.18f)
+                    val startIdx = samples.indexOfFirst { energy(it) >= threshold }.coerceAtLeast(0)
+                    val endIdx = samples.indexOfLast { energy(it) >= threshold }.coerceAtLeast(startIdx)
 
-            val normPitch = DynamicTimeWarping.zNormalize(resampledPitch).toList()
-            val normYaw = DynamicTimeWarping.zNormalize(resampledYaw).toList()
-            val normRoll = DynamicTimeWarping.zNormalize(resampledRoll).toList()
+                    val startTime = samples[startIdx].timestampMs - 120L
+                    val endTime = samples[endIdx].timestampMs + 120L
+                    val trimmed = samples.filter { it.timestampMs in startTime..endTime }
+                    if (trimmed.size >= 6) {
+                        strokeSamples = trimmed
+                    }
+                }
+            }
 
-            return Triple(normPitch, normYaw, normRoll)
+            val duration = (strokeSamples.last().timestampMs - strokeSamples.first().timestampMs).coerceAtLeast(300L)
+
+            val basePitch = strokeSamples.first().pitchDeg
+            val baseYaw = strokeSamples.first().yawDeg
+            val baseRoll = strokeSamples.first().rollDeg
+            val baseAx = strokeSamples.first().accelX
+            val baseAy = strokeSamples.first().accelY
+            val baseAz = strokeSamples.first().accelZ
+
+            val rawPitch = FloatArray(strokeSamples.size) { strokeSamples[it].pitchDeg - basePitch }
+            val rawYaw = FloatArray(strokeSamples.size) { strokeSamples[it].yawDeg - baseYaw }
+            val rawRoll = FloatArray(strokeSamples.size) { strokeSamples[it].rollDeg - baseRoll }
+            val rawAx = FloatArray(strokeSamples.size) { strokeSamples[it].accelX - baseAx }
+            val rawAy = FloatArray(strokeSamples.size) { strokeSamples[it].accelY - baseAy }
+            val rawAz = FloatArray(strokeSamples.size) { strokeSamples[it].accelZ - baseAz }
+
+            val pSpan = (rawPitch.maxOrNull() ?: 0f) - (rawPitch.minOrNull() ?: 0f)
+            val ySpan = (rawYaw.maxOrNull() ?: 0f) - (rawYaw.minOrNull() ?: 0f)
+            val rSpan = (rawRoll.maxOrNull() ?: 0f) - (rawRoll.minOrNull() ?: 0f)
+            val axSpan = (rawAx.maxOrNull() ?: 0f) - (rawAx.minOrNull() ?: 0f)
+            val aySpan = (rawAy.maxOrNull() ?: 0f) - (rawAy.minOrNull() ?: 0f)
+            val azSpan = (rawAz.maxOrNull() ?: 0f) - (rawAz.minOrNull() ?: 0f)
+
+            fun resampleAndNormalize(raw: FloatArray, span: Float, minSpan: Float): List<Float> {
+                val resampled = DynamicTimeWarping.resample(raw, TEMPLATE_LENGTH)
+                return if (span >= minSpan) {
+                    DynamicTimeWarping.zNormalize(resampled).toList()
+                } else {
+                    List(TEMPLATE_LENGTH) { 0f }
+                }
+            }
+
+            val normPitch = resampleAndNormalize(rawPitch, pSpan, 4f)
+            val normYaw = resampleAndNormalize(rawYaw, ySpan, 4f)
+            val normRoll = resampleAndNormalize(rawRoll, rSpan, 4f)
+            val normAx = resampleAndNormalize(rawAx, axSpan, 0.08f)
+            val normAy = resampleAndNormalize(rawAy, aySpan, 0.08f)
+            val normAz = resampleAndNormalize(rawAz, azSpan, 0.08f)
+
+            return GestureTemplateData(
+                pitchSeries = normPitch,
+                yawSeries = normYaw,
+                rollSeries = normRoll,
+                accelXSeries = normAx,
+                accelYSeries = normAy,
+                accelZSeries = normAz,
+                pitchSpan = pSpan,
+                yawSpan = ySpan,
+                rollSpan = rSpan,
+                accelXSpan = axSpan,
+                accelYSpan = aySpan,
+                accelZSpan = azSpan,
+                durationMs = duration
+            )
         }
     }
 }
@@ -82,61 +188,99 @@ class CustomGestureDetector(
         val t = sample.timestampMs
         buffer.addLast(sample)
 
-        // Keep 1.8 seconds of motion history
-        while (buffer.isNotEmpty() && buffer.first().timestampMs < t - 1800L) {
+        // Keep 2.5 seconds of motion history
+        while (buffer.isNotEmpty() && buffer.first().timestampMs < t - 2500L) {
             buffer.removeFirst()
         }
 
         if (t - lastFireMs < cooldownMs) return null
-        if (gestures.isEmpty()) return null
-
-        // Evaluate every 120ms to conserve CPU
-        if (t - lastEvaluatedMs < 120L) return null
-        lastEvaluatedMs = t
-
-        if (buffer.size < 12) return null
-
-        // Try candidate windows (e.g. 0.8s, 1.2s, 1.5s)
-        val candidateWindows = listOf(800L, 1200L, 1500L)
         val activeGestures = gestures.filter { it.isEnabled }
         if (activeGestures.isEmpty()) return null
 
-        for (windowMs in candidateWindows) {
-            val windowSamples = buffer.filter { it.timestampMs >= t - windowMs }
-            if (windowSamples.size < 8) continue
+        // Evaluate every 100ms to conserve CPU
+        if (t - lastEvaluatedMs < 100L) return null
+        lastEvaluatedMs = t
 
-            // Check if there was noticeable angular movement in this window
-            val maxPitch = windowSamples.maxOf { it.pitchDeg }
-            val minPitch = windowSamples.minOf { it.pitchDeg }
-            val maxYaw = windowSamples.maxOf { it.yawDeg }
-            val minYaw = windowSamples.minOf { it.yawDeg }
-            val maxRoll = windowSamples.maxOf { it.rollDeg }
-            val minRoll = windowSamples.minOf { it.rollDeg }
+        if (buffer.size < 8) return null
 
-            val totalSwing = (maxPitch - minPitch) + (maxYaw - minYaw) + (maxRoll - minRoll)
-            if (totalSwing < 10f) continue // Too stationary to be a deliberate gesture
+        for (g in activeGestures) {
+            // Test candidate window sizes matching the gesture's expected duration
+            val baseDur = if (g.durationMs in 300L..2200L) g.durationMs else 1000L
+            val testDurations = listOf(
+                (baseDur * 0.80f).toLong(),
+                baseDur,
+                (baseDur * 1.25f).toLong()
+            )
 
-            val (pPitch, pYaw, pRoll) = CustomHeadGesture.extractTemplate(windowSamples)
-            val pPitchArr = pPitch.toFloatArray()
-            val pYawArr = pYaw.toFloatArray()
-            val pRollArr = pRoll.toFloatArray()
+            for (winMs in testDurations) {
+                val window = buffer.filter { it.timestampMs >= t - winMs }
+                if (window.size < 6) continue
 
-            for (g in activeGestures) {
-                val gPitchArr = g.pitchSeries.toFloatArray()
-                val gYawArr = g.yawSeries.toFloatArray()
-                val gRollArr = g.rollSeries.toFloatArray()
+                // 1. Stillness & Dynamic Range Guard:
+                val cXSpan = window.maxOf { it.accelX } - window.minOf { it.accelX }
+                val cYSpan = window.maxOf { it.accelY } - window.minOf { it.accelY }
+                val cZSpan = window.maxOf { it.accelZ } - window.minOf { it.accelZ }
+                val cPitchSpan = window.maxOf { it.pitchDeg } - window.minOf { it.pitchDeg }
+                val cRollSpan = window.maxOf { it.rollDeg } - window.minOf { it.rollDeg }
+                val cYawSpan = window.maxOf { it.yawDeg } - window.minOf { it.yawDeg }
 
-                val dPitch = DynamicTimeWarping.computeDistance(pPitchArr, gPitchArr)
-                val dYaw = DynamicTimeWarping.computeDistance(pYawArr, gYawArr)
-                val dRoll = if (gRollArr.isNotEmpty() && pRollArr.isNotEmpty()) {
-                    DynamicTimeWarping.computeDistance(pRollArr, gRollArr)
-                } else {
-                    0f
+                // If candidate window has practically no motion, stillness rejects immediately
+                val totalCandMotion = cXSpan + cYSpan + cZSpan + (cPitchSpan + cRollSpan + cYawSpan) / 50f
+                if (totalCandMotion < 0.20f) continue
+
+                // Check amplitude consistency on major active axes
+                if (g.accelXSpan > 0.30f && cXSpan < g.accelXSpan * 0.35f) continue
+                if (g.accelYSpan > 0.30f && cYSpan < g.accelYSpan * 0.35f) continue
+                if (g.accelZSpan > 0.30f && cZSpan < g.accelZSpan * 0.35f) continue
+                if (g.pitchSpan > 12f && cPitchSpan < g.pitchSpan * 0.35f) continue
+                if (g.rollSpan > 12f && cRollSpan < g.rollSpan * 0.35f) continue
+                if (g.yawSpan > 12f && cYawSpan < g.yawSpan * 0.35f) continue
+
+                // 2. Extract Candidate Template without trimming (sliding window already isolated the duration)
+                val cand = CustomHeadGesture.extractTemplate(window, trimStillness = false)
+
+                // 3. Match each channel separately:
+                val dists = mutableListOf<Float>()
+
+                fun checkChannel(candSeries: List<Float>, templSeries: List<Float>, templSpan: Float, minSpan: Float) {
+                    if (templSpan >= minSpan && templSeries.isNotEmpty()) {
+                        val d = DynamicTimeWarping.computeDistance(candSeries.toFloatArray(), templSeries.toFloatArray())
+                        dists.add(d)
+                    }
                 }
 
-                // Weighted multi-axis DTW score
-                val totalDist = 0.45f * dPitch + 0.45f * dYaw + 0.10f * dRoll
-                if (totalDist < g.threshold) {
+                checkChannel(cand.pitchSeries, g.pitchSeries, g.pitchSpan, 6f)
+                checkChannel(cand.yawSeries, g.yawSeries, g.yawSpan, 6f)
+                checkChannel(cand.rollSeries, g.rollSeries, g.rollSpan, 6f)
+                checkChannel(cand.accelXSeries, g.accelXSeries, g.accelXSpan, 0.15f)
+                checkChannel(cand.accelYSeries, g.accelYSeries, g.accelYSpan, 0.15f)
+                checkChannel(cand.accelZSeries, g.accelZSeries, g.accelZSpan, 0.15f)
+
+                // If template had no active channels recorded with spans, use legacy fallback
+                if (dists.isEmpty()) {
+                    val dPitch = DynamicTimeWarping.computeDistance(cand.pitchSeries.toFloatArray(), g.pitchSeries.toFloatArray())
+                    val dRoll = DynamicTimeWarping.computeDistance(cand.rollSeries.toFloatArray(), g.rollSeries.toFloatArray())
+                    val dYaw = if (g.yawSeries.any { it != 0f }) DynamicTimeWarping.computeDistance(cand.yawSeries.toFloatArray(), g.yawSeries.toFloatArray()) else 0f
+                    val activeLegacy = listOfNotNull(
+                        if (g.pitchSeries.any { it != 0f }) dPitch else null,
+                        if (g.yawSeries.any { it != 0f }) dYaw else null,
+                        if (g.rollSeries.any { it != 0f }) dRoll else null
+                    )
+                    if (activeLegacy.isNotEmpty() && activeLegacy.average() < g.threshold) {
+                        lastFireMs = t
+                        buffer.clear()
+                        return g
+                    }
+                    continue
+                }
+
+                val avgDist = dists.average().toFloat()
+                val maxDist = dists.maxOrNull() ?: 1f
+
+                // Strict criteria:
+                // 1) Average distance across all active axes must be below threshold
+                // 2) No active axis can have a bad mismatch (maxDist guard)
+                if (avgDist < g.threshold && maxDist < g.threshold * 1.45f) {
                     lastFireMs = t
                     buffer.clear()
                     return g

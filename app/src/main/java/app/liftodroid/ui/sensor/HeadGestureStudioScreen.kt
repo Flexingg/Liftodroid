@@ -506,8 +506,8 @@ private fun GestureRecorderDialog(
                     pitchWave.add(sample.pitchDeg)
                     yawWave.add(sample.yawDeg)
 
-                    // Capture exactly 1.5 seconds of motion
-                    if (System.currentTimeMillis() - recordStartMs > 1500L) {
+                    // Capture 2.2 seconds of motion (stillness is automatically trimmed)
+                    if (System.currentTimeMillis() - recordStartMs > 2200L) {
                         recordJob?.cancel()
                         app.haptics.countStopped()
                         if (gestureName.isBlank()) {
@@ -643,7 +643,18 @@ private fun GestureRecorderDialog(
                             }
                         }
 
-                        // Stroke waveform preview
+                        // Stroke waveform preview & trimmed duration badge
+                        val template = remember(capturedSamples.size) {
+                            if (capturedSamples.isNotEmpty()) CustomHeadGesture.extractTemplate(capturedSamples) else null
+                        }
+                        if (template != null) {
+                            Text(
+                                "Stroke: ${template.durationMs}ms (stillness automatically trimmed)",
+                                style = Flow.type.caption,
+                                color = c.accent
+                            )
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -652,16 +663,26 @@ private fun GestureRecorderDialog(
                                 .background(c.bgBase)
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize().padding(FlowSpace.s4)) {
-                                if (pitchWave.size >= 2) {
-                                    val stepX = size.width / (pitchWave.size - 1)
+                                if (template != null) {
+                                    val n = CustomHeadGesture.TEMPLATE_LENGTH
+                                    val stepX = size.width / (n - 1)
                                     val midY = size.height / 2f
-                                    val path = Path()
-                                    pitchWave.forEachIndexed { i, deg ->
-                                        val x = i * stepX
-                                        val y = (midY - deg * 1.5f).coerceIn(0f, size.height)
-                                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+
+                                    fun drawSeries(series: List<Float>, color: Color) {
+                                        if (series.all { it == 0f }) return
+                                        val path = Path()
+                                        series.forEachIndexed { i, v ->
+                                            val x = i * stepX
+                                            val y = (midY - v * 12f).coerceIn(4f, size.height - 4f)
+                                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                        }
+                                        drawPath(path, color = color, style = Stroke(width = 3f))
                                     }
-                                    drawPath(path, color = Color(0xFF4CAF50), style = Stroke(width = 3f))
+
+                                    // Pitch (Green), Roll (Amber), Accel Z (Cyan)
+                                    drawSeries(template.pitchSeries, Color(0xFF4CAF50))
+                                    drawSeries(template.rollSeries, Color(0xFFFFB300))
+                                    drawSeries(template.accelZSeries, Color(0xFF29B6F6))
                                 }
                             }
                         }
@@ -682,15 +703,25 @@ private fun GestureRecorderDialog(
                     FlowButton(
                         text = "Save Gesture",
                         onClick = {
-                            val (pitchSig, yawSig, rollSig) = CustomHeadGesture.extractTemplate(capturedSamples)
+                            val template = CustomHeadGesture.extractTemplate(capturedSamples)
                             val gesture = CustomHeadGesture(
                                 id = UUID.randomUUID().toString(),
-                                name = gestureName.ifBlank { "Head Gesture" },
+                                name = gestureName.ifBlank { if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture" },
                                 actionKey = selectedAction.key,
-                                pitchSeries = pitchSig,
-                                yawSeries = yawSig,
-                                rollSeries = rollSig,
-                                threshold = 0.60f
+                                pitchSeries = template.pitchSeries,
+                                yawSeries = template.yawSeries,
+                                rollSeries = template.rollSeries,
+                                accelXSeries = template.accelXSeries,
+                                accelYSeries = template.accelYSeries,
+                                accelZSeries = template.accelZSeries,
+                                pitchSpan = template.pitchSpan,
+                                yawSpan = template.yawSpan,
+                                rollSpan = template.rollSpan,
+                                accelXSpan = template.accelXSpan,
+                                accelYSpan = template.accelYSpan,
+                                accelZSpan = template.accelZSpan,
+                                durationMs = template.durationMs,
+                                threshold = 0.50f
                             )
                             onSave(gesture)
                         },
