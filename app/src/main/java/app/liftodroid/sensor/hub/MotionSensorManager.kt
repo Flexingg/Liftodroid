@@ -160,13 +160,43 @@ class MotionSensorManager(
                 if (state !is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
                     throw IOException("Garmin watch is not connected. Please connect your Garmin watch in Sensor Diagnostics.")
                 }
+                var gravX = 0f
+                var gravY = 0f
+                var gravZ = 1f
+                var initialized = false
+                val alpha = 0.90f // Low-pass filter coefficient for gravity tracking
+
                 emitAll(
                     garminDriver.accelSamples.map { sample ->
-                        val ax = sample.xG * 9.80665f
-                        val ay = sample.yG * 9.80665f
-                        val az = sample.zG * 9.80665f
-                        val pitch = Math.toDegrees(kotlin.math.atan2(sample.yG.toDouble(), kotlin.math.sqrt(sample.xG * sample.xG + sample.zG * sample.zG).toDouble())).toFloat()
-                        val roll = Math.toDegrees(kotlin.math.atan2(sample.xG.toDouble(), sample.zG.toDouble())).toFloat()
+                        val ax = sample.xG
+                        val ay = sample.yG
+                        val az = sample.zG
+
+                        if (!initialized) {
+                            gravX = ax
+                            gravY = ay
+                            gravZ = az
+                            initialized = true
+                        } else {
+                            gravX = alpha * gravX + (1f - alpha) * ax
+                            gravY = alpha * gravY + (1f - alpha) * ay
+                            gravZ = alpha * gravZ + (1f - alpha) * az
+                        }
+
+                        // Pitch and roll relative to estimated gravity
+                        val pitch = Math.toDegrees(kotlin.math.atan2(ay.toDouble(), kotlin.math.sqrt((ax * ax + az * az).toDouble()))).toFloat()
+                        val roll = Math.toDegrees(kotlin.math.atan2(ax.toDouble(), az.toDouble())).toFloat()
+
+                        // Gravity unit vector
+                        val gravMag = kotlin.math.sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
+                        val gxUnit = if (gravMag > 0.001f) gravX / gravMag else 0f
+                        val gyUnit = if (gravMag > 0.001f) gravY / gravMag else 0f
+                        val gzUnit = if (gravMag > 0.001f) gravZ / gravMag else 1f
+
+                        // Projection of acceleration along gravity vector, minus 1g of static Earth gravity
+                        // Yields ~0.0g when stationary at any wrist angle, and real dynamic acceleration during movement
+                        val dynamicVertAccel = (ax * gxUnit + ay * gyUnit + az * gzUnit) - 1.0f
+
                         HeadMotionSample(
                             timestampMs = System.currentTimeMillis(),
                             pitchDeg = pitch,
@@ -175,7 +205,7 @@ class MotionSensorManager(
                             accelX = ax,
                             accelY = ay,
                             accelZ = az,
-                            verticalAccel = az - 9.80665f
+                            verticalAccel = dynamicVertAccel
                         )
                     }
                 )

@@ -72,8 +72,10 @@ import app.liftodroid.sensor.gesture.CustomHeadGesture
 import app.liftodroid.sensor.model.HeadMotionSample
 import app.liftodroid.sensor.model.SensorSourceType
 import app.liftodroid.session.HeadphoneAction
+import app.liftodroid.sensor.garmin.GarminConnectionState
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
+import app.liftodroid.ui.components.FlowSegmented
 import app.liftodroid.ui.components.flowCard
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
@@ -106,6 +108,10 @@ fun HeadGestureStudioScreen(
     var liveTestActive by remember { mutableStateOf(false) }
     var testJob by remember { mutableStateOf<Job?>(null) }
 
+    val garminState by app.motion.garminDriver.connectionState.collectAsStateWithLifecycle()
+    val garminConnected = garminState is GarminConnectionState.Connected
+    var recordingSource by remember { mutableStateOf(if (garminConnected) SensorSourceType.BLUETOOTH_LE else SensorSourceType.AIRPODS) }
+
     DisposableEffect(Unit) {
         app.tracker.holdOff.value = true
         onDispose {
@@ -124,7 +130,7 @@ fun HeadGestureStudioScreen(
             liveTestedGesture = null
             liveDetector.reset()
             testJob = scope.launch {
-                app.motion.testMotionStream(SensorSourceType.AIRPODS)
+                app.motion.testMotionStream(recordingSource)
                     .catch { liveTestActive = false }
                     .collect { sample ->
                         val matched = liveDetector.process(sample)
@@ -180,6 +186,20 @@ fun HeadGestureStudioScreen(
             verticalArrangement = Arrangement.spacedBy(FlowSpace.s16)
         ) {
             item {
+                FlowSegmented(
+                    options = listOf(
+                        SensorSourceType.AIRPODS to "AirPods (Head)",
+                        SensorSourceType.BLUETOOTH_LE to "Garmin Watch (Wrist)"
+                    ),
+                    selected = recordingSource,
+                    onSelect = {
+                        if (liveTestActive) toggleLiveTest()
+                        recordingSource = it
+                    }
+                )
+            }
+
+            item {
                 // Info banner
                 Box(
                     modifier = Modifier
@@ -194,7 +214,11 @@ fun HeadGestureStudioScreen(
                             Text("Motion Template Matching", style = Flow.type.body, color = c.accent)
                         }
                         Text(
-                            "Record any head stroke (look left twice, chin tuck, head tilt) while wearing AirPods. " +
+                            if (recordingSource == SensorSourceType.BLUETOOTH_LE)
+                                "Record wrist flicks, twists, or shakes wearing your Garmin watch. " +
+                                "The on-device DTW engine matches your wrist motion profile hands-free during workouts."
+                            else
+                                "Record any head stroke (look left twice, chin tuck, head tilt) while wearing AirPods. " +
                                 "The on-device DTW engine matches your movement profile hands-free during workouts.",
                             style = Flow.type.caption,
                             color = c.textSecondary
@@ -221,6 +245,7 @@ fun HeadGestureStudioScreen(
                             Text(
                                 if (liveTestedGesture != null) "Triggered: ${liveTestedGesture!!.name} (${liveTestedGesture!!.action.label})"
                                 else if (liveTestActive) "Perform any saved gesture now..."
+                                else if (recordingSource == SensorSourceType.BLUETOOTH_LE) "Test active gestures with Garmin watch on wrist"
                                 else "Test all active gestures with AirPods in ear",
                                 style = Flow.type.caption,
                                 color = if (liveTestedGesture != null) Color(0xFF4CAF50) else c.textSecondary
@@ -310,6 +335,7 @@ fun HeadGestureStudioScreen(
     if (showRecorderDialog) {
         GestureRecorderDialog(
             app = app,
+            source = recordingSource,
             onDismiss = { showRecorderDialog = false },
             onSave = { newGesture ->
                 val updated = customGestures + newGesture
@@ -436,6 +462,7 @@ private fun CustomGestureItem(
 @Composable
 private fun GestureRecorderDialog(
     app: AppContainer,
+    source: SensorSourceType,
     onDismiss: () -> Unit,
     onSave: (CustomHeadGesture) -> Unit,
 ) {
@@ -472,7 +499,7 @@ private fun GestureRecorderDialog(
             app.haptics.countStarted()
 
             val recordStartMs = System.currentTimeMillis()
-            app.motion.testMotionStream(SensorSourceType.AIRPODS)
+            app.motion.testMotionStream(source)
                 .catch { }
                 .collect { sample ->
                     capturedSamples.add(sample)
@@ -484,7 +511,8 @@ private fun GestureRecorderDialog(
                         recordJob?.cancel()
                         app.haptics.countStopped()
                         if (gestureName.isBlank()) {
-                            gestureName = "Custom Gesture #${(1..99).random()}"
+                            val prefix = if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture"
+                            gestureName = "$prefix #${(1..99).random()}"
                         }
                         step = "REVIEW"
                     }
@@ -501,9 +529,9 @@ private fun GestureRecorderDialog(
         title = {
             Text(
                 when (step) {
-                    "PREP" -> "Record Head Gesture"
+                    "PREP" -> if (source == SensorSourceType.BLUETOOTH_LE) "Record Wrist Gesture" else "Record Head Gesture"
                     "COUNTDOWN" -> "Get Ready..."
-                    "RECORDING" -> "Move Your Head Now!"
+                    "RECORDING" -> if (source == SensorSourceType.BLUETOOTH_LE) "Move Your Wrist Now!" else "Move Your Head Now!"
                     else -> "Review & Bind Action"
                 },
                 style = Flow.type.headline,
@@ -518,7 +546,10 @@ private fun GestureRecorderDialog(
                 when (step) {
                     "PREP" -> {
                         Text(
-                            "Put on your AirPods and sit or stand upright. When you tap Start, you'll have a 3-second countdown before performing your head movement.",
+                            if (source == SensorSourceType.BLUETOOTH_LE)
+                                "Wear your Garmin watch on your wrist. When you tap Start, you'll have a 3-second countdown before performing your wrist movement (flick, twist, raise, etc.)."
+                            else
+                                "Put on your AirPods and sit or stand upright. When you tap Start, you'll have a 3-second countdown before performing your head movement.",
                             style = Flow.type.body,
                             color = c.textSecondary
                         )
