@@ -6,6 +6,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -348,8 +350,8 @@ private fun Section(title: String) {
 }
 
 /**
- * Head gestures that start and stop counting a set. Each is Nod, Shake or Off, independently; the same one for both
- * just toggles. "Twice" (default) needs the movement repeated, which is much harder to do by accident.
+ * Head and body gestures that start and stop counting a set. Each can be Nod, Shake, any custom recorded gesture,
+ * or Off. "Twice" (default) needs the movement repeated, which is much harder to do by accident.
  */
 @Composable
 private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> Unit) {
@@ -357,9 +359,33 @@ private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> 
     val bindings = GestureBinding.entries.map { it to it.label }
     Column(Modifier.padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
         Text("Start counting with", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(bindings, h.startGesture) { onHeadphone(h.copy(startGesture = it)) }
+        Segmented(bindings, if (h.customStartGestureId != null) GestureBinding.OFF else h.startGesture) {
+            onHeadphone(h.copy(startGesture = it, customStartGestureId = null))
+        }
+        if (h.customGestures.isNotEmpty()) {
+            CustomGesturePills(
+                gestures = h.customGestures,
+                selectedId = h.customStartGestureId,
+                onSelect = { gestureId ->
+                    onHeadphone(h.copy(startGesture = GestureBinding.OFF, customStartGestureId = gestureId))
+                }
+            )
+        }
+
         Text("Stop counting with", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(bindings, h.stopGesture) { onHeadphone(h.copy(stopGesture = it)) }
+        Segmented(bindings, if (h.customStopGestureId != null) GestureBinding.OFF else h.stopGesture) {
+            onHeadphone(h.copy(stopGesture = it, customStopGestureId = null))
+        }
+        if (h.customGestures.isNotEmpty()) {
+            CustomGesturePills(
+                gestures = h.customGestures,
+                selectedId = h.customStopGestureId,
+                onSelect = { gestureId ->
+                    onHeadphone(h.copy(stopGesture = GestureBinding.OFF, customStopGestureId = gestureId))
+                }
+            )
+        }
+
         Text("How many", style = Flow.type.bodyLg, color = c.textPrimary)
         Segmented(app.liftodroid.sensor.engine.GestureStrength.entries.map { it to it.label }, h.gestureStrength) { onHeadphone(h.copy(gestureStrength = it)) }
         Text("Sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
@@ -378,12 +404,56 @@ private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> 
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CustomGesturePills(
+    gestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture>,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+) {
+    val c = Flow.colors
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+        verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+    ) {
+        gestures.forEach { g ->
+            val on = g.id == selectedId
+            val icon = if (g.accelXSpan > 0.4f || g.rollSpan > 15f) "⚡" else "🎧"
+            Box(
+                Modifier
+                    .clip(FlowRadius.pill)
+                    .background(if (on) c.accent else c.surfaceRaised)
+                    .border(1.dp, if (on) c.accent else c.divider, FlowRadius.pill)
+                    .clickable { onSelect(g.id) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$icon ${g.name}",
+                    style = Flow.type.caption,
+                    color = if (on) c.onAccent else c.textPrimary,
+                )
+            }
+        }
+    }
+}
+
 /** What's worth knowing about the current choice, if anything. */
-internal fun gestureHint(h: HeadphonePrefs): String? = listOfNotNull(
-    if (h.startGesture != GestureBinding.OFF && h.startGesture == h.stopGesture) "The same gesture starts and stops a set: each one toggles." else null,
-    if (h.stopGesture == GestureBinding.NOD) "A nod can look like your head tilting through a rep, especially on squats and deadlifts. Shake is the safer way to stop." else null,
-    if (h.startGesture == GestureBinding.OFF || h.stopGesture == GestureBinding.OFF) "With a gesture off, tap Start or Stop on the set card instead." else null,
-).joinToString(" ").ifEmpty { null }
+internal fun gestureHint(h: HeadphonePrefs): String? {
+    if (h.customStartGestureId != null || h.customStopGestureId != null) {
+        val startName = h.customGestures.firstOrNull { it.id == h.customStartGestureId }?.name
+        val stopName = h.customGestures.firstOrNull { it.id == h.customStopGestureId }?.name
+        val parts = mutableListOf<String>()
+        if (startName != null) parts.add("Custom gesture '$startName' will start your sets.")
+        if (stopName != null) parts.add("Custom gesture '$stopName' will stop your sets.")
+        return parts.joinToString(" ")
+    }
+    return listOfNotNull(
+        if (h.startGesture != GestureBinding.OFF && h.startGesture == h.stopGesture) "The same gesture starts and stops a set: each one toggles." else null,
+        if (h.stopGesture == GestureBinding.NOD) "A nod can look like your head tilting through a rep, especially on squats and deadlifts. Shake is the safer way to stop." else null,
+        if (h.startGesture == GestureBinding.OFF || h.stopGesture == GestureBinding.OFF) "With a gesture off, tap Start or Stop on the set card instead." else null,
+    ).joinToString(" ").ifEmpty { null }
+}
 
 /** The whole row toggles, not just the switch: a big target for a thumb. */
 @Composable

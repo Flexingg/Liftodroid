@@ -87,6 +87,8 @@ data class HeadphonePrefs(
     val gestureSensitivity: app.liftodroid.sensor.engine.GestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.NORMAL,
     val logSetOnStopGestureWhenStopped: Boolean = true,
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
+    val customStartGestureId: String? = null,
+    val customStopGestureId: String? = null,
 )
 
 /** The tracker's settings, from the headphone preferences. */
@@ -99,6 +101,10 @@ fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
     autoReps = autoPopulateDetectedReps,
     logOnStopWhenStopped = logSetOnStopGestureWhenStopped,
     customGestures = customGestures,
+    customStartGestureId = customStartGestureId,
+    customStopGestureId = customStopGestureId,
+    customStartGestureName = customGestures.firstOrNull { it.id == customStartGestureId }?.name,
+    customStopGestureName = customGestures.firstOrNull { it.id == customStopGestureId }?.name,
 )
 
 /**

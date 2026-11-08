@@ -78,6 +78,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 gestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.fromKey(it[GESTURE_SENSITIVITY]),
                 logSetOnStopGestureWhenStopped = it[GESTURE_LOG_ON_STOP] ?: true,
                 customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
+                customStartGestureId = it[GESTURE_CUSTOM_START_ID],
+                customStopGestureId = it[GESTURE_CUSTOM_STOP_ID],
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
@@ -123,6 +125,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[GESTURE_STRENGTH] = h.gestureStrength.key
         it[GESTURE_SENSITIVITY] = h.gestureSensitivity.key
         it[GESTURE_LOG_ON_STOP] = h.logSetOnStopGestureWhenStopped
+        if (h.customStartGestureId == null) it.remove(GESTURE_CUSTOM_START_ID) else it[GESTURE_CUSTOM_START_ID] = h.customStartGestureId
+        if (h.customStopGestureId == null) it.remove(GESTURE_CUSTOM_STOP_ID) else it[GESTURE_CUSTOM_STOP_ID] = h.customStopGestureId
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
@@ -169,6 +173,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val HEADPHONE_MOTION_TRACKING = booleanPreferencesKey("headphone_motion_tracking")
         val GESTURE_START = stringPreferencesKey("gesture_start")
         val GESTURE_STOP = stringPreferencesKey("gesture_stop")
+        val GESTURE_CUSTOM_START_ID = stringPreferencesKey("gesture_custom_start_id")
+        val GESTURE_CUSTOM_STOP_ID = stringPreferencesKey("gesture_custom_stop_id")
         val GESTURE_STRENGTH = stringPreferencesKey("gesture_strength")
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val GESTURE_LOG_ON_STOP = booleanPreferencesKey("gesture_log_on_stop")

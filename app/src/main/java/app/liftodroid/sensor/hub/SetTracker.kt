@@ -84,7 +84,13 @@ data class TrackerConfig(
     val logOnStopWhenStopped: Boolean = true,
     /** User-defined custom gestures mapped to arbitrary actions */
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
-)
+    val customStartGestureId: String? = null,
+    val customStopGestureId: String? = null,
+    val customStartGestureName: String? = null,
+    val customStopGestureName: String? = null,
+) {
+    val doubleNod: Boolean get() = strength == GestureStrength.DOUBLE
+}
 
 /** One counted rep. Speeds are the estimate from head acceleration; [lossPct] is against the fastest rep so far. */
 data class RepMark(
@@ -160,7 +166,8 @@ class SetTracker(
     val holdOff = MutableStateFlow(false)
 
     private val gestures = HeadGestureDetector()
-    private val customGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
+    private val airpodsCustomGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
+    private val garminCustomGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
     private val velocity = VelocityEstimator()
     private val garminVelocity = VelocityEstimator()
     private val lobes = ConcentricLobes()
@@ -208,7 +215,8 @@ class SetTracker(
         cfg = c
         gestures.strength = c.strength
         gestures.sensitivity = c.sensitivity
-        customGestureDetector.gestures = c.customGestures
+        airpodsCustomGestureDetector.gestures = c.customGestures
+        garminCustomGestureDetector.gestures = c.customGestures
         if (!c.enabled) {
             link = Link.IDLE
             linkMessage = null
@@ -389,28 +397,50 @@ class SetTracker(
         val g = if (listening && !isGarmin) gestures.process(s) else null.also { if (!isGarmin) gestures.reset() }
         if (g != null) lastGesture = g
 
+        var customTriggered = false
         if (cfg.enabled) {
-            val cg = customGestureDetector.process(s)
+            val cgDetector = if (isGarmin) garminCustomGestureDetector else airpodsCustomGestureDetector
+            val cg = cgDetector.process(s)
             if (cg != null) {
                 _events.tryEmit(TrackerEvent.CustomGesture(cg))
+                val isStart = cg.id == cfg.customStartGestureId || cg.action == app.liftodroid.session.HeadphoneAction.START_SET
+                val isStop = cg.id == cfg.customStopGestureId || cg.action == app.liftodroid.session.HeadphoneAction.STOP_SET
+
+                if (isStart) {
+                    when {
+                        armedCtx && supported() -> { begin(null); customTriggered = true }
+                        stopped -> { resume(null); customTriggered = true }
+                    }
+                }
+                if (!customTriggered && isStop) {
+                    when {
+                        counting && s.timestampMs - countingSince > MIN_COUNT_MS -> { end(null); customTriggered = true }
+                        stopped && cfg.logOnStopWhenStopped -> {
+                            _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
+                            customTriggered = true
+                        }
+                    }
+                }
             }
         }
 
-        when {
-            counting -> {
-                if (isDominantSample && s.timestampMs >= settleUntil) {
-                    detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
+        if (!customTriggered) {
+            when {
+                counting -> {
+                    if (isDominantSample && s.timestampMs >= settleUntil) {
+                        detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
+                    }
+                    if (g != null && cfg.customStopGestureId == null && g.gesture == cfg.stop && s.timestampMs - countingSince > MIN_COUNT_MS) end(g)
                 }
-                if (g != null && g.gesture == cfg.stop && s.timestampMs - countingSince > MIN_COUNT_MS) end(g)
-            }
-            stopped -> {
-                if (g != null && g.gesture == cfg.start) {
-                    resume(g)
-                } else if (g != null && g.gesture == cfg.stop && cfg.logOnStopWhenStopped) {
-                    _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
+                stopped -> {
+                    if (g != null && cfg.customStartGestureId == null && g.gesture == cfg.start) {
+                        resume(g)
+                    } else if (g != null && cfg.customStopGestureId == null && g.gesture == cfg.stop && cfg.logOnStopWhenStopped) {
+                        _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
+                    }
                 }
+                armedCtx && supported() -> if (g != null && cfg.customStartGestureId == null && g.gesture == cfg.start) begin(g)
             }
-            armedCtx && supported() -> if (g != null && g.gesture == cfg.start) begin(g)
         }
     }
 
@@ -569,6 +599,8 @@ class SetTracker(
         detector = null
         repOffset = 0
         gestures.reset()
+        airpodsCustomGestureDetector.reset()
+        garminCustomGestureDetector.reset()
         velocity.reset()
         garminVelocity.reset()
         airpodsMotionSum = 0f

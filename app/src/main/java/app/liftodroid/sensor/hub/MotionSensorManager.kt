@@ -30,8 +30,11 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -357,10 +360,17 @@ class MotionSensorManager(
 
         Log.i(TAG, "Opening live multi-sensor stream (Garmin: $garminConnected, AirPods: $airpodsFound)")
 
-        // Stream Garmin watch if connected or when it connects
+        // 1. Concurrently stream Garmin watch: auto-connect if saved watch is disconnected, and keep streaming
         launch {
-            garminDriver.connectionState.collect { state ->
-                if (state is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+            while (isActive) {
+                val savedAddr = settings?.prefs?.first()?.garminDeviceAddress
+                val conn = garminDriver.connectionState.value
+                if (!savedAddr.isNullOrBlank() && conn is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected) {
+                    Log.i(TAG, "Live workout stream: auto-connecting to saved Garmin $savedAddr")
+                    garminDriver.connectAddress(savedAddr)
+                }
+
+                if (garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
                     try {
                         streamGarminLive().collect { sample ->
                             send(sample.copy(source = SensorSourceType.BLUETOOTH_LE))
@@ -368,27 +378,37 @@ class MotionSensorManager(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        Log.w(TAG, "Garmin stream ended or dropped: ${e.message}")
+                        Log.w(TAG, "Garmin live stream dropped: ${e.message}")
                     }
                 }
+                delay(2000L)
             }
         }
 
-        // Stream AirPods if connected
+        // 2. Concurrently stream AirPods: continuously look for connected AirPods and stream motion
         launch {
-            try {
-                streamAirPodsLive().collect { sample ->
-                    send(sample.copy(source = SensorSourceType.AIRPODS))
+            while (isActive) {
+                val target = findConnectedAirPods()
+                if (target != null) {
+                    try {
+                        streamAirPodsLive().collect { sample ->
+                            send(sample.copy(source = SensorSourceType.AIRPODS))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "AirPods live stream dropped: ${e.message}")
+                    }
+                } else {
+                    val isGarminLive = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+                    if (!isGarminLive && garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected) {
+                        val savedAddr = settings?.prefs?.first()?.garminDeviceAddress
+                        if (savedAddr.isNullOrBlank()) {
+                            throw NoAirPodsException("No AirPods or Garmin watch connected.")
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.w(TAG, "AirPods stream ended or dropped: ${e.message}")
-                val isGarminLive = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
-                // If Garmin is NOT connected, throw so SetTracker reports proper connection status
-                if (!isGarminLive) {
-                    throw e
-                }
+                delay(2000L)
             }
         }
     }
