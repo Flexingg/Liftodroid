@@ -95,6 +95,14 @@ class GarminBleDriver(
     }
 
     @SuppressLint("MissingPermission")
+    fun connectAddress(address: String) {
+        val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter() ?: return
+        if (!adapter.isEnabled) return
+        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
+        connect(device)
+    }
+
+    @SuppressLint("MissingPermission")
     fun disconnect() {
         heartbeatJob?.cancel()
         heartbeatJob = null

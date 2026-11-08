@@ -44,6 +44,11 @@ interface MotionSource {
     fun saveTemplate(profileName: String, template: FloatArray)
     fun hasPermission(): Boolean
     fun heartRate(): Flow<Int?> = kotlinx.coroutines.flow.emptyFlow()
+    fun onExerciseChanged(exercise: String?) {}
+    fun activeSensor(): app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+    fun availableSensors(): List<app.liftodroid.sensor.model.SensorSourceType> = listOf(app.liftodroid.sensor.model.SensorSourceType.AIRPODS)
+    fun setActiveSensor(source: app.liftodroid.sensor.model.SensorSourceType) {}
+    fun notifyCalibration(profileName: String, message: String) {}
 }
 
 /** What the lifter should be told. */
@@ -105,6 +110,8 @@ data class TrackerUi(
     val lastGesture: GestureEvent? = null,
     val countingSinceMs: Long = 0L,
     val heartRate: Int? = null,
+    val activeSensor: app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS,
+    val availableSensors: List<app.liftodroid.sensor.model.SensorSourceType> = emptyList(),
 ) {
     val isLive: Boolean get() = status == TrackerStatus.ARMED || status == TrackerStatus.COUNTING || status == TrackerStatus.STANDBY || status == TrackerStatus.STOPPED
 }
@@ -155,6 +162,8 @@ class SetTracker(
     private val awaiting = ArrayList<Int>()
     private var detector: RepDetector? = null
     private var profile: ExerciseProfile? = null
+    private var lastCompletedDetector: RepDetector? = null
+    private var lastCompletedProfile: ExerciseProfile? = null
 
     private var cfg = TrackerConfig()
     private var link = Link.IDLE
@@ -203,8 +212,19 @@ class SetTracker(
         if (exercise != this.exercise) {
             this.exercise = exercise
             profile = exercise?.let(ExerciseProfile::forExercise)
+            source.onExerciseChanged(exercise)
         }
         armedCtx = armed
+    }
+
+    /** Toggles the active sensor between available connected devices (e.g. Garmin Watch vs AirPods). */
+    fun toggleSensor() = locked {
+        val available = source.availableSensors()
+        if (available.size > 1) {
+            val current = source.activeSensor()
+            val next = available.firstOrNull { it != current } ?: available.first()
+            source.setActiveSensor(next)
+        }
     }
 
     // ------------------------------------------------------------------------------------------ the set
@@ -235,11 +255,12 @@ class SetTracker(
      * the next set.
      */
     fun afterLogged(confirmedReps: Int) = locked {
-        val d = detector
-        val p = profile
-        if (d != null && p != null && confirmedReps > 0 && marks.isNotEmpty() && repOffset == 0) {
-            OnlineRepCalibrator.calibrate(d, confirmedReps)
+        val d = detector ?: lastCompletedDetector
+        val p = profile ?: lastCompletedProfile
+        if (d != null && p != null && confirmedReps > 0) {
+            val report = OnlineRepCalibrator.calibrate(d, confirmedReps)
             d.personalTemplate?.let { source.saveTemplate(p.name, it) }
+            source.notifyCalibration(p.name, report.message)
         }
         resetSet()
     }
@@ -387,10 +408,12 @@ class SetTracker(
     private fun end(g: GestureEvent?) {
         counting = false
         stopped = true
-        // The head movement of the stop gesture itself must not leave a phantom rep behind.
+        // The head/wrist movement of the stop gesture itself must not leave a phantom rep behind.
         if (g != null) marks.removeAll { it.tMs >= g.startMs - 150 }
         awaiting.clear()
         frozen = trace.toList()
+        lastCompletedDetector = detector
+        lastCompletedProfile = profile
         gestures.reset()
         _events.tryEmit(TrackerEvent.Stopped(marks.size))
     }
@@ -465,12 +488,18 @@ class SetTracker(
             lossPct = speeds.lastOrNull()?.lossPct,
             lastSampleMs = lastSampleMs,
             message = when (st) {
-                TrackerStatus.UNSUPPORTED -> "The head stays still on ${exercise ?: "this lift"}, so AirPods can't count it."
+                TrackerStatus.UNSUPPORTED -> if (source.activeSensor() == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
+                    "Wrist movement on ${exercise ?: "this lift"} is ignored per sensor routing rules."
+                } else {
+                    "The head stays still on ${exercise ?: "this lift"}, so AirPods can't count it."
+                }
                 else -> linkMessage
             },
             lastGesture = lastGesture,
             countingSinceMs = countingSince,
             heartRate = currentHr,
+            activeSensor = source.activeSensor(),
+            availableSensors = source.availableSensors(),
         )
     }
 

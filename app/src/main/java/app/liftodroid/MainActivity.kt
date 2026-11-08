@@ -50,6 +50,14 @@ class MainActivity : ComponentActivity() {
                 app.bluetoothPermissionRequests.collect { askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }
             }
         }
+        lifecycleScope.launch {
+            app.toastMessage.collect { msg ->
+                if (!msg.isNullOrBlank()) {
+                    android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    app.toastMessage.value = null
+                }
+            }
+        }
         // Cold start only (not rotation or returning from the background), and never with animations turned off.
         val animationsOn = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         var splashPending = savedInstanceState == null && animationsOn

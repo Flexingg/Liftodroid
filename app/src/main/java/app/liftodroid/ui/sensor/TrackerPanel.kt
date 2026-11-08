@@ -29,8 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +88,8 @@ class TrackerActions(
     val onRestart: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onAllowBluetooth: () -> Unit = {},
+    val onCorrect: () -> Unit = {},
+    val onToggleSensor: () -> Unit = {},
 )
 
 /** How long a stretch of the speed trace the graph shows. */
@@ -98,31 +103,37 @@ internal fun gestureWords(g: HeadGesture, strength: GestureStrength): String =
 
 /** The big line: what the lifter needs to do or know right now. */
 internal fun trackerHeadline(ui: TrackerUi): String = when (ui.status) {
-    TrackerStatus.ARMED -> ui.config.start?.let { gestureWords(it, ui.config.strength).uppercase() + " TO START" } ?: "TAP TO START"
+    TrackerStatus.ARMED -> {
+        if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
+            ui.config.start?.let { "WRIST FLICK OR TAP TO START" } ?: "TAP TO START"
+        } else {
+            ui.config.start?.let { gestureWords(it, ui.config.strength).uppercase() + " TO START" } ?: "TAP TO START"
+        }
+    }
     TrackerStatus.COUNTING -> "COUNTING"
     TrackerStatus.STOPPED -> if (ui.reps == 1) "1 REP COUNTED" else "${ui.reps} REPS COUNTED"
-    TrackerStatus.STANDBY -> "AIRPODS READY"
-    TrackerStatus.CONNECTING -> "CONNECTING…"
-    TrackerStatus.NO_AIRPODS -> "NO AIRPODS FOUND"
+    TrackerStatus.STANDBY -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "GARMIN READY" else "AIRPODS READY"
+    TrackerStatus.CONNECTING -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "CONNECTING GARMIN…" else "CONNECTING…"
+    TrackerStatus.NO_AIRPODS -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "GARMIN NOT CONNECTED" else "NO AIRPODS FOUND"
     TrackerStatus.NEEDS_PERMISSION -> "ALLOW BLUETOOTH"
-    TrackerStatus.ERROR -> "AIRPODS DISCONNECTED"
+    TrackerStatus.ERROR -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "GARMIN DISCONNECTED" else "AIRPODS DISCONNECTED"
     TrackerStatus.UNSUPPORTED -> "NOT TRACKED HERE"
     TrackerStatus.OFF -> ""
 }
 
 /** The small line under it. */
 internal fun trackerSubline(ui: TrackerUi): String = when (ui.status) {
-    TrackerStatus.ARMED -> "AirPods are on the line · or tap Start"
-    TrackerStatus.COUNTING -> ui.config.stop?.let { "${gestureWords(it, ui.config.strength)} to stop · or tap Stop" } ?: "Tap Stop when you're done"
+    TrackerStatus.ARMED -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Garmin watch is on the line · or tap Start" else "AirPods are on the line · or tap Start"
+    TrackerStatus.COUNTING -> ui.config.stop?.let { "${if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Flick wrist" else gestureWords(it, ui.config.strength)} to stop · or tap Stop" } ?: "Tap Stop when you're done"
     TrackerStatus.STOPPED -> when {
-        ui.config.logOnStopWhenStopped && ui.config.stop != null -> "${gestureWords(ui.config.stop, ui.config.strength)} to log & rest · or tap Done"
-        ui.config.start != null -> "Tap Done to log · ${gestureWords(ui.config.start, ui.config.strength).lowercase()} to keep counting"
-        else -> "Tap Done to log the set"
+        ui.config.logOnStopWhenStopped && ui.config.stop != null -> "Tap Done to log · or tap Correct to train model"
+        ui.config.start != null -> "Tap Done to log · or tap Correct to train model"
+        else -> "Tap Done to log · or tap Correct to train model"
     }
-    TrackerStatus.STANDBY -> "Counts your next set"
-    TrackerStatus.CONNECTING -> "Reaching your AirPods…"
+    TrackerStatus.STANDBY -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Counts ${ui.exercise ?: "your next set"} from wrist" else "Counts your next set"
+    TrackerStatus.CONNECTING -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Reaching your Garmin watch…" else "Reaching your AirPods…"
     TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR, TrackerStatus.UNSUPPORTED -> ui.message.orEmpty()
-    TrackerStatus.NEEDS_PERMISSION -> "Needed to read your AirPods' motion sensors"
+    TrackerStatus.NEEDS_PERMISSION -> "Needed to read motion sensors"
     TrackerStatus.OFF -> ""
 }
 
@@ -193,6 +204,34 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
                     }
                 }
                 Text(trackerSubline(ui), style = Flow.type.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val isGarmin = ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+                val toggleMod: Modifier = if (ui.availableSensors.size > 1) Modifier.clickable { actions.onToggleSensor() } else Modifier
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(c.surfaceSolid.copy(alpha = 0.5f))
+                        .then(toggleMod)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        if (isGarmin) Icons.Rounded.Watch else Icons.Rounded.Headphones,
+                        contentDescription = null,
+                        tint = tintAnimated,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (isGarmin) "Garmin (Wrist)" else "AirPods (Head)",
+                        style = Flow.type.caption,
+                        color = c.textSecondary
+                    )
+                    if (ui.availableSensors.size > 1) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.SwapHoriz, contentDescription = "Switch Sensor", tint = c.accent, modifier = Modifier.size(13.dp))
+                    }
+                }
             }
             if (ui.status == TrackerStatus.COUNTING || ui.status == TrackerStatus.STOPPED) {
                 Spacer(Modifier.width(8.dp))
@@ -214,7 +253,10 @@ private fun PanelAction(ui: TrackerUi, a: TrackerActions) {
     when (ui.status) {
         TrackerStatus.ARMED -> FlowButton("Start", a.onStart, style = FlowButtonStyle.Tonal, height = 44.dp)
         TrackerStatus.COUNTING -> FlowButton("Stop", a.onStop, style = FlowButtonStyle.Tonal, height = 44.dp, color = Flow.colors.warning)
-        TrackerStatus.STOPPED -> FlowButton("Redo", a.onRestart, style = FlowButtonStyle.Tonal, height = 44.dp)
+        TrackerStatus.STOPPED -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowButton("Correct", a.onCorrect, style = FlowButtonStyle.Tonal, height = 44.dp, color = Flow.colors.accent)
+            FlowButton("Redo", a.onRestart, style = FlowButtonStyle.Tonal, height = 44.dp)
+        }
         TrackerStatus.NEEDS_PERMISSION -> FlowButton("Allow", a.onAllowBluetooth, style = FlowButtonStyle.Tonal, height = 44.dp, color = Flow.colors.warning)
         TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR -> FlowButton("Retry", a.onRetry, style = FlowButtonStyle.Tonal, height = 44.dp)
         else -> Unit

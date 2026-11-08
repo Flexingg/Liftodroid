@@ -52,6 +52,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -214,6 +215,7 @@ fun ActiveSetFlowCard(
                         is SetFlowState.Logging -> LoggingContent(
                             s.target, s.draft, profile, shared, onEvent, s.adding, editing = s.editing,
                             record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
+                            tracker = tracker,
                         )
                         is SetFlowState.Holding -> HoldingContent(s, onEvent)
                         is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
@@ -398,13 +400,51 @@ private fun ReadyContent(
 private fun LoggingContent(
     t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit,
     adding: AddKind? = null, record: Boolean = false, editing: Boolean = false,
+    tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
 ) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
+
     when (adding) {
         AddKind.SET -> Text("Extra set: saved to Liftosaur like any other", style = Flow.type.caption, color = c.textSecondary)
         AddKind.WARMUP -> Text("Extra warm-up: kept in this workout's notes, not counted as a work set", style = Flow.type.caption, color = c.warning)
         null -> if (editing) Text("Editing a logged set: saving updates it", style = Flow.type.caption, color = c.accent)
+    }
+
+    val trackerUi = tracker?.value
+    val detectedReps = trackerUi?.takeIf { it.reps > 0 }?.reps ?: t.completed?.reps
+    val isTrackingCorrection = trackerUi != null && trackerUi.reps > 0 && trackerUi.status == app.liftodroid.sensor.hub.TrackerStatus.STOPPED
+    val isCorrectingModel = editing || isTrackingCorrection
+
+    if (isCorrectingModel) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(FlowRadius.sm),
+            color = c.accent.copy(alpha = 0.12f),
+            modifier = Modifier.fillMaxWidth().padding(top = FlowSpace.s8)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(FlowSpace.s8))
+                Column {
+                    Text(
+                        "Correcting AI Motion Model",
+                        style = Flow.type.label,
+                        color = c.accent
+                    )
+                    Text(
+                        if (detectedReps != null && detectedReps != d.reps)
+                            "Detected $detectedReps reps · Saving ${d.reps} reps trains detection sensitivity for ${t.exerciseName}"
+                        else
+                            "Actual reps entered here will calibrate the movement template for ${t.exerciseName}",
+                        style = Flow.type.caption,
+                        color = c.textSecondary
+                    )
+                }
+            }
+        }
     }
     Spacer(Modifier.height(FlowSpace.s16))
 
@@ -457,7 +497,15 @@ private fun LoggingContent(
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
         FlowIconButton(Icons.Rounded.Close, "Cancel", onClick = { onEvent(SetFlowEvent.CancelLogging) }, size = FlowTargets.primary)
         FlowButton(
-            when { editing -> "Update set"; adding == AddKind.WARMUP -> "Save warm-up"; else -> "Save set" }, { onEvent(SetFlowEvent.Save) }, Modifier.weight(1f), icon = Icons.Rounded.Check,
+            when {
+                editing -> "Update set"
+                isTrackingCorrection -> "Save & Train Model"
+                adding == AddKind.WARMUP -> "Save warm-up"
+                else -> "Save set"
+            },
+            { onEvent(SetFlowEvent.Save) },
+            Modifier.weight(1f),
+            icon = if (isTrackingCorrection) Icons.Rounded.AutoFixHigh else Icons.Rounded.Check,
             enabled = !(t.logRpe && d.rpe == null),
         )
     }

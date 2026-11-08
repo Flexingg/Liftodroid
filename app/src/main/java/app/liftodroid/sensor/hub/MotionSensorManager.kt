@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -38,6 +40,8 @@ import java.io.IOException
 class MotionSensorManager(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val settings: app.liftodroid.data.local.SettingsStore? = null,
+    private val toastMessage: MutableStateFlow<String?>? = null,
 ) {
     companion object {
         private const val TAG = "MotionSensorManager"
@@ -53,6 +57,11 @@ class MotionSensorManager(
     // Limb/body locations assigned to sensors
     val airpodsLocation = MutableStateFlow(BodyLocation.EARS)
     val phoneLocation = MutableStateFlow(BodyLocation.WRIST)
+    val garminLocation = MutableStateFlow(BodyLocation.WRIST)
+
+    // Active sensor source and per-exercise user preferences
+    val activeSensorSource = MutableStateFlow(SensorSourceType.AIRPODS)
+    val userExerciseSensorMap = MutableStateFlow<Map<String, SensorSourceType>>(emptyMap())
 
     // Telemetry diagnostics
     val airpodsDiagnostics = MutableStateFlow("Ready")
@@ -60,6 +69,23 @@ class MotionSensorManager(
 
     val garminDriver = app.liftodroid.sensor.garmin.GarminBleDriver(context, scope)
     val liveHeartRate: StateFlow<app.liftodroid.sensor.garmin.GarminMetrics.HeartRate?> = garminDriver.heartRate
+
+    init {
+        if (settings != null) {
+            scope.launch {
+                settings.prefs.collect { prefs ->
+                    airpodsLocation.value = BodyLocation.fromId(prefs.airpodsLocation)
+                    phoneLocation.value = BodyLocation.fromId(prefs.phoneLocation)
+                    if (!prefs.garminDeviceAddress.isNullOrBlank() &&
+                        garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected
+                    ) {
+                        Log.i(TAG, "Auto-connecting to saved Garmin watch ${prefs.garminDeviceAddress}...")
+                        garminDriver.connectAddress(prefs.garminDeviceAddress)
+                    }
+                }
+            }
+        }
+    }
 
     // Exercise-to-sensor routing rules
     val exerciseRules = MutableStateFlow(ExerciseSensorRule.DEFAULT_RULES)
@@ -136,88 +162,67 @@ class MotionSensorManager(
     }
 
     /**
-     * Returns a live diagnostic stream from the selected sensor source for real-time testing.
+     * Streams live normalized motion telemetry from connected Garmin watch on wrist.
      */
-    fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> = flow {
-        when (sourceType) {
-            SensorSourceType.AIRPODS -> {
-                airpodsDiagnostics.value = "Searching for paired AirPods..."
-                airpodsPacketCount.value = 0
-                val target = findConnectedAirPods()
-                    ?: throw IOException("No connected AirPods found. Please ensure your AirPods are paired and connected in Bluetooth settings.")
-                airpodsDiagnostics.value = "Connecting to ${runCatching { target.name }.getOrNull() ?: "AirPods"}..."
-                val driver = AirPodsAacpDriver(target) { pkts, bytes, status ->
-                    airpodsPacketCount.value = pkts
-                    airpodsDiagnostics.value = status
+    fun streamGarminLive(): Flow<HeadMotionSample> = flow {
+        val state = garminDriver.connectionState.value
+        if (state !is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+            throw IOException("Garmin watch is not connected. Connect via Sensor Diagnostics.")
+        }
+        var gravX = 0f
+        var gravY = 0f
+        var gravZ = 1f
+        var initialized = false
+        val alpha = 0.90f // Low-pass filter coefficient for gravity tracking
+
+        emitAll(
+            garminDriver.accelSamples.map { sample ->
+                val ax = sample.xG
+                val ay = sample.yG
+                val az = sample.zG
+
+                if (!initialized) {
+                    gravX = ax
+                    gravY = ay
+                    gravZ = az
+                    initialized = true
+                } else {
+                    gravX = alpha * gravX + (1f - alpha) * ax
+                    gravY = alpha * gravY + (1f - alpha) * ay
+                    gravZ = alpha * gravZ + (1f - alpha) * az
                 }
-                emitAll(driver.startMotionStream())
-            }
-            SensorSourceType.PHONE_IMU -> {
-                emitAll(PhoneInternalSensorDriver(context).startMotionStream())
-            }
-            SensorSourceType.BLUETOOTH_LE -> {
-                val state = garminDriver.connectionState.value
-                if (state !is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
-                    throw IOException("Garmin watch is not connected. Please connect your Garmin watch in Sensor Diagnostics.")
-                }
-                var gravX = 0f
-                var gravY = 0f
-                var gravZ = 1f
-                var initialized = false
-                val alpha = 0.90f // Low-pass filter coefficient for gravity tracking
 
-                emitAll(
-                    garminDriver.accelSamples.map { sample ->
-                        val ax = sample.xG
-                        val ay = sample.yG
-                        val az = sample.zG
+                // Pitch and roll relative to estimated gravity
+                val pitch = Math.toDegrees(kotlin.math.atan2(ay.toDouble(), kotlin.math.sqrt((ax * ax + az * az).toDouble()))).toFloat()
+                val roll = Math.toDegrees(kotlin.math.atan2(ax.toDouble(), az.toDouble())).toFloat()
 
-                        if (!initialized) {
-                            gravX = ax
-                            gravY = ay
-                            gravZ = az
-                            initialized = true
-                        } else {
-                            gravX = alpha * gravX + (1f - alpha) * ax
-                            gravY = alpha * gravY + (1f - alpha) * ay
-                            gravZ = alpha * gravZ + (1f - alpha) * az
-                        }
+                // Gravity unit vector
+                val gravMag = kotlin.math.sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
+                val gxUnit = if (gravMag > 0.001f) gravX / gravMag else 0f
+                val gyUnit = if (gravMag > 0.001f) gravY / gravMag else 0f
+                val gzUnit = if (gravMag > 0.001f) gravZ / gravMag else 1f
 
-                        // Pitch and roll relative to estimated gravity
-                        val pitch = Math.toDegrees(kotlin.math.atan2(ay.toDouble(), kotlin.math.sqrt((ax * ax + az * az).toDouble()))).toFloat()
-                        val roll = Math.toDegrees(kotlin.math.atan2(ax.toDouble(), az.toDouble())).toFloat()
+                // Projection of acceleration along gravity vector, minus 1g of static Earth gravity
+                val dynamicVertAccel = (ax * gxUnit + ay * gyUnit + az * gzUnit) - 1.0f
 
-                        // Gravity unit vector
-                        val gravMag = kotlin.math.sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
-                        val gxUnit = if (gravMag > 0.001f) gravX / gravMag else 0f
-                        val gyUnit = if (gravMag > 0.001f) gravY / gravMag else 0f
-                        val gzUnit = if (gravMag > 0.001f) gravZ / gravMag else 1f
-
-                        // Projection of acceleration along gravity vector, minus 1g of static Earth gravity
-                        // Yields ~0.0g when stationary at any wrist angle, and real dynamic acceleration during movement
-                        val dynamicVertAccel = (ax * gxUnit + ay * gyUnit + az * gzUnit) - 1.0f
-
-                        HeadMotionSample(
-                            timestampMs = System.currentTimeMillis(),
-                            pitchDeg = pitch,
-                            yawDeg = 0f,
-                            rollDeg = roll,
-                            accelX = ax,
-                            accelY = ay,
-                            accelZ = az,
-                            verticalAccel = dynamicVertAccel
-                        )
-                    }
+                HeadMotionSample(
+                    timestampMs = System.currentTimeMillis(),
+                    pitchDeg = pitch,
+                    yawDeg = 0f,
+                    rollDeg = roll,
+                    accelX = ax,
+                    accelY = ay,
+                    accelZ = az,
+                    verticalAccel = dynamicVertAccel
                 )
             }
-        }
+        )
     }
 
     /**
-     * The motion stream for live workout tracking. Unlike [testMotionStream] it is meant to stay open for a whole
-     * workout and says clearly when there are simply no AirPods to connect to.
+     * Streams live motion telemetry from connected AirPods.
      */
-    fun openLiveStream(): Flow<HeadMotionSample> = flow {
+    fun streamAirPodsLive(): Flow<HeadMotionSample> = flow {
         val target = findConnectedAirPods()
             ?: throw NoAirPodsException("No AirPods found. Pair them in Bluetooth settings and put them in.")
         airpodsPacketCount.value = 0
@@ -229,14 +234,126 @@ class MotionSensorManager(
         emitAll(driver.startMotionStream())
     }
 
+    /**
+     * Returns a live diagnostic stream from the selected sensor source for real-time testing.
+     */
+    fun testMotionStream(sourceType: SensorSourceType): Flow<HeadMotionSample> = flow {
+        when (sourceType) {
+            SensorSourceType.AIRPODS -> emitAll(streamAirPodsLive())
+            SensorSourceType.PHONE_IMU -> emitAll(PhoneInternalSensorDriver(context).startMotionStream())
+            SensorSourceType.BLUETOOTH_LE -> emitAll(streamGarminLive())
+        }
+    }
+
+    /**
+     * Selects the optimal sensor source for [exerciseName] based on connected devices,
+     * exercise routing rules, and user preferences.
+     */
+    fun selectSensorForExercise(exerciseName: String): SensorSourceType {
+        val norm = exerciseName.lowercase().trim()
+        val userOverride = userExerciseSensorMap.value[norm]
+        val garminConnected = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+        val airpodsConnected = findConnectedAirPods() != null
+
+        if (userOverride != null) {
+            if (userOverride == SensorSourceType.BLUETOOTH_LE && garminConnected) return SensorSourceType.BLUETOOTH_LE
+            if (userOverride == SensorSourceType.AIRPODS && airpodsConnected) return SensorSourceType.AIRPODS
+            if (userOverride == SensorSourceType.PHONE_IMU) return SensorSourceType.PHONE_IMU
+        }
+
+        val allowed = ExerciseSensorRule.allowedLocationsFor(exerciseName, exerciseRules.value)
+        val garminAllowed = allowed.contains(garminLocation.value)
+        val airpodsAllowed = allowed.contains(airpodsLocation.value)
+
+        return when {
+            // Upper push, press, or arm isolation (wrist moves, head stays still) -> prefer Garmin Watch!
+            garminConnected && garminAllowed && !airpodsAllowed -> SensorSourceType.BLUETOOTH_LE
+            // Squats or leg movements (head moves vertically, wrist doesn't) -> prefer AirPods!
+            airpodsConnected && airpodsAllowed && !garminAllowed -> SensorSourceType.AIRPODS
+            // Both allowed (e.g. Deadlift, Pull-up) -> prefer Garmin if connected, else AirPods
+            garminConnected && garminAllowed -> SensorSourceType.BLUETOOTH_LE
+            airpodsConnected && airpodsAllowed -> SensorSourceType.AIRPODS
+            garminConnected -> SensorSourceType.BLUETOOTH_LE
+            airpodsConnected -> SensorSourceType.AIRPODS
+            else -> SensorSourceType.AIRPODS
+        }
+    }
+
+    /**
+     * Returns all sensor sources that are currently paired/connected and ready to stream.
+     */
+    fun availableSensors(): List<SensorSourceType> {
+        val list = mutableListOf<SensorSourceType>()
+        if (garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+            list.add(SensorSourceType.BLUETOOTH_LE)
+        }
+        if (findConnectedAirPods() != null) {
+            list.add(SensorSourceType.AIRPODS)
+        }
+        if (list.isEmpty()) {
+            list.add(SensorSourceType.AIRPODS)
+        }
+        return list
+    }
+
+    /**
+     * Updates active sensor selection when navigating to a new exercise.
+     */
+    fun onExerciseChanged(exerciseName: String?) {
+        if (exerciseName.isNullOrBlank()) return
+        activeExerciseName = exerciseName
+        val chosen = selectSensorForExercise(exerciseName)
+        activeSensorSource.value = chosen
+        Log.i(TAG, "Exercise changed to '$exerciseName': routing to $chosen")
+    }
+
+    /**
+     * Sets user preference for active sensor and applies to current exercise.
+     */
+    fun setActiveSensorForCurrent(source: SensorSourceType) {
+        activeSensorSource.value = source
+        if (activeExerciseName.isNotBlank()) {
+            userExerciseSensorMap.value = userExerciseSensorMap.value + (activeExerciseName.lowercase().trim() to source)
+        }
+        Log.i(TAG, "Manually switched active sensor to $source for '$activeExerciseName'")
+    }
+
+    /**
+     * The motion stream for live workout tracking. Automatically and dynamically routes to the active sensor
+     * (Garmin watch on wrist vs AirPods on head) based on the current exercise.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun openLiveStream(): Flow<HeadMotionSample> = activeSensorSource.flatMapLatest { source ->
+        Log.i(TAG, "Opening live motion stream from active sensor: $source")
+        when (source) {
+            SensorSourceType.BLUETOOTH_LE -> streamGarminLive()
+            SensorSourceType.PHONE_IMU -> PhoneInternalSensorDriver(context).startMotionStream()
+            SensorSourceType.AIRPODS -> streamAirPodsLive()
+        }
+    }
+
     /** What [SetTracker] sees of this manager: the live stream, the exercise routing rules and learned templates. */
     fun asSource(hasPermission: () -> Boolean): MotionSource = object : MotionSource {
         override fun stream() = openLiveStream()
-        override fun isLocationAllowed(exercise: String) = this@MotionSensorManager.isLocationAllowed(exercise, airpodsLocation.value)
+        override fun isLocationAllowed(exercise: String): Boolean {
+            val loc = when (activeSensorSource.value) {
+                SensorSourceType.BLUETOOTH_LE -> garminLocation.value
+                SensorSourceType.PHONE_IMU -> phoneLocation.value
+                SensorSourceType.AIRPODS -> airpodsLocation.value
+            }
+            return this@MotionSensorManager.isLocationAllowed(exercise, loc)
+        }
         override fun template(profileName: String) = personalTemplates[profileName]
         override fun saveTemplate(profileName: String, template: FloatArray) { personalTemplates[profileName] = template }
         override fun hasPermission() = hasPermission()
         override fun heartRate() = liveHeartRate.map { it?.bpm }
+        override fun onExerciseChanged(exercise: String?) = this@MotionSensorManager.onExerciseChanged(exercise)
+        override fun activeSensor(): SensorSourceType = activeSensorSource.value
+        override fun availableSensors(): List<SensorSourceType> = this@MotionSensorManager.availableSensors()
+        override fun setActiveSensor(source: SensorSourceType) = this@MotionSensorManager.setActiveSensorForCurrent(source)
+        override fun notifyCalibration(profileName: String, message: String) {
+            toastMessage?.value = "⚡ $profileName: $message"
+        }
     }
 
     /**

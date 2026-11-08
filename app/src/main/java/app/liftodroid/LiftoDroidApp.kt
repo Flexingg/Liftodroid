@@ -28,7 +28,13 @@ class AppContainer(context: Context) {
     val haptics = Haptics(context)
     val nfc = app.liftodroid.nfc.NfcManager(context)
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
-    val motion = app.liftodroid.sensor.hub.MotionSensorManager(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
+    val toastMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val motion = app.liftodroid.sensor.hub.MotionSensorManager(
+        context,
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+        settings = settings,
+        toastMessage = toastMessage,
+    )
     /** Live head-sensor tracking of the set on screen (gestures, rep count, velocity). Run by the workout service. */
     val tracker = app.liftodroid.sensor.hub.SetTracker(
         motion.asSource {
@@ -48,7 +54,6 @@ class AppContainer(context: Context) {
     /** Non-null while the user is arming an NFC tag to be written. */
     val pendingNfcWrite = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.nfc.NfcAction?>(null)
     val nfcWriteSuccess = kotlinx.coroutines.flow.MutableStateFlow(false)
-    val toastMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
 class LiftoDroidApp : Application() {

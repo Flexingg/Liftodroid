@@ -166,6 +166,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
     fun trackerRestart() = app.tracker.restart()
     fun trackerRetry() = app.tracker.retryNow()
     fun trackerAllowBluetooth() { app.bluetoothPermissionRequests.tryEmit(Unit) }
+    fun trackerToggleSensor() = app.tracker.toggleSensor()
 
     private data class TrackerContext(val setId: String?, val exercise: String?, val armed: Boolean)
 
@@ -293,6 +294,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             app.haptics.setLogged()
             phase.value = LocalPhase.Idle
             viewModelScope.launch { repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = null) }
+            app.tracker.afterLogged(d.reps) // Calibrate AI model from user correction
             return
         }
         val logged = LoggedSet(reps = d.reps, repsLeft = d.repsLeft, weight = d.weight, rpe = d.rpe, isAmrap = t.isAmrap)

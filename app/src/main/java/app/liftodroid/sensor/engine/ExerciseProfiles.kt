@@ -64,8 +64,30 @@ data class ExerciseProfile(
             dynamicThreshold = 0.65f,
         )
 
+        val PRESS = ExerciseProfile(
+            name = "Overhead / Shoulder Press",
+            exercisePattern = listOf("press", "ohp", "overhead", "shoulder press", "push press", "bench", "incline"),
+            primaryAxis = PrimaryAxis.VERTICAL_ACCELERATION,
+            minRepDurationMs = 750L,
+            maxRepDurationMs = 5000L,
+            minPeakProminence = 0.22f,
+            maxYawVariance = 30f,
+            dynamicThreshold = 0.60f,
+        )
+
+        val ARM_ISOLATION = ExerciseProfile(
+            name = "Arm Isolation",
+            exercisePattern = listOf("curl", "tricep", "extension", "lateral raise", "pushdown"),
+            primaryAxis = PrimaryAxis.VERTICAL_ACCELERATION,
+            minRepDurationMs = 700L,
+            maxRepDurationMs = 4500L,
+            minPeakProminence = 0.20f,
+            maxYawVariance = 30f,
+            dynamicThreshold = 0.60f,
+        )
+
         val GENERIC_HEAD = ExerciseProfile(
-            name = "Generic Head Tracked",
+            name = "Generic Motion Tracked",
             exercisePattern = emptyList(),
             primaryAxis = PrimaryAxis.VERTICAL_ACCELERATION,
             minRepDurationMs = 800L,
@@ -78,6 +100,8 @@ data class ExerciseProfile(
         fun forExercise(exerciseName: String): ExerciseProfile {
             val lower = exerciseName.lowercase()
             return when {
+                PRESS.exercisePattern.any { lower.contains(it) } -> PRESS.copy()
+                ARM_ISOLATION.exercisePattern.any { lower.contains(it) } -> ARM_ISOLATION.copy()
                 SQUAT.exercisePattern.any { lower.contains(it) } -> SQUAT.copy()
                 HINGE.exercisePattern.any { lower.contains(it) } -> HINGE.copy()
                 PULL_UP.exercisePattern.any { lower.contains(it) } -> PULL_UP.copy()

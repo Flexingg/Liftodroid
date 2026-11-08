@@ -106,4 +106,35 @@ class SensorPlacementTest {
         // Now Wrist is allowed for Squat
         assertTrue(manager.isLocationAllowed("Squat", BodyLocation.WRIST))
     }
+
+    @Test
+    fun testGarminWatchShoulderPressSelectionAndLocationAllowed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val toast = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+        val manager = MotionSensorManager(context, scope, toastMessage = toast)
+
+        // Simulate Garmin connected
+        val garminDriver = manager.garminDriver
+        val connField = garminDriver.javaClass.getDeclaredField("_connectionState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = connField.get(garminDriver) as kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.sensor.garmin.GarminConnectionState>
+        stateFlow.value = app.liftodroid.sensor.garmin.GarminConnectionState.Connected("Venu 2", "AA:BB:CC:DD:EE:FF")
+
+        // When user navigates to Shoulder Press, Garmin should be auto-selected because WRIST is allowed for presses
+        val sensor = manager.selectSensorForExercise("Shoulder Press")
+        assertEquals(SensorSourceType.BLUETOOTH_LE, sensor)
+
+        manager.onExerciseChanged("Shoulder Press")
+        assertEquals(SensorSourceType.BLUETOOTH_LE, manager.activeSensorSource.value)
+
+        val source = manager.asSource { true }
+        // Location check through MotionSource should evaluate active sensor (Garmin = WRIST), which is allowed for Shoulder Press!
+        assertTrue("Shoulder Press must be allowed on Garmin wrist", source.isLocationAllowed("Shoulder Press"))
+        assertEquals(SensorSourceType.BLUETOOTH_LE, source.activeSensor())
+
+        // Test calibration notification feedback
+        source.notifyCalibration("Shoulder Press", "Lowered threshold to 0.58 to capture grinder reps")
+        assertEquals("⚡ Shoulder Press: Lowered threshold to 0.58 to capture grinder reps", toast.value)
+    }
 }

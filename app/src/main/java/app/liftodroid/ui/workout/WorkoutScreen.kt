@@ -119,7 +119,15 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     WorkoutContent(
         ui,
         WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet,
-            app.liftodroid.ui.sensor.TrackerActions(vm::trackerStart, vm::trackerStop, vm::trackerRestart, vm::trackerRetry, vm::trackerAllowBluetooth),
+            app.liftodroid.ui.sensor.TrackerActions(
+                onStart = vm::trackerStart,
+                onStop = vm::trackerStop,
+                onRestart = vm::trackerRestart,
+                onRetry = vm::trackerRetry,
+                onAllowBluetooth = vm::trackerAllowBluetooth,
+                onCorrect = { vm.onEvent(SetFlowEvent.OpenLogging) },
+                onToggleSensor = vm::trackerToggleSensor,
+            ),
         ),
         bottomInset,
         tracker = tracker,
