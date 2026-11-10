@@ -1,6 +1,10 @@
 package app.liftodroid.sensor
 
+import app.liftodroid.sensor.engine.ExerciseMotionModel
 import app.liftodroid.sensor.engine.GestureStrength
+import app.liftodroid.sensor.engine.LearnStage
+import app.liftodroid.sensor.engine.MotionAxis
+import app.liftodroid.sensor.engine.RepSensitivity
 import app.liftodroid.sensor.engine.HeadGesture
 import app.liftodroid.sensor.hub.MotionSource
 import app.liftodroid.sensor.hub.NoAirPodsException
@@ -8,6 +12,7 @@ import app.liftodroid.sensor.hub.SetTracker
 import app.liftodroid.sensor.hub.TrackerConfig
 import app.liftodroid.sensor.hub.TrackerStatus
 import app.liftodroid.sensor.model.HeadMotionSample
+import app.liftodroid.sensor.model.SensorSourceType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -27,18 +32,14 @@ private class FakeSource(
     var stream: () -> Flow<HeadMotionSample> = { flow { } },
     val benchBlocked: Boolean = true,
 ) : MotionSource {
-    val templates = mutableMapOf<String, FloatArray>()
-    val learnedDominance = mutableMapOf<String, app.liftodroid.sensor.model.SensorSourceType>()
+    val models = mutableMapOf<String, ExerciseMotionModel>()
+    val notes = mutableListOf<String>()
     override fun stream() = stream.invoke()
     override fun isLocationAllowed(exercise: String) = !(benchBlocked && exercise.contains("Bench", ignoreCase = true))
-    override fun template(profileName: String) = templates[profileName]
-    override fun saveTemplate(profileName: String, template: FloatArray) { templates[profileName] = template }
     override fun hasPermission() = permission
-    override fun saveLearnedDominantSensor(exercise: String, dominant: app.liftodroid.sensor.model.SensorSourceType) {
-        learnedDominance[exercise.lowercase().trim()] = dominant
-    }
-    override fun getLearnedDominantSensor(exercise: String): app.liftodroid.sensor.model.SensorSourceType? =
-        learnedDominance[exercise.lowercase().trim()]
+    override fun model(exercise: String) = models[ExerciseMotionModel.key(exercise)]
+    override fun saveModel(model: ExerciseMotionModel) { models[ExerciseMotionModel.key(model.name)] = model }
+    override fun notifyCalibration(exercise: String, message: String) { notes += message }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -297,25 +298,140 @@ class SetTrackerTest {
         assertTrue("Garmin trace populated", ui.garminTrace.isNotEmpty())
     }
 
-    @Test fun `learning dominant sensor saves to knowledge store after completed set`() {
-        config(); arm("Overhead Press")
-        feed { still(1000); nod(15f); still(1200) }
+    // ------------------------------------------------------------------------------------------ two sensors
+
+    private val head = SensorSourceType.AIRPODS
+    private val wrist = SensorSourceType.BLUETOOTH_LE
+
+    /** Feeds the head and the wrist at once, sample by sample in time order. */
+    private fun feedBoth(headScript: Signal.() -> Unit, wristScript: Signal.() -> Unit) {
+        val h = Signal(next).apply(headScript)
+        val w = Signal(next + 10, source = wrist).apply(wristScript)
+        (h.samples + w.samples).sortedBy { it.timestampMs }.forEach(tracker::ingest)
+        next = maxOf(h.t, w.t)
+    }
+
+    @Test fun `a press is counted on the wrist while the head stays still`() {
+        source.models.clear()
+        val src = FakeSource(benchBlocked = false)
+        val tr = SetTracker(src, clock = { 0L })
+        tr.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE))
+        tr.setContext("s1", "Overhead Press", armed = true)
+        val h = Signal(1000).apply { still(1000); nod(15f); still(12_000) }
+        val w = Signal(1010, source = wrist).apply { still(3000); repeat(5) { upFirstRep() } }
+        (h.samples + w.samples).sortedBy { it.timestampMs }.forEach(tr::ingest)
+        val ui = tr.ui.value
+        assertEquals(TrackerStatus.COUNTING, ui.status)
+        assertEquals(5, ui.reps)
+        assertEquals(wrist, ui.dominantSensor)
+        assertEquals(5, ui.wristReps)
+        assertEquals(0, ui.headReps)
+        assertTrue("both sensors show as sending", ui.airpodsActive && ui.garminActive)
+        assertTrue("the working wrist reads as moving more than the still head", ui.wristLevel >= ui.headLevel)
+    }
+
+    @Test fun `with no idea about a lift, counting moves to the sensor that is plainly doing it`() {
+        config(); arm("Mystery Lift")
+        feed { still(1000); nod(15f); still(800) }
         assertEquals(TrackerStatus.COUNTING, status)
+        assertEquals("starts on the head: it's the first guess", head, tracker.ui.value.dominantSensor)
+        feedBoth({ still(12_000) }, { still(800); repeat(4) { upFirstRep() } })
+        assertEquals(wrist, tracker.ui.value.dominantSensor)
+        assertEquals(4, reps)
+    }
 
-        // Feed strong wrist motion (Garmin) and near stillness for head (AirPods)
-        var t = next
-        repeat(20) {
-            tracker.ingest(HeadMotionSample(t, pitchDeg = 0f, yawDeg = 0f, verticalAccel = 0.02f, source = app.liftodroid.sensor.model.SensorSourceType.AIRPODS))
-            tracker.ingest(HeadMotionSample(t + 10, pitchDeg = 15f, yawDeg = 0f, verticalAccel = 2.4f, source = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE))
-            t += 40
-        }
-        next = t
+    @Test fun `tapping the other sensor hands it the count and remembers that for the lift`() {
+        config(); arm("Mystery Lift")
+        feed { still(1000); nod(15f); still(800) }
+        feedBoth({ repeat(4) { squatRep() } }, { still(600); repeat(2) { upFirstRep() }; still(6000) })
+        assertEquals(head, tracker.ui.value.dominantSensor)
+        assertEquals(4, reps)
 
+        tracker.toggleSensor()
+        assertEquals(wrist, tracker.ui.value.dominantSensor)
+        assertEquals("recounted from the wrist's own recording of the same set", 2, reps)
+        assertEquals(wrist, source.models["mystery lift"]?.pinned)
+        assertTrue(tracker.ui.value.learning.pinned)
+
+        tracker.pinSensor(null)
+        assertNull(source.models["mystery lift"]?.pinned)
+    }
+
+    // ------------------------------------------------------------------------------------------ learning
+
+    @Test fun `logging a set teaches the counter and saves what it learned`() {
+        config(); arm()
+        feed { still(800); nod(15f); still(1200); repeat(5) { squatRep() }; still(500); shake(22f, 1f); still(900) }
+        assertEquals(5, reps)
         tracker.afterLogged(5)
-        assertEquals(
-            "Wrist is learned as dominant for overhead press",
-            app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE,
-            source.learnedDominance["overhead press"]
-        )
+
+        val m = source.models.getValue("squat")
+        assertEquals(1, m.totalSets)
+        assertEquals(head, m.activeChannel?.source)
+        assertEquals(MotionAxis.VERTICAL, m.activeChannel?.axis)
+        assertTrue(m.channels.getValue(m.active!!).amp > 0f)
+        assertEquals(listOf(5 to 5), m.history.map { it.detected to it.confirmed })
+        assertEquals("Counted all 5. First set learned.", source.notes.single())
+
+        // The next set of the same lift shows what was learned.
+        arm(setId = "s2")
+        val l = tracker.ui.value.learning
+        assertEquals(1, l.sets)
+        assertEquals(LearnStage.LEARNING, l.stage)
+        assertEquals("head up/down", l.channel)
+        assertEquals("Counted all 5. First set learned.", l.note)
+    }
+
+    @Test fun `a corrected count is learned from, and the same movement then counts right`() {
+        // An odd lift the counter has down as "down first" but which really starts by going up.
+        val set: Signal.() -> Unit = { still(800); nod(15f); still(1200); repeat(5) { upFirstRep() }; still(500); shake(22f, 1f); still(900) }
+        config(); arm("Goblet Thing")
+        feed(block = set)
+        val first = reps
+        assertEquals("starts one short", 4, first)
+        tracker.afterLogged(5)
+        assertTrue(source.notes.last(), source.notes.last().startsWith("Counted 4, you did 5"))
+
+        arm("Goblet Thing", setId = "s2")
+        feed(block = set)
+        assertEquals("the second set is counted right", 5, reps)
+        tracker.afterLogged(5)
+        assertEquals(listOf(4 to 5, 5 to 5), source.models.getValue("goblet thing").history.map { it.detected to it.confirmed })
+    }
+
+    @Test fun `logging a set that was never tracked teaches nothing`() {
+        config(); arm()
+        feed { still(2000) }
+        tracker.afterLogged(8)
+        assertTrue(source.models.isEmpty())
+        assertTrue(source.notes.isEmpty())
+    }
+
+    @Test fun `with learning switched off the counter keeps what it knows and adds nothing`() {
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, learn = false)); arm()
+        feed { still(800); nod(15f); still(1200); repeat(3) { squatRep() } }
+        tracker.afterLogged(3)
+        assertTrue(source.models.isEmpty())
+    }
+
+    @Test fun `rep sensitivity changes what counts, even for a set already on screen`() {
+        config(); arm()
+        feed { still(800); nod(15f); still(1200); repeat(4) { squatRep() }; squatRep(speed = 0.27f) }
+        tracker.stopCounting()
+        val normal = reps
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, repSensitivity = RepSensitivity.STRICT))
+        assertEquals(4, reps)
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, repSensitivity = RepSensitivity.LENIENT))
+        assertEquals(5, reps)
+        assertTrue(normal in 4..5)
+    }
+
+    @Test fun `each rep carries its size and the set its rhythm`() {
+        config(); arm()
+        feed { still(800); nod(15f); still(1200); repeat(4) { squatRep() } }
+        val ui = tracker.ui.value
+        assertEquals(4, ui.marks.size)
+        assertTrue("sizes near typical: ${ui.marks.map { it.sizePct }}", ui.marks.drop(1).all { it.sizePct in 80..125 })
+        assertTrue("a rep every ~2.6 s: ${ui.tempoMs}", ui.tempoMs in 2200L..3000L)
     }
 }

@@ -90,6 +90,89 @@ class NewScreensShotsTest {
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/workout-slim.png")
     }
 
+    private fun trainedModels(): List<app.liftodroid.sensor.engine.ExerciseMotionModel> {
+        val head = app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+        val wrist = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+        fun id(s: app.liftodroid.sensor.model.SensorSourceType, a: app.liftodroid.sensor.engine.MotionAxis) = app.liftodroid.sensor.engine.ChannelId(s, a)
+        val V = app.liftodroid.sensor.engine.MotionAxis.VERTICAL
+        val P = app.liftodroid.sensor.engine.MotionAxis.PITCH
+        val R = app.liftodroid.sensor.engine.MotionAxis.ROLL
+        fun cm(amp: Float, period: Float, dir: Int, score: Float, sets: Int, frac: Float = 0.45f) =
+            app.liftodroid.sensor.engine.ChannelModel(amp, period, dir, frac, score, sets)
+        fun hist(key: String, vararg pairs: Pair<Int, Int>) = pairs.mapIndexed { i, (d, c) -> app.liftodroid.sensor.engine.SetOutcome(1_000L * i, d, c, key) }
+        return listOf(
+            app.liftodroid.sensor.engine.ExerciseMotionModel(
+                "Squat",
+                channels = mapOf(
+                    id(head, P).key to cm(27f, 3100f, 0, 0.93f, 14),
+                    id(wrist, V).key to cm(1.32f, 3100f, -1, 0.88f, 9),
+                    id(head, V).key to cm(1.05f, 3000f, -1, 0.41f, 11, frac = 0.55f),
+                    id(wrist, R).key to cm(0f, 0f, 0, 0.0f, 0),
+                ),
+                active = id(head, P).key,
+                history = hist(id(head, P).key, 5 to 5, 4 to 5, 5 to 5, 5 to 5, 6 to 5, 5 to 5, 5 to 5, 5 to 5, 5 to 5, 5 to 5, 3 to 3, 5 to 5, 5 to 5, 5 to 5),
+                totalSets = 14,
+            ),
+            app.liftodroid.sensor.engine.ExerciseMotionModel(
+                "Bench Press",
+                channels = mapOf(id(wrist, V).key to cm(0.96f, 2600f, -1, 0.74f, 6), id(head, V).key to cm(0f, 0f, -1, 0f, 0)),
+                active = id(wrist, V).key, pinnedSource = wrist.id,
+                history = hist(id(wrist, V).key, 6 to 8, 8 to 8, 8 to 8, 7 to 8, 8 to 8, 8 to 8),
+                totalSets = 6,
+            ),
+            app.liftodroid.sensor.engine.ExerciseMotionModel(
+                "Bicep Curl",
+                channels = mapOf(id(wrist, V).key to cm(0.8f, 2200f, 1, 0.2f, 1)),
+                active = id(wrist, V).key,
+                history = hist(id(wrist, V).key, 0 to 10),
+                totalSets = 1,
+            ),
+        )
+    }
+
+    @Test fun trainingData() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                app.liftodroid.ui.sensor.TrainingDataContent(trainedModels(), { _, _ -> }, {}, {}, {})
+            }
+        }
+        compose.onNodeWithText("Squat").assertExists()
+        compose.onNodeWithText("Counts on head tilt").assertExists()
+        compose.onNodeWithText("Counts on wrist up/down (your choice)").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/training-data.png")
+        compose.onNodeWithText("Squat").performClick()
+        compose.onNodeWithText("Sensor for this lift").assertExists()
+        compose.onNodeWithText("Head tilt · counting").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/training-data-open.png")
+    }
+
+    @Test fun trainingDataEmpty() {
+        compose.setContent { FlowTheme(dark = false, reduceTransparency = true) { app.liftodroid.ui.sensor.TrainingDataContent(emptyList(), { _, _ -> }, {}, {}, {}) } }
+        compose.onNodeWithText("Nothing learned yet").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/training-data-empty.png")
+    }
+
+    @Test fun trainingSummaryLine() {
+        org.junit.Assert.assertEquals("3 lifts · 21 sets learned", app.liftodroid.ui.sensor.trainingSummary(trainedModels()))
+        org.junit.Assert.assertEquals("Nothing learned yet. Log a tracked set and it starts.", app.liftodroid.ui.sensor.trainingSummary(emptyList()))
+    }
+
+    @Test fun motionSettings() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(
+                    true, false, UnitPref.LB, {}, {}, {}, {}, 80.dp,
+                    headphone = app.liftodroid.session.HeadphonePrefs(airpodsMotionTracking = true),
+                    trainingSummary = "3 lifts · 21 sets learned",
+                )
+            }
+        }
+        compose.onNodeWithText("Rep sensitivity").performScrollTo()
+        compose.onNodeWithText("Learn from the sets I log").assertExists()
+        compose.onNodeWithText("3 lifts · 21 sets learned").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-motion.png")
+    }
+
     @Test fun settings() {
         compose.setContent { FlowTheme(dark = true, reduceTransparency = true) { SettingsContent(true, false, UnitPref.LB, {}, {}, {}, {}, 80.dp) } }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings.png")

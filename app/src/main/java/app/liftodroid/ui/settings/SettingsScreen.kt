@@ -23,6 +23,8 @@ import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
 import app.liftodroid.ui.sensor.HeadGestureStudioScreen
 import app.liftodroid.ui.sensor.SensorTestScreen
+import app.liftodroid.ui.sensor.TrainingDataScreen
+import app.liftodroid.ui.sensor.trainingSummary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -72,6 +74,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var gestureStudioOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var trainingDataOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val motionModels by app.motion.models.collectAsStateWithLifecycle()
 
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
@@ -96,7 +100,12 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onOpenNfc = { nfcOpen = true },
         onOpenSensorTest = { sensorTestOpen = true },
         onOpenGestureStudio = { gestureStudioOpen = true },
+        onOpenTrainingData = { trainingDataOpen = true },
+        trainingSummary = trainingSummary(motionModels.values),
     )
+    if (trainingDataOpen) {
+        TrainingDataScreen(app = app, onClose = { trainingDataOpen = false })
+    }
     if (gestureStudioOpen) {
         HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
     }
@@ -151,6 +160,8 @@ fun SettingsContent(
     onOpenNfc: () -> Unit = {},
     onOpenSensorTest: () -> Unit = {},
     onOpenGestureStudio: () -> Unit = {},
+    onOpenTrainingData: () -> Unit = {},
+    trainingSummary: String = "",
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -205,35 +216,21 @@ fun SettingsContent(
             }
         }
 
-        Section("Motion Sensors & Limb Tracking")
+        Section("Motion sensors & rep counting")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            SwitchRow("AirPods Motion Tracking", "Stream head tracking over Bluetooth L2CAP to count reps during sets.", headphone.airpodsMotionTracking) {
+            SwitchRow("Count reps with motion sensors", "AirPods on your head and a Garmin watch on your wrist count reps, time each one and take start and stop gestures.", headphone.airpodsMotionTracking) {
                 onHeadphone(headphone.copy(airpodsMotionTracking = it))
             }
-            SwitchRow("Auto-populate Reps", "Automatically populate set logging with counted reps.", headphone.autoPopulateDetectedReps) {
+            SwitchRow("Fill in counted reps", "Put the counted reps into the set when you log it. You can always correct them.", headphone.autoPopulateDetectedReps) {
                 onHeadphone(headphone.copy(autoPopulateDetectedReps = it))
             }
-            if (headphone.airpodsMotionTracking) GestureSettings(headphone, onHeadphone)
-            Row(
-                Modifier.fillMaxWidth().flowPressable(onClick = onOpenSensorTest).padding(FlowSpace.s16),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Sensor Testing & Limb Setup", style = Flow.type.bodyLg, color = c.textPrimary)
-                    Text("Test accelerometer live, assign body locations (ears, wrist, ankle), and configure exercise routing.", style = Flow.type.caption, color = c.textSecondary)
-                }
-                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+            if (headphone.airpodsMotionTracking) {
+                RepCountingSettings(headphone, onHeadphone)
+                GestureSettings(headphone, onHeadphone)
             }
-            Row(
-                Modifier.fillMaxWidth().flowPressable(onClick = onOpenGestureStudio).padding(FlowSpace.s16),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Custom Head Gestures Studio", style = Flow.type.bodyLg, color = c.textPrimary)
-                    Text("Record, calibrate & map custom head strokes to sets, weights, reps, and rest.", style = Flow.type.caption, color = c.textSecondary)
-                }
-                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
-            }
+            NavRow("Training data", trainingSummary.ifBlank { "What the counter has learned about each lift, and how accurate it has been." }, onOpenTrainingData)
+            NavRow("Sensors & live signal", "Connect your watch, see what each sensor sends, and try the rep counter.", onOpenSensorTest)
+            NavRow("Custom gestures", "Record your own head or wrist gestures and choose what they do.", onOpenGestureStudio)
         }
 
         Section("Headphone & AirPods Remote")
@@ -341,6 +338,42 @@ private fun RestLengthPicker(selected: Int, onSelect: (Int) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Text("%d:%02d".format(sec / 60, sec % 60), style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
         }
+    }
+}
+
+@Composable
+private fun NavRow(title: String, description: String, onClick: () -> Unit) {
+    val c = Flow.colors
+    Row(
+        Modifier.fillMaxWidth().flowPressable(onClick = onClick).padding(FlowSpace.s16),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Flow.type.bodyLg, color = c.textPrimary)
+            Text(description, style = Flow.type.caption, color = c.textSecondary)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
+    }
+}
+
+/** How big a movement must be to count, and whether the counter keeps learning from the sets you log. */
+@Composable
+private fun RepCountingSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> Unit) {
+    val c = Flow.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s12), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+        Text("Rep sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
+        Segmented(app.liftodroid.sensor.engine.RepSensitivity.entries.map { it to it.label }, h.repSensitivity) { onHeadphone(h.copy(repSensitivity = it)) }
+        Text(
+            when (h.repSensitivity) {
+                app.liftodroid.sensor.engine.RepSensitivity.STRICT -> "Only full-size reps count. Pick this if walking the bar out or re-gripping gets counted."
+                app.liftodroid.sensor.engine.RepSensitivity.NORMAL -> "A rep counts when it is about half the size of your usual rep on that lift."
+                app.liftodroid.sensor.engine.RepSensitivity.LENIENT -> "Shorter and slower reps count too. Pick this if grinders or partials get missed."
+            },
+            style = Flow.type.caption, color = c.textSecondary,
+        )
+    }
+    SwitchRow("Learn from the sets I log", "Each logged set teaches the counter which sensor to listen to on that lift and what your reps look like. Off: it keeps what it knows and stops adapting.", h.learnFromSets) {
+        onHeadphone(h.copy(learnFromSets = it))
     }
 }
 

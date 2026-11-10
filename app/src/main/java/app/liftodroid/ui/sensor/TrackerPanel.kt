@@ -32,8 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -48,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -69,6 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.liftodroid.sensor.engine.GestureStrength
 import app.liftodroid.sensor.engine.HeadGesture
+import app.liftodroid.sensor.engine.LearnStage
+import app.liftodroid.sensor.engine.MotionAxis
+import app.liftodroid.sensor.model.SensorSourceType
 import app.liftodroid.sensor.hub.RepMark
 import app.liftodroid.sensor.hub.TrackerStatus
 import app.liftodroid.sensor.hub.TrackerUi
@@ -77,7 +79,6 @@ import app.liftodroid.ui.components.FlowButtonStyle
 import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowColors
-import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.workout.rememberFrameClock
 import kotlin.math.abs
@@ -115,18 +116,18 @@ internal fun trackerHeadline(ui: TrackerUi): String = when (ui.status) {
     }
     TrackerStatus.COUNTING -> "COUNTING"
     TrackerStatus.STOPPED -> if (ui.reps == 1) "1 REP COUNTED" else "${ui.reps} REPS COUNTED"
-    TrackerStatus.STANDBY -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && !ui.airpodsActive) "GARMIN READY" else "AIRPODS READY"
-    TrackerStatus.CONNECTING -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && !ui.airpodsActive) "CONNECTING GARMIN…" else "CONNECTING…"
-    TrackerStatus.NO_AIRPODS -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "GARMIN NOT CONNECTED" else "NO AIRPODS FOUND"
+    TrackerStatus.STANDBY -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE && !ui.airpodsActive) "GARMIN READY" else "AIRPODS READY"
+    TrackerStatus.CONNECTING -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE && !ui.airpodsActive) "CONNECTING GARMIN…" else "CONNECTING…"
+    TrackerStatus.NO_AIRPODS -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE) "GARMIN NOT CONNECTED" else "NO AIRPODS FOUND"
     TrackerStatus.NEEDS_PERMISSION -> "ALLOW BLUETOOTH"
-    TrackerStatus.ERROR -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "GARMIN DISCONNECTED" else "AIRPODS DISCONNECTED"
+    TrackerStatus.ERROR -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE) "GARMIN DISCONNECTED" else "AIRPODS DISCONNECTED"
     TrackerStatus.UNSUPPORTED -> "NOT TRACKED HERE"
     TrackerStatus.OFF -> ""
 }
 
 /** The small line under it. */
 internal fun trackerSubline(ui: TrackerUi): String = when (ui.status) {
-    TrackerStatus.ARMED -> if (ui.garminActive && ui.airpodsActive) "Sensors ready · or tap Start" else if (ui.garminActive) "Garmin watch is on the line · or tap Start" else "AirPods are on the line · or tap Start"
+    TrackerStatus.ARMED -> if (ui.garminActive && ui.airpodsActive) "Head and wrist sensors ready · or tap Start" else if (ui.garminActive) "Garmin watch is on the line · or tap Start" else "AirPods are on the line · or tap Start"
     TrackerStatus.COUNTING -> {
         val customStop = ui.config.customStopGestureName
         if (!customStop.isNullOrBlank()) {
@@ -140,11 +141,11 @@ internal fun trackerSubline(ui: TrackerUi): String = when (ui.status) {
         if (!customStop.isNullOrBlank() && ui.config.logOnStopWhenStopped) {
             "Tap Done to log · or $customStop again to log"
         } else {
-            "Tap Done to log · or tap Correct to train model"
+            "Tap Done to log · wrong count? Correct it and the counter learns"
         }
     }
-    TrackerStatus.STANDBY -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Counts ${ui.exercise ?: "your next set"} from wrist" else "Counts your next set"
-    TrackerStatus.CONNECTING -> if (ui.activeSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) "Reaching your Garmin watch…" else "Reaching your AirPods…"
+    TrackerStatus.STANDBY -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE) "Counts ${ui.exercise ?: "your next set"} from wrist" else "Counts your next set"
+    TrackerStatus.CONNECTING -> if (ui.activeSensor == SensorSourceType.BLUETOOTH_LE) "Reaching your Garmin watch…" else "Reaching your AirPods…"
     TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR, TrackerStatus.UNSUPPORTED -> ui.message.orEmpty()
     TrackerStatus.NEEDS_PERMISSION -> "Needed to read motion sensors"
     TrackerStatus.OFF -> ""
@@ -180,10 +181,14 @@ internal fun statusColor(s: TrackerStatus, lossPct: Float? = null): Color {
 
 // ----------------------------------------------------------------------------------------------- panel
 
+/** The wrist sensor's colour everywhere it appears; the head sensor takes the panel's own tint. */
+internal val WristColor = Color(0xFF00C2DD)
+
 /**
- * The live set tracker, shown on the set card while you're about to lift or lifting: whether the AirPods are
+ * The live set tracker, shown on the set card while you're about to lift or lifting: whether the sensors are
  * connected, whether you still need to start the set (and with what gesture) or it's already counting, the rep
- * count, and the live speed graph. [state] is read only inside, so the card around it doesn't redraw per sample.
+ * count, each sensor's live signal, and what the counter has learned about this lift. [state] is read only inside,
+ * so the card around it doesn't redraw per sample.
  */
 @Composable
 fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Modifier = Modifier) {
@@ -193,6 +198,7 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
     val tint = statusColor(ui.status, ui.lossPct)
     val tintAnimated by androidx.compose.animation.animateColorAsState(tint, Flow.motion.gentle(), label = "trackerTint")
     val showGraph = ui.status == TrackerStatus.ARMED || ui.status == TrackerStatus.COUNTING || ui.status == TrackerStatus.STOPPED
+    val twoLanes = ui.airpodsActive && ui.garminActive || (ui.status == TrackerStatus.STOPPED && ui.trace.isNotEmpty() && ui.garminTrace.isNotEmpty())
 
     Column(
         modifier
@@ -202,55 +208,27 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
             .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s12)
             .semantics(mergeDescendants = false) {
                 liveRegion = LiveRegionMode.Polite
-                contentDescription = "AirPods tracking: " + trackerHeadline(ui).lowercase() + ". " + trackerSubline(ui)
+                contentDescription = "Rep tracking: " + trackerHeadline(ui).lowercase() + ". " + trackerSubline(ui)
             },
     ) {
-        if (ui.status == TrackerStatus.STOPPED) {
-            // Un-cramped stopped layout: Headline, subline & dominance on top row, action buttons on dedicated row
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(ui.status, tintAnimated, ui.reps)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(trackerHeadline(ui), style = Flow.type.headline, color = tintAnimated, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ui.heartRate != null && ui.heartRate > 0) {
-                            Spacer(Modifier.width(8.dp))
-                            Text("❤️ ${ui.heartRate} bpm", style = Flow.type.caption, color = c.danger)
-                        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(ui.status, tintAnimated, ui.reps)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(trackerHeadline(ui), style = Flow.type.headline, color = tintAnimated, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (ui.heartRate != null && ui.heartRate > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("♥ ${ui.heartRate}", style = Flow.type.caption, color = c.danger, maxLines = 1)
                     }
-                    Text(trackerSubline(ui), style = Flow.type.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    SensorDominancePill(ui, actions, tintAnimated)
                 }
+                Text(trackerSubline(ui), style = Flow.type.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (ui.status == TrackerStatus.COUNTING || ui.status == TrackerStatus.STOPPED) {
                 Spacer(Modifier.width(8.dp))
                 RepNumeral(ui.reps, c.textPrimary)
             }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PanelAction(ui, actions)
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(ui.status, tintAnimated, ui.reps)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(trackerHeadline(ui), style = Flow.type.headline, color = tintAnimated, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ui.heartRate != null && ui.heartRate > 0) {
-                            Spacer(Modifier.width(8.dp))
-                            Text("❤️ ${ui.heartRate} bpm", style = Flow.type.caption, color = c.danger)
-                        }
-                    }
-                    Text(trackerSubline(ui), style = Flow.type.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    SensorDominancePill(ui, actions, tintAnimated)
-                }
-                if (ui.status == TrackerStatus.COUNTING) {
-                    Spacer(Modifier.width(8.dp))
-                    RepNumeral(ui.reps, c.textPrimary)
-                }
+            if (ui.status != TrackerStatus.STOPPED) {
                 Spacer(Modifier.width(8.dp))
                 PanelAction(ui, actions)
             }
@@ -258,51 +236,19 @@ fun TrackerPanel(state: State<TrackerUi>, actions: TrackerActions, modifier: Mod
 
         if (showGraph) {
             Spacer(Modifier.height(FlowSpace.s8))
-            VelocityGraph(state, Modifier.fillMaxWidth().height(84.dp))
-            MultiSensorLegend(ui, onToggleDominance = actions.onToggleSensor)
+            SignalGraph(state, Modifier.fillMaxWidth().height(if (twoLanes) 124.dp else 88.dp))
+            Spacer(Modifier.height(FlowSpace.s8))
+            SensorChips(ui, actions.onToggleSensor)
             SpeedSummary(ui)
+            LearningLine(ui)
         }
-    }
-}
 
-@Composable
-private fun SensorDominancePill(
-    ui: TrackerUi,
-    actions: TrackerActions,
-    tintAnimated: Color,
-) {
-    val c = Flow.colors
-    val isWrist = ui.dominantSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-    val garminColor = Color(0xFF00E5FF)
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(c.surfaceSolid.copy(alpha = 0.5f))
-            .clickable { actions.onToggleSensor() }
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    ) {
-        Icon(
-            if (isWrist) Icons.Rounded.Watch else Icons.Rounded.Headphones,
-            contentDescription = null,
-            tint = if (isWrist) garminColor else tintAnimated,
-            modifier = Modifier.size(13.dp)
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            if (isWrist) "Wrist Dominant" else "Head Dominant",
-            style = Flow.type.caption,
-            color = if (isWrist) garminColor else c.textSecondary
-        )
-        Spacer(Modifier.width(5.dp))
-        Icon(
-            Icons.Rounded.SwapHoriz,
-            contentDescription = "Swap dominance",
-            tint = c.accent,
-            modifier = Modifier.size(13.dp)
-        )
+        if (ui.status == TrackerStatus.STOPPED) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                PanelAction(ui, actions)
+            }
+        }
     }
 }
 
@@ -379,108 +325,115 @@ private fun StatusDot(status: TrackerStatus, color: Color, reps: Int) {
 
 // ----------------------------------------------------------------------------------------------- graph
 
+/** The smallest full-scale a lane zooms in to, so sensor noise on a still body doesn't fill the graph. */
+internal fun graphFloor(axis: MotionAxis): Float = when (axis) {
+    MotionAxis.VERTICAL -> 0.35f
+    MotionAxis.PITCH, MotionAxis.ROLL -> 12f
+}
+
+/** A signal's value as a person would read it. */
+internal fun axisValue(axis: MotionAxis, v: Float, signed: Boolean = false): String {
+    val f = if (signed) "%+" else "%"
+    return when (axis) {
+        MotionAxis.VERTICAL -> "${"$f.2f".format(v)} m/s"
+        MotionAxis.PITCH, MotionAxis.ROLL -> "${"$f.0f".format(v)}°"
+    }
+}
+
+/** What a sensor's signal is, in a word or two, for its lane label. */
+internal fun axisWords(axis: MotionAxis): String = when (axis) {
+    MotionAxis.VERTICAL -> "speed"
+    MotionAxis.PITCH -> "tilt"
+    MotionAxis.ROLL -> "rotation"
+}
+
 /**
- * Live vertical speed, scrolling right to left: up is positive, the dashed line is zero. The line takes the set's
- * speed colour (green, then gold, orange, red as you slow down), a rep marker lands on the graph as each rep is
- * counted, and while the set is stopped the last stretch stays put to look back at.
+ * The sensors' live signals, scrolling right to left, one lane each. The sensor doing the counting gets the big
+ * lane, the rep markers and the speed colours (green, then gold, orange, red as you slow down); the other sensor
+ * runs underneath in its own scale, so a small signal isn't flattened by a big one and you can see at a glance which
+ * of the two is really moving on this lift. While the set is stopped the last stretch stays put to look back at.
  */
 @Composable
-fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
+fun SignalGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
     val c = Flow.colors
     val measurer = rememberTextMeasurer()
     val frozenNow = state.value.status == TrackerStatus.STOPPED
     val wall = rememberFrameClock()
-    var scale by remember { mutableFloatStateOf(0.4f) }
-    val markStyle = TextStyle(color = c.onAccent, fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp))
-    val garminColor = Color(0xFF00E5FF)
+    var mainScale by remember { mutableFloatStateOf(0.4f) }
+    var sideScale by remember { mutableFloatStateOf(0.4f) }
+    val sp = { v: Float -> androidx.compose.ui.unit.TextUnit(v, androidx.compose.ui.unit.TextUnitType.Sp) }
+    val markStyle = TextStyle(color = c.onAccent, fontSize = sp(10f))
+    val labelStyle = TextStyle(color = c.textSecondary, fontSize = sp(10f))
 
     Canvas(
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(c.bgBase.copy(alpha = 0.35f))
-            .semantics { contentDescription = "Live speed graph" },
+            .semantics { contentDescription = "Live sensor signals" },
     ) {
         val ui = state.value
-        val pts = ui.trace
-        val garminPts = ui.garminTrace
-        val latestTime = max(pts.lastOrNull()?.tMs ?: 0L, garminPts.lastOrNull()?.tMs ?: 0L)
-        val right = if (frozenNow) (if (latestTime > 0L) latestTime else wall) else wall
+        val wristCounts = ui.dominantSensor == SensorSourceType.BLUETOOTH_LE
+        val headPts = ui.trace
+        val wristPts = ui.garminTrace
+        val latest = max(headPts.lastOrNull()?.tMs ?: 0L, wristPts.lastOrNull()?.tMs ?: 0L)
+        val right = if (frozenNow && latest > 0L) latest else wall
         val left = right - GRAPH_WINDOW_MS
-        val inWindow = pts.filter { it.tMs >= left - 200 }
-        val garminInWindow = garminPts.filter { it.tMs >= left - 200 }
 
-        // Zoom smoothly to what's on screen across both sensors
-        val peakAirpods = inWindow.maxOfOrNull { abs(it.v) } ?: 0f
-        val peakGarmin = garminInWindow.maxOfOrNull { abs(it.v) } ?: 0f
-        val peak = max(peakAirpods, peakGarmin)
-        scale += (max(0.35f, peak * 1.25f) - scale) * 0.12f
+        val mainPts = (if (wristCounts) wristPts else headPts).filter { it.tMs >= left - 200 }
+        val sidePts = (if (wristCounts) headPts else wristPts).filter { it.tMs >= left - 200 }
+        val mainAxis = if (wristCounts) ui.wristAxis else ui.headAxis
+        val sideAxis = if (wristCounts) ui.headAxis else ui.wristAxis
+        val sideLive = if (wristCounts) ui.airpodsActive else ui.garminActive
+        val hasSide = sidePts.size >= 2 || sideLive
+        val mainColorBase = if (wristCounts) WristColor else null
+        val sideColor = if (wristCounts) c.accent else WristColor
 
-        val padV = 10.dp.toPx()
-        val mid = size.height / 2f
-        val amp = mid - padV
         fun x(t: Long) = ((t - left).toFloat() / GRAPH_WINDOW_MS) * size.width
-        fun y(v: Float) = mid - (v / scale).coerceIn(-1f, 1f) * amp
 
-        // Zero line.
-        drawLine(
-            c.textTertiary.copy(alpha = 0.45f), Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())),
-        )
+        // Each lane zooms smoothly to its own signal.
+        fun floorFor(axis: MotionAxis) = graphFloor(axis)
+        mainScale += (max(floorFor(mainAxis), (mainPts.maxOfOrNull { abs(it.v) } ?: 0f) * 1.25f) - mainScale) * 0.12f
+        sideScale += (max(floorFor(sideAxis), (sidePts.maxOfOrNull { abs(it.v) } ?: 0f) * 1.25f) - sideScale) * 0.12f
 
-        // 1. Garmin Watch (Cyan Line)
-        if (garminInWindow.size >= 2) {
-            val gPath = Path().apply {
-                moveTo(x(garminInWindow[0].tMs), y(garminInWindow[0].v))
-                for (k in 1 until garminInWindow.size) {
-                    lineTo(x(garminInWindow[k].tMs), y(garminInWindow[k].v))
-                }
-            }
-            val gArea = Path().apply {
-                addPath(gPath)
-                lineTo(x(garminInWindow.last().tMs), mid)
-                lineTo(x(garminInWindow.first().tMs), mid)
-                close()
-            }
-            drawPath(gArea, garminColor.copy(alpha = 0.10f))
-            val garminFade = Brush.horizontalGradient(
-                0f to garminColor.copy(alpha = 0f), 0.35f to garminColor.copy(alpha = 0.75f), 1f to garminColor,
-                startX = 0f, endX = size.width,
-            )
-            drawPath(gPath, garminFade, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val gap = 6.dp.toPx()
+        val mainH = if (hasSide) size.height * 0.64f else size.height
+        val sideTop = mainH + gap / 2f
+        val sideH = size.height - sideTop
+        val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))
 
-            if (!frozenNow) {
-                val lastG = garminInWindow.last()
-                drawCircle(garminColor.copy(alpha = 0.25f), 7.dp.toPx(), Offset(x(lastG.tMs), y(lastG.v)))
-                drawCircle(garminColor, 3.5.dp.toPx(), Offset(x(lastG.tMs), y(lastG.v)))
-            }
-        }
+        // ---- the counting sensor's lane
+        val padV = 12.dp.toPx()
+        val mid = mainH / 2f + 2.dp.toPx()
+        val amp = mainH / 2f - padV
+        fun y(v: Float) = mid - (v / mainScale).coerceIn(-1f, 1f) * amp
+        drawLine(c.textTertiary.copy(alpha = 0.45f), Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx(), pathEffect = dash)
 
-        // 2. AirPods (Head) Line with dynamic speed/loss colouring
         val marks = ui.marks
         fun colorAt(t: Long): Color {
+            if (mainColorBase != null && marks.none { it.hasSpeed }) return mainColorBase
             val m = marks.firstOrNull { it.tMs >= t } ?: marks.lastOrNull()
-            return if (m == null) (if (ui.status == TrackerStatus.COUNTING) c.success else c.accent)
-            else if (m.hasSpeed) lossColorFor(c, m.lossPct) else c.success
+            return if (m == null) (mainColorBase ?: if (ui.status == TrackerStatus.COUNTING) c.success else c.accent)
+            else if (m.hasSpeed) lossColorFor(c, m.lossPct) else (mainColorBase ?: c.success)
         }
-        if (inWindow.size >= 2) {
+        if (mainPts.size >= 2) {
             var i = 0
-            while (i < inWindow.size - 1) {
-                val col = colorAt(inWindow[i + 1].tMs)
+            while (i < mainPts.size - 1) {
+                val col = colorAt(mainPts[i + 1].tMs)
                 var j = i + 1
-                while (j < inWindow.size - 1 && colorAt(inWindow[j + 1].tMs) == col) j++
+                while (j < mainPts.size - 1 && colorAt(mainPts[j + 1].tMs) == col) j++
                 val path = Path().apply {
-                    moveTo(x(inWindow[i].tMs), y(inWindow[i].v))
-                    for (k in i + 1..j) lineTo(x(inWindow[k].tMs), y(inWindow[k].v))
+                    moveTo(x(mainPts[i].tMs), y(mainPts[i].v))
+                    for (k in i + 1..j) lineTo(x(mainPts[k].tMs), y(mainPts[k].v))
                 }
                 val area = Path().apply {
                     addPath(path)
-                    lineTo(x(inWindow[j].tMs), mid)
-                    lineTo(x(inWindow[i].tMs), mid)
+                    lineTo(x(mainPts[j].tMs), mid)
+                    lineTo(x(mainPts[i].tMs), mid)
                     close()
                 }
-                // Up (the push) in the speed colour, down (the lowering) in blue.
+                // Above the line (the push, on the speed signal) in the speed colour, below it in blue.
                 clipRect(0f, 0f, size.width, mid) { drawPath(area, col.copy(alpha = 0.26f)) }
-                clipRect(0f, mid, size.width, size.height) { drawPath(area, c.rest.copy(alpha = 0.16f)) }
+                clipRect(0f, mid, size.width, mainH) { drawPath(area, c.rest.copy(alpha = 0.16f)) }
                 val fade = Brush.horizontalGradient(
                     0f to col.copy(alpha = 0f), 0.35f to col.copy(alpha = 0.85f), 1f to col,
                     startX = 0f, endX = size.width,
@@ -488,10 +441,8 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
                 drawPath(path, fade, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 i = j
             }
-
-            // The head of the line.
-            val last = inWindow.last()
             if (!frozenNow) {
+                val last = mainPts.last()
                 val col = colorAt(last.tMs)
                 drawCircle(col.copy(alpha = 0.25f), 8.dp.toPx(), Offset(x(last.tMs), y(last.v)))
                 drawCircle(col, 3.5.dp.toPx(), Offset(x(last.tMs), y(last.v)))
@@ -499,113 +450,223 @@ fun VelocityGraph(state: State<TrackerUi>, modifier: Modifier = Modifier) {
         }
 
         // Rep markers: a pill with the rep number in that rep's speed colour.
-        ui.marks.filter { it.tMs in left..right }.forEach { m ->
+        marks.filter { it.tMs in left..right }.forEach { m ->
             val mx = x(m.tMs)
-            val top = padV * 0.6f
+            val top = 5.dp.toPx()
             val markColor = if (m.hasSpeed) lossColorFor(c, m.lossPct) else c.record
             drawLine(markColor.copy(alpha = 0.4f), Offset(mx, top + 8.dp.toPx()), Offset(mx, mid), 1.dp.toPx())
             drawCircle(markColor, 8.dp.toPx(), Offset(mx, top + 4.dp.toPx()))
             val text = measurer.measure(m.index.toString(), markStyle)
             drawText(text, topLeft = Offset(mx - text.size.width / 2f, top + 4.dp.toPx() - text.size.height / 2f))
         }
+
+        val mainLabel = (if (wristCounts) "WRIST" else "HEAD") + " · " + axisWords(mainAxis)
+        drawText(measurer.measure(mainLabel, labelStyle), topLeft = Offset(8.dp.toPx(), mainH - 15.dp.toPx()))
+
+        // ---- the other sensor's lane
+        if (hasSide) {
+            drawLine(c.divider, Offset(0f, mainH), Offset(size.width, mainH), 1.dp.toPx())
+            val sMid = sideTop + sideH / 2f
+            val sAmp = sideH / 2f - 5.dp.toPx()
+            fun sy(v: Float) = sMid - (v / sideScale).coerceIn(-1f, 1f) * sAmp
+            drawLine(c.textTertiary.copy(alpha = 0.3f), Offset(0f, sMid), Offset(size.width, sMid), 1.dp.toPx(), pathEffect = dash)
+            if (sidePts.size >= 2) {
+                val path = Path().apply {
+                    moveTo(x(sidePts[0].tMs), sy(sidePts[0].v))
+                    for (k in 1 until sidePts.size) lineTo(x(sidePts[k].tMs), sy(sidePts[k].v))
+                }
+                val fade = Brush.horizontalGradient(
+                    0f to sideColor.copy(alpha = 0f), 0.35f to sideColor.copy(alpha = 0.55f), 1f to sideColor.copy(alpha = 0.8f),
+                    startX = 0f, endX = size.width,
+                )
+                drawPath(path, fade, style = Stroke(1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            val sideLabel = (if (wristCounts) "HEAD" else "WRIST") + " · " + axisWords(sideAxis)
+            drawText(measurer.measure(sideLabel, labelStyle), topLeft = Offset(8.dp.toPx(), size.height - 15.dp.toPx()))
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------- sensors
+
+/**
+ * One chip per sensor that is sending: how much it's moving right now, whether it is the one counting, and what it
+ * would count on its own. Tapping the other sensor's chip hands the counting to it and remembers that for this lift.
+ */
+@Composable
+private fun SensorChips(ui: TrackerUi, onSwitch: () -> Unit) {
+    val head = ui.airpodsActive || ui.trace.isNotEmpty()
+    val wrist = ui.garminActive || ui.garminTrace.isNotEmpty()
+    if (!head && !wrist) return
+    val wristCounts = ui.dominantSensor == SensorSourceType.BLUETOOTH_LE
+    val both = head && wrist
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (head) SensorChip(
+            icon = Icons.Rounded.Headphones, name = "Head", color = Flow.colors.accent,
+            counting = !wristCounts, level = ui.headLevel, reps = ui.headReps, live = ui.airpodsActive,
+            onClick = if (both && wristCounts) onSwitch else null, modifier = Modifier.weight(1f),
+        )
+        if (wrist) SensorChip(
+            icon = Icons.Rounded.Watch, name = "Wrist", color = WristColor,
+            counting = wristCounts, level = ui.wristLevel, reps = ui.wristReps, live = ui.garminActive,
+            onClick = if (both && !wristCounts) onSwitch else null, modifier = Modifier.weight(1f),
+        )
     }
 }
 
 @Composable
-private fun MultiSensorLegend(
-    ui: TrackerUi,
-    onToggleDominance: (() -> Unit)? = null,
+private fun SensorChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    name: String,
+    color: Color,
+    counting: Boolean,
+    level: Float,
+    reps: Int?,
+    live: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val c = Flow.colors
-    val garminColor = Color(0xFF00E5FF)
-    val hasAirpods = ui.trace.isNotEmpty() || ui.airpodsActive
-    val hasGarmin = ui.garminTrace.isNotEmpty() || ui.garminActive
-
+    val role = when {
+        !live -> "not sending"
+        counting -> "counting"
+        else -> "tap to count here"
+    }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, start = 2.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (counting) color.copy(alpha = 0.16f) else c.surfaceSolid.copy(alpha = 0.45f))
+            .let { if (onClick != null) it.clickable(onClickLabel = "Count on the $name sensor", onClick = onClick) else it }
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$name sensor, $role" + (reps?.let { ", sees $it reps" } ?: "")
+            },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (hasAirpods || !hasGarmin) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
-            Spacer(Modifier.width(4.dp))
-            Text("AirPods (Head)", style = Flow.type.caption, color = c.textSecondary)
-            Spacer(Modifier.width(10.dp))
-        }
-
-        if (hasGarmin || !hasAirpods) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(garminColor))
-            Spacer(Modifier.width(4.dp))
-            Text("Garmin (Wrist)", style = Flow.type.caption, color = garminColor)
-        }
-
-        if (ui.dominantSensor != null) {
-            Spacer(Modifier.weight(1f))
-            val isWrist = ui.dominantSensor == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-            Row(
-                modifier = Modifier
-                    .then(if (onToggleDominance != null) Modifier.clip(FlowRadius.pill).clickable { onToggleDominance() } else Modifier)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (isWrist) "🧠 Model: Wrist dominant ⇄" else "🧠 Model: Head dominant ⇄",
-                    style = Flow.type.caption,
-                    color = if (isWrist) garminColor else c.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        Icon(icon, null, tint = if (live) color else c.textTertiary, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, style = Flow.type.label, color = c.textPrimary, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                LevelMeter(if (live) level else 0f, color)
             }
+            Text(role, style = Flow.type.caption, color = if (counting) color else c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (reps != null) {
+            Spacer(Modifier.width(6.dp))
+            Text("$reps", style = Flow.type.titleMd, color = if (counting) c.textPrimary else c.textSecondary)
         }
     }
 }
 
-/** One line under the graph: the latest rep's speed and how far you've slowed. */
+/** Four bars that fill with how much the sensor is moving. */
+@Composable
+private fun LevelMeter(level: Float, color: Color) {
+    val c = Flow.colors
+    val shown by animateFloatAsState(level.coerceIn(0f, 1f), tween(160), label = "level")
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.height(12.dp)) {
+        for (i in 0 until 4) {
+            val on = shown > i / 4f + 0.04f
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height((5 + i * 2.33f).dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(if (on) color else c.textTertiary.copy(alpha = 0.35f)),
+            )
+        }
+    }
+}
+
+/** One line under the sensors: the latest rep's speed, how far you've slowed, and the set's rhythm. */
 @Composable
 private fun SpeedSummary(ui: TrackerUi) {
     val c = Flow.colors
     val last = ui.marks.lastOrNull { it.hasSpeed }
+    val tempo = if (ui.tempoMs > 0) "${"%.1f".format(ui.tempoMs / 1000f)} s a rep" else null
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         when {
             ui.marks.isEmpty() -> Text(
-                if (ui.status == TrackerStatus.ARMED) "Your speed shows here as soon as you start" else "Waiting for your first rep…",
+                if (ui.status == TrackerStatus.ARMED) "Each rep's speed and size show here once you start" else "Waiting for your first rep…",
                 style = Flow.type.caption, color = c.textTertiary,
             )
-            last == null -> Text("Reps counted. Speed needs a clear push up out of the bottom.", style = Flow.type.caption, color = c.textTertiary)
             else -> {
                 RepBars(ui.marks, Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        if (last.lossPct < 0.5f) "Fastest rep" else "−${last.lossPct.toInt()}% speed",
-                        style = Flow.type.label, color = lossColor(last.lossPct),
-                    )
-                    Text("≈ ${"%.2f".format(last.mean)} m/s", style = Flow.type.caption, color = c.textSecondary)
+                    if (last != null) {
+                        Text(
+                            if (last.lossPct < 0.5f) "Fastest rep" else "−${last.lossPct.toInt()}% speed",
+                            style = Flow.type.label, color = lossColor(last.lossPct),
+                        )
+                        Text(listOfNotNull("≈ ${"%.2f".format(last.mean)} m/s", tempo).joinToString(" · "), style = Flow.type.caption, color = c.textSecondary)
+                    } else {
+                        Text("Rep size", style = Flow.type.label, color = c.textSecondary)
+                        Text(tempo ?: "against your usual", style = Flow.type.caption, color = c.textSecondary)
+                    }
                 }
             }
         }
     }
 }
 
-/** A bar per rep, sized by how fast its push was and coloured by how much slower than your best it was. */
+/**
+ * A bar per rep. With a speed for every rep: sized by how fast its push was and coloured by how much slower than
+ * your best. Otherwise (a signal with no speed in it, such as tilt): sized by how big the movement was against your
+ * usual rep, so a short one stands out.
+ */
 @Composable
 private fun RepBars(marks: List<RepMark>, modifier: Modifier = Modifier) {
     val c = Flow.colors
-    val shown = marks.filter { it.hasSpeed }.takeLast(14)
-    val best = shown.maxOfOrNull { it.mean } ?: return
+    val bySpeed = marks.count { it.hasSpeed } * 2 >= marks.size
+    val shown = (if (bySpeed) marks.filter { it.hasSpeed } else marks).takeLast(14)
+    if (shown.isEmpty()) { Spacer(modifier); return }
+    val best = if (bySpeed) shown.maxOf { it.mean } else shown.maxOf { it.sizePct }.toFloat().coerceAtLeast(100f)
     Row(modifier.height(30.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
         shown.forEach { m ->
+            val share = if (bySpeed) m.mean / best else m.sizePct / best
             val h by animateFloatAsState(
-                (m.mean / best).coerceIn(0.15f, 1f), spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow), label = "bar",
+                share.coerceIn(0.15f, 1f), spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow), label = "bar",
             )
             Box(
                 Modifier
                     .width(10.dp)
                     .height((30 * h).dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(lossColor(m.lossPct)),
+                    .background(if (bySpeed) lossColor(m.lossPct) else if (m.sizePct < 70) c.warning else c.accent),
             )
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------- learning
+
+/** What the counter knows about this lift, in a line. */
+internal fun learningText(ui: TrackerUi): String {
+    val l = ui.learning
+    val how = if (l.pinned) "you chose" else "counts on"
+    val on = "$how ${l.channel}"
+    return when (l.stage) {
+        LearnStage.NEW -> "New lift · $on · log a set to start training"
+        LearnStage.LEARNING -> "Learning · ${l.sets} ${if (l.sets == 1) "set" else "sets"} · $on"
+        LearnStage.TUNED -> "Tuned · ${l.sets} sets · ${l.accuracyPct ?: 0}% exact · $on"
+    }
+}
+
+@Composable
+private fun LearningLine(ui: TrackerUi) {
+    val c = Flow.colors
+    val tuned = ui.learning.stage == LearnStage.TUNED
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = if (tuned) c.success else c.textTertiary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(learningText(ui), style = Flow.type.caption, color = if (tuned) c.success else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val note = ui.learning.note
+        if (note != null && ui.status == TrackerStatus.ARMED) {
+            Text("Last set: $note", style = Flow.type.caption, color = c.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -84,25 +84,45 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
   doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
   Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
-* **AirPods set tracking** (Settings → Motion Sensors → AirPods Motion Tracking): while a workout is live, the
-  workout service keeps one AirPods motion link open (it asks for Bluetooth permission the first time). On the set card
-  a panel says exactly where you stand:
-  * **"NOD TWICE TO START"** (or whichever gesture you chose): the AirPods are on the line and the set hasn't begun.
-  * **"COUNTING"** with a big live rep number, a rolling **speed graph** (up is positive, dashed line is zero, a marker per
-    counted rep) and a bar per rep. Each stretch of the graph takes the speed colour of its rep, green fading toward red
-    as you slow down; the label shows how much slower than your fastest rep you are.
+* **Rep tracking with motion sensors** (Settings → Motion sensors & rep counting): while a workout is live, the
+  workout service keeps one motion link open to your AirPods (head) and, if you have one, a Garmin watch (wrist). It
+  asks for Bluetooth permission the first time. On the set card a panel says exactly where you stand:
+  * **"NOD TWICE TO START"** (or whichever gesture you chose): the sensors are on the line and the set hasn't begun.
+  * **"COUNTING"** with a big live rep number and a rolling **signal graph**: one lane per sensor, each in its own
+    scale. The sensor doing the counting gets the big lane and a marker per counted rep; each stretch takes the speed
+    colour of its rep, green fading toward red as you slow down. Under it, a **chip per sensor** shows how much it is
+    moving, which one is counting, and what each would count on its own. Tap the other chip to count there instead
+    (remembered for that lift). Then a bar per rep, the latest rep's speed against your fastest, and the set's rhythm.
   * **"4 REPS COUNTED"** once you stop. The count goes onto the Done button ("Log 4 reps") and into the logging
-    steppers; logging also teaches the rep counter from what you confirmed.
+    steppers. Correct it if it's wrong: the reps you log are what the counter learns from.
+  * A last line says how well the counter knows this lift: "New lift", "Learning · 2 sets", or "Tuned · 12 sets · 92%
+    exact", and which signal it counts on.
   Connection problems are spelled out on the card (no AirPods found, allow Bluetooth, disconnected) with a button to
   fix them; a pill under the workout title and a chip on the folded set card show the same at a glance. A short tick
   marks each rep, two quick ticks a start, one long buzz a stop. **Start** / **Stop** buttons always work too.
+  * **How it counts.** Each sensor gives three signals: up/down speed, tilt and rotation. During a set every one of
+    them is reduced to its turning points, and a rep is a swing away and a swing back that is a fair share of your
+    usual rep on that lift. So a walkout, a re-grip or a rep that goes down and doesn't come up isn't counted, and a
+    slow grinder is.
+  * **How it learns.** When you log a set, the counter checks which signals would have counted exactly what you
+    logged, retunes the ones that were off (which way a rep starts, how big it must be), remembers your typical rep
+    size and rhythm, and counts on the most reliable signal next time. Curls end up on the wrist and hinges on the
+    head's tilt without being told. It all stays on the phone.
+  * **Settings**: rep sensitivity (Strict / Normal / Lenient), whether to learn from logged sets, and whether counted
+    reps are filled in when logging. **Training data** shows every lift the counter has learned: the sensor and
+    signal it counts on, your typical rep, the last sets as exact / −1 / +2, and each signal's reliability. Pin a lift
+    to Head or Wrist, forget one lift, or forget everything. **Sensors & live signal** connects the watch, shows each
+    signal live and runs the rep counter on all three so you can see which one picks a movement up.
   * **Gestures** are chosen in Settings: start and stop independently (Nod / Shake / Off, the same one for both just
     toggles), once or twice (twice, the default, is far harder to trigger by accident) and sensitivity. Defaults: nod
     twice to start, shake twice to stop. Shake is the safer stop, because a nod can look like your head tilting through
-    a rep. Try them live under **Sensor Testing → Gesture test**, which shows what was recognised and how big the
-    movement was on each axis.
-  * Speed is estimated from head acceleration, so judge reps against each other (the % slower than your best) rather
-    than trusting the absolute m/s. Lifts where the head stays still (bench) aren't tracked with AirPods.
+    a rep. Try them live under **Sensors & live signal → Gesture test**.
+  * **Custom gestures** (head or wrist) can be recorded more than once: a movement is recognised when it matches any
+    recording, and the sensitivity is set from how much your own recordings differ. Each confident recognition in a
+    workout nudges the template towards how you really do it. A gesture is judged once the movement has finished, and
+    must stay quiet on the axes its recording never used, so lifting doesn't set one off.
+  * Speed is estimated from acceleration, so judge reps against each other (the % slower than your best) rather than
+    trusting the absolute m/s.
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
   halved). The open exercise lists what to load on each side for every weight still to lift.
 * **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where
