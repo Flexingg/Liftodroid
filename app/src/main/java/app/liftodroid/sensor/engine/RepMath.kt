@@ -51,7 +51,7 @@ data class ChannelId(val source: SensorSourceType, val axis: MotionAxis) {
 data class TurningPoint(val tMs: Long, val value: Float, val activeMs: Long)
 
 /** The signal travelling from one turning point to the next. [dir] is +1 rising, -1 falling. */
-data class Swing(val dir: Int, val startMs: Long, val endMs: Long, val amp: Float, val activeMs: Long)
+data class Swing(val dir: Int, val startMs: Long, val endMs: Long, val amp: Float, val activeMs: Long, val from: Float = 0f, val to: Float = 0f)
 
 /** One counted rep: a swing away and the swing back. [amp] is the size of the swing back, in the axis' unit. */
 data class RepSpan(val startMs: Long, val endMs: Long, val amp: Float, val activeMs: Long)
@@ -130,6 +130,13 @@ data class RepRules(
     val firstDir: Int,
     /** The way back must cover at least this share of the way out. */
     val balance: Float = 0.65f,
+    /**
+     * True for a signal that rests at zero and goes one way then the other within a rep (speed): the way back must
+     * then carry on through zero, rather than be measured against the way out. On speed the way out starts from the
+     * previous rep's push, so a slow grind after a fast rep would look "unbalanced" though it is a full rep; and
+     * merely stopping at the bottom brings speed back to zero without anything having come back up.
+     */
+    val throughZero: Boolean = false,
     val minActiveMs: Long = 450L,
     val maxActiveMs: Long = 14_000L,
 )
@@ -153,6 +160,8 @@ data class RepTuning(
 object RepMath {
     /** How much of a swing the first movement out of rest must be to start a rep. */
     private const val ORIGIN_SHARE = 0.35f
+    /** How far past zero the way back must go, as a share of how far from zero it started. */
+    private const val THROUGH_SHARE = 0.33f
 
     /**
      * Drops every reversal smaller than [minSwing]: what is left alternates between highs and lows that are at least
@@ -207,7 +216,7 @@ object RepMath {
         for (i in 1 until pts.size) {
             val a = pts[i - 1]
             val b = pts[i]
-            out += Swing(if (b.value >= a.value) 1 else -1, a.tMs, b.tMs, abs(b.value - a.value), b.activeMs)
+            out += Swing(if (b.value >= a.value) 1 else -1, a.tMs, b.tMs, abs(b.value - a.value), b.activeMs, a.value, b.value)
         }
         return out
     }
@@ -227,7 +236,12 @@ object RepMath {
             val b = swings[i + 1]
             if (a.dir != first) { i++; continue }
             val active = a.activeMs + b.activeMs
-            if (b.amp >= max(rules.minSwing, rules.balance * a.amp) && active in rules.minActiveMs..rules.maxActiveMs) {
+            val back = if (rules.throughZero) {
+                b.amp >= rules.minSwing && b.to * b.dir > 0f && abs(b.to) >= THROUGH_SHARE * abs(b.from)
+            } else {
+                b.amp >= max(rules.minSwing, rules.balance * a.amp)
+            }
+            if (back && active in rules.minActiveMs..rules.maxActiveMs) {
                 out += RepSpan(a.startMs, b.endMs, b.amp, active)
                 i += 2
             } else {
@@ -249,7 +263,7 @@ object RepMath {
     fun detect(segments: List<List<TurningPoint>>, axis: MotionAxis, t: RepTuning): List<RepSpan> {
         val floor = axis.floor * t.strictness
         fun run(minSwing: Float): List<RepSpan> = segments.flatMap { pts ->
-            pair(swings(coarsen(pts, minSwing)), RepRules(minSwing, t.firstDir, minActiveMs = t.minActiveMs))
+            pair(swings(coarsen(pts, minSwing)), RepRules(minSwing, t.firstDir, minActiveMs = t.minActiveMs, throughZero = axis == MotionAxis.VERTICAL))
         }
 
         val rough = run(floor)

@@ -12,8 +12,9 @@ import kotlin.math.exp
  * roughly a rep every eight seconds and a few a second. Whatever constant error remains only shifts the signal up or
  * down, which the swing detector doesn't see.
  *
- * (The speed shown per rep comes from [VelocityEstimator], which is tuned the other way: honest numbers on clean
- * reps, at the cost of losing very slow ones.)
+ * Each rep's push is measured on this signal too. [VelocityEstimator], which snaps to zero whenever the body seems
+ * still, was tried for that and lost: on slow pushes it reads standing still, and its bias tracking then invents a
+ * push during the next descent.
  */
 class CountingFilter(
     private val gToMs2: Float = 9.80665f,

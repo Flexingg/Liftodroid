@@ -211,8 +211,7 @@ class SetTracker(
 
     /** One sensor: its filters, its live trace, and how lively it is. */
     private class Lane(val source: SensorSourceType) {
-        /** Honest per-rep speeds for the panel; [counting] is the steadier signal reps are counted on. */
-        val velocity = VelocityEstimator()
+        /** The speed signal reps are counted on, and each rep's push is measured on. */
         val counting = CountingFilter()
         val lobes = ConcentricLobes()
         val pitch = AngleFilter()
@@ -227,10 +226,23 @@ class SetTracker(
         var level = 0f
 
         fun reset() {
-            velocity.reset(); counting.reset(); lobes.reset(); pitch.reset(); roll.reset(); customGestures.reset()
+            counting.reset(); lobes.reset(); pitch.reset(); roll.reset(); customGestures.reset()
             frozen = null
         }
     }
+
+    /** What the counter last learned from, kept so the lesson can be redone if that set's reps are corrected. */
+    private data class Taught(
+        val setId: String?,
+        val exercise: String,
+        val recording: SetRecording,
+        val used: ChannelId?,
+        val detected: Int,
+        val confirmed: Int,
+        val before: ExerciseMotionModel,
+        val profile: ExerciseProfile,
+        val atMs: Long,
+    )
 
     /** One stretch of counting: a set that was stopped and picked up again has two. */
     private class Segment {
@@ -281,6 +293,7 @@ class SetTracker(
     private var tempoMs = 0L
     private var lastGesture: GestureEvent? = null
     private var learnNote: String? = null
+    private var lastTaught: Taught? = null
     private var learnNoteFor: String? = null
     private var marks: List<RepMark> = emptyList()
     private var currentHr: Int? = null
@@ -371,31 +384,55 @@ class SetTracker(
 
     /**
      * The set was logged with [confirmedReps]. Teach the counter from what you actually did, then get ready for the
-     * next set.
+     * next set. [reviewed] is false when nobody looked at the number (a set logged hands-free by a button or a
+     * gesture): the counter's own count agreeing with itself teaches nothing, so nothing is learned.
      */
-    fun afterLogged(confirmedReps: Int) = locked {
+    fun afterLogged(confirmedReps: Int, reviewed: Boolean = true) = locked {
         val ex = exercise
         val recording = recording()
         val tracked = (counting || stopped) && recording.values.any { segs -> segs.any { it.size >= 3 } }
-        if (ex != null && confirmedReps > 0 && cfg.learn && tracked) {
-            val result = RepLearner.learn(
-                model = model ?: ExerciseMotionModel(name = ex),
-                recording = recording,
-                used = channel,
-                detected = marks.size,
-                confirmed = confirmedReps,
-                strictness = cfg.repSensitivity.strictness,
-                defaultDir = profile::firstDirFor,
-                nowMs = clock(),
-            )
-            model = result.model
-            source.saveModel(result.model)
-            source.notifyCalibration(ex, result.message)
-            learnNote = result.message
-            learnNoteFor = ex
-            _events.tryEmit(TrackerEvent.Learned(ex, result.message, result.retuned))
+        if (ex != null && confirmedReps > 0 && cfg.learn && tracked && reviewed) {
+            val taught = Taught(setId, ex, recording, channel, marks.size, confirmedReps, model ?: ExerciseMotionModel(name = ex), profile, clock())
+            lastTaught = taught
+            teach(taught, confirmedReps)
         }
         resetSet()
+    }
+
+    /**
+     * A set that was already logged has had its reps changed to [confirmedReps]. If it is the set the counter last
+     * learned from, and nothing has been learned since, learn it again with the right number: the first lesson is
+     * taken back, not added to.
+     */
+    fun correctLogged(setId: String, confirmedReps: Int) = locked {
+        val t = lastTaught ?: return@locked
+        if (t.setId != setId || confirmedReps <= 0 || confirmedReps == t.confirmed || !cfg.learn) return@locked
+        val stored = source.model(t.exercise)
+        if (stored?.history?.lastOrNull()?.atMs != t.atMs) return@locked
+        lastTaught = t.copy(confirmed = confirmedReps)
+        teach(t, confirmedReps)
+    }
+
+    private fun teach(t: Taught, confirmedReps: Int) {
+        val result = RepLearner.learn(
+            model = t.before,
+            recording = t.recording,
+            used = t.used,
+            detected = t.detected,
+            confirmed = confirmedReps,
+            strictness = cfg.repSensitivity.strictness,
+            defaultDir = t.profile::firstDirFor,
+            nowMs = t.atMs,
+        )
+        // A sensor pinned since the set was logged stays pinned.
+        val pin = source.model(t.exercise)?.pinnedSource ?: t.before.pinnedSource
+        val learned = result.model.copy(pinnedSource = pin)
+        source.saveModel(learned)
+        if (exercise != null && ExerciseMotionModel.key(exercise!!) == ExerciseMotionModel.key(t.exercise)) model = learned
+        source.notifyCalibration(t.exercise, result.message)
+        learnNote = result.message
+        learnNoteFor = t.exercise
+        _events.tryEmit(TrackerEvent.Learned(t.exercise, result.message, result.retuned))
     }
 
     // ------------------------------------------------------------------------------------------ samples
@@ -419,8 +456,8 @@ class SetTracker(
         lane.lastStreamMs = t
 
         // The three signals this sensor offers.
-        val v = lane.velocity.process(s)
         lane.counting.feed(s.verticalAccel, dtMs)
+        val v = lane.counting.speed
         val pitch = lane.pitch.feed(s.pitchDeg, dtMs)
         val roll = lane.roll.feed(s.rollDeg, dtMs)
         lane.level += (abs(v) - lane.level) * (1f - exp(-dtMs / 400f))

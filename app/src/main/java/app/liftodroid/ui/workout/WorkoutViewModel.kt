@@ -294,7 +294,9 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             app.haptics.setLogged()
             phase.value = LocalPhase.Idle
             viewModelScope.launch { repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = null) }
-            app.tracker.afterLogged(d.reps) // Calibrate AI model from user correction
+            // Correcting the set the rep counter just learned from redoes that lesson with the right number.
+            app.tracker.correctLogged(t.setId, d.reps)
+            app.tracker.afterLogged(d.reps)
             return
         }
         val logged = LoggedSet(reps = d.reps, repsLeft = d.repsLeft, weight = d.weight, rpe = d.rpe, isAmrap = t.isAmrap)

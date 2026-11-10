@@ -382,7 +382,8 @@ class HeadphoneRemote(
         )
         val restSec = prefs.rest.autoRestFor(next.restSec)
         repo.logSet(next.setId, next.entryId, completed, restSec)
-        tracker?.afterLogged(detectedReps)
+        // Logged without anyone looking at the count: the tracker gets ready for the next set but learns nothing.
+        tracker?.afterLogged(detectedReps, reviewed = false)
         haptics.setLogged()
     }
 

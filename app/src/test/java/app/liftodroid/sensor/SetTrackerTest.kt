@@ -434,4 +434,44 @@ class SetTrackerTest {
         assertTrue("sizes near typical: ${ui.marks.map { it.sizePct }}", ui.marks.drop(1).all { it.sizePct in 80..125 })
         assertTrue("a rep every ~2.6 s: ${ui.tempoMs}", ui.tempoMs in 2200L..3000L)
     }
+
+    @Test fun `a set logged hands-free teaches nothing`() {
+        config(); arm()
+        feed { still(800); nod(15f); still(1200); repeat(3) { squatRep() } }
+        tracker.afterLogged(tracker.takeReps()!!, reviewed = false)
+        assertTrue(source.models.isEmpty())
+        assertEquals(TrackerStatus.ARMED, status)
+    }
+
+    @Test fun `correcting a set after logging it redoes the lesson instead of adding one`() {
+        val set: Signal.() -> Unit = { still(800); nod(15f); still(1200); repeat(5) { upFirstRep() }; still(500); shake(22f, 1f); still(900) }
+        config(); arm("Goblet Thing")
+        feed(block = set)
+        assertEquals(4, reps)
+        tracker.afterLogged(4) // logged as counted, without noticing it was one short
+        assertEquals(listOf(4 to 4), source.models.getValue("goblet thing").history.map { it.detected to it.confirmed })
+
+        tracker.correctLogged("s1", 5)
+        val m = source.models.getValue("goblet thing")
+        assertEquals("one set, now with the right answer", listOf(4 to 5), m.history.map { it.detected to it.confirmed })
+        assertEquals(1, m.totalSets)
+
+        arm("Goblet Thing", setId = "s2")
+        feed(block = set)
+        assertEquals("and the next set is counted right", 5, reps)
+
+        // A different set, or the same number again, changes nothing.
+        tracker.correctLogged("other", 9)
+        tracker.correctLogged("s1", 5)
+        assertEquals(1, source.models.getValue("goblet thing").totalSets)
+    }
+
+    @Test fun `a slow grinding rep is counted and reads as much slower`() {
+        config(); arm()
+        feed { still(800); nod(15f); still(1200); repeat(3) { squatRep() }; physicalRep(ve = 0.45f, vc = 0.2f, downMs = 1300, upMs = 2600); still(600) }
+        val m = tracker.ui.value.marks
+        assertEquals(4, m.size)
+        assertTrue("every rep has a speed: $m", m.all { it.hasSpeed })
+        assertTrue("the grinder reads as much slower: $m", m.last().lossPct > 40f)
+    }
 }
