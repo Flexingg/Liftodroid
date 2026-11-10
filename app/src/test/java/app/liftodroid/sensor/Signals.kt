@@ -6,11 +6,15 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Synthetic 25 Hz head-motion streams for the gesture, velocity and tracker tests. */
-class Signal(var t: Long = 1000L, private val stepMs: Long = 40L) {
+class Signal(
+    var t: Long = 1000L,
+    private val stepMs: Long = 40L,
+    private val source: app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS,
+) {
     val samples = mutableListOf<HeadMotionSample>()
 
-    private fun add(pitch: Float = 0f, yaw: Float = 0f, vert: Float = 0f) {
-        samples += HeadMotionSample(timestampMs = t, pitchDeg = pitch, yawDeg = yaw, verticalAccel = vert)
+    private fun add(pitch: Float = 0f, yaw: Float = 0f, vert: Float = 0f, roll: Float = 0f) {
+        samples += HeadMotionSample(timestampMs = t, pitchDeg = pitch, yawDeg = yaw, rollDeg = roll, verticalAccel = vert, source = source)
         t += stepMs
     }
 
@@ -46,13 +50,10 @@ class Signal(var t: Long = 1000L, private val stepMs: Long = 40L) {
         for (i in 0..n) add(pitch = amp * sin(2f * PI.toFloat() * i / (periodMs / stepMs)))
     }
 
-    /** The existing rep-detector fixture: -0.55 g sine over 2 s, then a 600 ms pause. */
-    fun squatRep(vertPeak: Float = 0.55f) {
-        for (i in 0 until 50) {
-            val p = i / 50f * 2f * PI.toFloat()
-            add(pitch = 5f * sin(p), yaw = 1f, vert = -vertPeak * sin(p))
-        }
-        for (i in 0 until 15) add(vert = 0f)
+    /** A squat as the head feels it: about a second down, a second up, then a short pause at the top. */
+    fun squatRep(speed: Float = 0.5f) {
+        physicalRep(ve = speed, vc = speed * 1.1f, downMs = 1000L, upMs = 1000L)
+        still(200)
     }
 
     /**
@@ -71,5 +72,30 @@ class Signal(var t: Long = 1000L, private val stepMs: Long = 40L) {
             add(vert = vc * PI.toFloat() / (upMs / 1000f) * cos(x) / g)
         }
         still(400)
+    }
+
+    /** A rep that starts by going up (a deadlift, a press, a curl): up at [vc], a pause, down at [ve]. */
+    fun upFirstRep(vc: Float = 0.6f, ve: Float = 0.5f, upMs: Long = 800L, downMs: Long = 900L, g: Float = 9.80665f) {
+        val nu = (upMs / stepMs).toInt()
+        for (i in 0..nu) add(vert = vc * PI.toFloat() / (upMs / 1000f) * cos(PI.toFloat() * i / nu) / g)
+        still(200)
+        val nd = (downMs / stepMs).toInt()
+        for (i in 0..nd) add(vert = -ve * PI.toFloat() / (downMs / 1000f) * cos(PI.toFloat() * i / nd) / g)
+        still(400)
+    }
+
+    /** A rep seen only as a tilt: the angle swings [amp] degrees away and back over [ms], with no up or down in it. */
+    fun tiltRep(amp: Float = 40f, ms: Long = 2000L, roll: Boolean = false, pauseMs: Long = 400L) {
+        val n = (ms / stepMs).toInt()
+        for (i in 0..n) {
+            val k = (1f - cos(2f * PI.toFloat() * i / n)) / 2f
+            if (roll) add(roll = amp * k) else add(pitch = -amp * k)
+        }
+        still(pauseMs)
+    }
+
+    /** Steps: quick little bounces, as when walking the bar out. */
+    fun steps(count: Int, speed: Float = 0.12f) = repeat(count) {
+        physicalRep(ve = speed, vc = speed, downMs = 240L, upMs = 240L)
     }
 }

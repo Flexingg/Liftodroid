@@ -89,6 +89,10 @@ data class HeadphonePrefs(
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
     val customStartGestureId: String? = null,
     val customStopGestureId: String? = null,
+    /** How big a movement must be to count as a rep. */
+    val repSensitivity: app.liftodroid.sensor.engine.RepSensitivity = app.liftodroid.sensor.engine.RepSensitivity.NORMAL,
+    /** Let the rep counter learn from the reps you log. */
+    val learnFromSets: Boolean = true,
 )
 
 /** The tracker's settings, from the headphone preferences. */
@@ -105,6 +109,8 @@ fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
     customStopGestureId = customStopGestureId,
     customStartGestureName = customGestures.firstOrNull { it.id == customStartGestureId }?.name,
     customStopGestureName = customGestures.firstOrNull { it.id == customStopGestureId }?.name,
+    repSensitivity = repSensitivity,
+    learn = learnFromSets,
 )
 
 /**
@@ -376,7 +382,8 @@ class HeadphoneRemote(
         )
         val restSec = prefs.rest.autoRestFor(next.restSec)
         repo.logSet(next.setId, next.entryId, completed, restSec)
-        tracker?.afterLogged(detectedReps)
+        // Logged without anyone looking at the count: the tracker gets ready for the next set but learns nothing.
+        tracker?.afterLogged(detectedReps, reviewed = false)
         haptics.setLogged()
     }
 

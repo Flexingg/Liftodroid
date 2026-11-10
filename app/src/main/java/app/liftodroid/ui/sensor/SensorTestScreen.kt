@@ -3,7 +3,7 @@ package app.liftodroid.ui.sensor
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Watch
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,10 +71,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.AppContainer
-import app.liftodroid.sensor.engine.ExerciseProfile
 import app.liftodroid.sensor.engine.GestureEvent
 import app.liftodroid.sensor.engine.HeadGestureDetector
-import app.liftodroid.sensor.engine.RepDetector
+import app.liftodroid.sensor.engine.MotionAxis
+import app.liftodroid.sensor.engine.RepSensitivity
+import app.liftodroid.sensor.engine.SignalProbe
+import app.liftodroid.sensor.engine.VelocityPoint
 import app.liftodroid.sensor.model.BodyLocation
 import app.liftodroid.sensor.model.ExerciseSensorRule
 import app.liftodroid.sensor.model.HeadMotionSample
@@ -151,14 +152,13 @@ fun SensorTestScreen(
     // Live sensor values
     var latestSample by remember { mutableStateOf<HeadMotionSample?>(null) }
     var peakVertAccel by remember { mutableFloatStateOf(0f) }
-    var testReps by remember { mutableIntStateOf(0) }
-    var repPhaseText by remember { mutableStateOf("IDLE") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Test Rep Detector
-    val testDetector = remember {
-        RepDetector(ExerciseProfile.GENERIC_HEAD)
-    }
+    // The same three signals, and the same rep counting, the workout tracker uses on this sensor.
+    val probe = remember { SignalProbe() }
+    var traces by remember { mutableStateOf<Map<MotionAxis, List<VelocityPoint>>>(emptyMap()) }
+    var testReps by remember { mutableStateOf<Map<MotionAxis, Int>>(emptyMap()) }
+    val repStrictness = headphone?.headphone?.repSensitivity?.strictness ?: 1f
 
     // Stream job management
     var streamJob by remember { mutableStateOf<Job?>(null) }
@@ -166,8 +166,9 @@ fun SensorTestScreen(
     fun startStream() {
         streamJob?.cancel()
         errorMessage = null
-        testDetector.reset()
-        testReps = 0
+        probe.reset()
+        testReps = emptyMap()
+        traces = emptyMap()
         peakVertAccel = 0f
         isStreaming = true
 
@@ -183,11 +184,9 @@ fun SensorTestScreen(
                     val vertAbs = abs(sample.verticalAccel)
                     if (vertAbs > peakVertAccel) peakVertAccel = vertAbs
 
-                    // Process through test detector
-                    val event = testDetector.processSample(sample)
-                    if (event != null) {
-                        testReps = event.repIndex
-                    }
+                    probe.feed(sample)
+                    traces = MotionAxis.entries.associateWith(probe::trace)
+                    testReps = MotionAxis.entries.associateWith { probe.reps(it, repStrictness) }
                 }
         }
     }
@@ -278,11 +277,14 @@ fun SensorTestScreen(
             IconButton(onClick = { stopStream(); onClose() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.textPrimary)
             }
-            Text("Sensor Diagnostics & Limb Setup", style = Flow.type.titleLg, color = c.textPrimary, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Sensors & live signal", style = Flow.type.titleLg, color = c.textPrimary)
+                Text("Connect a sensor, see what it sends, and try the rep counter", style = Flow.type.caption, color = c.textSecondary)
+            }
         }
 
         // Sensor Hardware Source Selector
-        SectionHeader("1. Select Sensor to Test")
+        SectionHeader("Sensor")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             FlowSegmented(
                 options = listOf(
@@ -436,7 +438,7 @@ fun SensorTestScreen(
         }
 
         // Body Placement / Limb Assignment
-        SectionHeader("2. Assign Body Placement")
+        SectionHeader("Where it is worn")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             Text(
                 "Assign where this sensor is worn so LiftoDroid routes exercise data appropriately:",
@@ -485,7 +487,7 @@ fun SensorTestScreen(
         }
 
         // Live Accelerometer Diagnostics
-        SectionHeader("3. Live Accelerometer & Motion Telemetry")
+        SectionHeader("Live signal")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -493,9 +495,9 @@ fun SensorTestScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Real-Time Telemetry", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text("What the sensor is sending", style = Flow.type.bodyLg, color = c.textPrimary)
                     Text(
-                        if (isStreaming) "Streaming live at ~25-50 Hz" else "Stream paused",
+                        if (isStreaming) "Streaming live" else "Stream paused",
                         style = Flow.type.caption,
                         color = if (isStreaming) c.accent else c.textTertiary,
                     )
@@ -569,36 +571,36 @@ fun SensorTestScreen(
                 SensorMetricTile("Magnitude", "${"%.2f".format(mag)}g", Modifier.weight(1.2f))
             }
 
+            // What the rep counter listens to: the last eight seconds of each signal.
+            val laneColor = if (selectedSource == SensorSourceType.BLUETOOTH_LE) WristColor else c.accent
+            MotionAxis.entries.forEach { axis -> SignalLane(axis, traces[axis].orEmpty(), laneColor) }
+
             GestureTestCard(lastGesture, lastGestureAt, gestureCount, headphone?.headphone)
         }
 
-        // Interactive Rep Simulation Tester
-        SectionHeader("4. Rep Detection Simulator")
+        // Rep counter test
+        SectionHeader("Rep counter test")
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
             Text(
-                "Move the sensor or perform a squat / nod to test rep cycle detection:",
+                "Start the live signal, then do a few reps of any lift. Each signal counts on its own, exactly as in a workout, so you can see which one this sensor picks the movement up on. In a workout the counter learns that for you from the sets you log.",
                 style = Flow.type.caption, color = c.textSecondary,
             )
-
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Test Reps Counted", style = Flow.type.caption, color = c.textSecondary)
-                    Text(
-                        "$testReps",
-                        style = Flow.type.titleLg,
-                        color = if (testReps > 0) c.accent else c.textPrimary,
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                MotionAxis.entries.forEach { axis ->
+                    val n = testReps[axis] ?: 0
+                    SensorMetricTile(axisWords(axis).replaceFirstChar(Char::uppercase), "$n", Modifier.weight(1f), highlight = n > 0 && n == testReps.values.maxOrNull())
                 }
-
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Sensitivity: ${(headphone?.headphone?.repSensitivity ?: RepSensitivity.NORMAL).label.lowercase()} (change it in Settings)",
+                    style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.weight(1f),
+                )
                 FlowButton(
                     text = "Reset",
                     onClick = {
-                        testDetector.reset()
-                        testReps = 0
+                        probe.resetCounts()
+                        testReps = emptyMap()
                         peakVertAccel = 0f
                     },
                     icon = Icons.Rounded.Refresh,
@@ -607,98 +609,63 @@ fun SensorTestScreen(
                 )
             }
         }
+    }
+}
 
-        // Multi-Sensor Lift Intelligence
-        SectionHeader("5. Multi-Sensor Lift Intelligence")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
+/** One signal's last few seconds, in its own scale, with its name and current value. */
+@Composable
+private fun SignalLane(axis: MotionAxis, points: List<VelocityPoint>, color: Color) {
+    val c = Flow.colors
+    val last = points.lastOrNull()?.v ?: 0f
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(axisWords(axis).replaceFirstChar(Char::uppercase), style = Flow.type.caption, color = c.textSecondary)
             Text(
-                "All connected sensors (AirPods and Garmin watch) track motion concurrently across all lifts. Rep counting automatically routes to the sensor with the clearest movement signature for each lift, or you can manually swap dominance below.",
-                style = Flow.type.caption, color = c.textSecondary,
+                axisValue(axis, last, signed = true),
+                style = Flow.type.caption, fontFamily = FontFamily.Monospace, color = c.textPrimary,
             )
-
-            val knowledge = motionManager.exerciseKnowledge.collectAsStateWithLifecycle().value
-            val defaultLifts = listOf(
-                "Overhead / Shoulder Press",
-                "Bench Press",
-                "Barbell Squat",
-                "Deadlift / Hinge",
-                "Barbell Row",
-                "Bicep Curl",
-                "Pull-up / Dip",
-            )
-            val displayExercises = (knowledge.keys.map { it.replaceFirstChar(Char::titlecase) } + defaultLifts)
-                .distinctBy { it.lowercase().trim() }
-
-            displayExercises.forEach { exName ->
-                val key = exName.lowercase().trim()
-                val isWristDominant = knowledge[key]?.let { it == SensorSourceType.BLUETOOTH_LE }
-                    ?: (!key.contains("squat") && !key.contains("deadlift") && !key.contains("hinge"))
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(FlowRadius.card)
-                        .background(c.surfaceRaised)
-                        .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(exName, style = Flow.type.bodyLg, color = c.textPrimary)
-                        Text(
-                            if (isWristDominant) "Dominant: ⌚ Garmin Wrist" else "Dominant: 🎧 AirPods Head",
-                            style = Flow.type.caption,
-                            color = if (isWristDominant) Color(0xFF00E5FF) else c.accent,
-                        )
-                    }
-
-                    Box(
-                        Modifier
-                            .clip(FlowRadius.pill)
-                            .background(c.surfaceSolid)
-                            .border(1.dp, c.divider, FlowRadius.pill)
-                            .clickable {
-                                val next = if (isWristDominant) SensorSourceType.AIRPODS else SensorSourceType.BLUETOOTH_LE
-                                motionManager.saveLearnedDominantSensor(exName, next)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Rounded.SwapHoriz,
-                                contentDescription = "Swap dominance",
-                                tint = c.textPrimary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                "Swap",
-                                style = Flow.type.caption,
-                                color = c.textPrimary,
-                            )
-                        }
-                    }
-                }
+        }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(c.bgBase.copy(alpha = 0.5f))
+                .semantics { contentDescription = "${axisWords(axis)} signal" },
+        ) {
+            val mid = size.height / 2f
+            drawLine(c.textTertiary.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(0f, mid), androidx.compose.ui.geometry.Offset(size.width, mid), 1.dp.toPx())
+            if (points.size < 2) return@Canvas
+            val right = points.last().tMs
+            val left = right - GRAPH_WINDOW_MS
+            val shown = points.filter { it.tMs >= left }
+            if (shown.size < 2) return@Canvas
+            val floor = graphFloor(axis)
+            val scale = maxOf(floor, shown.maxOf { abs(it.v) } * 1.2f)
+            fun x(t: Long) = (t - left).toFloat() / GRAPH_WINDOW_MS * size.width
+            fun y(v: Float) = mid - (v / scale).coerceIn(-1f, 1f) * (mid - 4.dp.toPx())
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(x(shown[0].tMs), y(shown[0].v))
+                for (i in 1 until shown.size) lineTo(x(shown[i].tMs), y(shown[i].v))
             }
+            drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         }
     }
 }
 
 @Composable
-private fun SensorMetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+private fun SensorMetricTile(label: String, value: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
     val c = Flow.colors
     Column(
         modifier
             .clip(FlowRadius.card)
-            .background(c.surfaceRaised)
+            .background(if (highlight) c.accent.copy(alpha = 0.16f) else c.surfaceRaised)
             .padding(vertical = FlowSpace.s8, horizontal = FlowSpace.s8),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(label, style = Flow.type.caption, color = c.textTertiary)
-        Text(value, style = Flow.type.label, color = c.textPrimary, fontFamily = FontFamily.Monospace)
+        Text(value, style = Flow.type.label, color = if (highlight) c.accent else c.textPrimary, fontFamily = FontFamily.Monospace)
     }
 }
 

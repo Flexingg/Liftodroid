@@ -91,11 +91,16 @@ class WorkoutSessionService : LifecycleService() {
                     }
                     is app.liftodroid.sensor.hub.TrackerEvent.CustomGesture -> {
                         headphoneRemote?.executeAction(e.gesture.action)
+                        // Each recognition teaches the gesture a little about how you really do it.
+                        e.learned?.let { container.settings.updateCustomGesture(it) }
                     }
                     app.liftodroid.sensor.hub.TrackerEvent.Connected -> Unit
+                    is app.liftodroid.sensor.hub.TrackerEvent.Learned -> Unit // told through the tracker panel and a toast
                 }
             }
         }
+        // Training data edited in Settings (a sensor pinned, a lift forgotten): the live tracker reads it again.
+        lifecycleScope.launch { container.motion.modelsEdited.collect { tracker.refreshModel() } }
     }
 
     override fun onDestroy() {

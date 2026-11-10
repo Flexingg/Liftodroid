@@ -62,8 +62,6 @@ class TrackerShotsTest {
     private class Src(val blocked: Boolean = false) : MotionSource {
         override fun stream(): KFlow<HeadMotionSample> = flow { }
         override fun isLocationAllowed(exercise: String) = !blocked
-        override fun template(profileName: String): FloatArray? = null
-        override fun saveTemplate(profileName: String, template: FloatArray) = Unit
         override fun hasPermission() = true
     }
 
@@ -165,6 +163,68 @@ class TrackerShotsTest {
         assertEquals("SHAKE TO START", app.liftodroid.ui.sensor.trackerHeadline(ui.copy(config = ui.config.copy(start = HeadGesture.SHAKE, strength = GestureStrength.SINGLE))))
         assertEquals("TAP TO START", app.liftodroid.ui.sensor.trackerHeadline(ui.copy(config = ui.config.copy(start = null))))
         assertEquals("Shake twice to stop · or tap Stop", app.liftodroid.ui.sensor.trackerSubline(counting.copy(config = counting.config.copy(strength = GestureStrength.DOUBLE))))
+    }
+
+    // ------------------------------------------------------------------------------------------ two sensors, learning
+
+    private val wrist = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+
+    /** A press with AirPods in and a watch on: the head barely moves, the wrist does the lift. */
+    private fun twoSensors(stop: Boolean, model: app.liftodroid.sensor.engine.ExerciseMotionModel? = null): TrackerUi {
+        val src = object : MotionSource {
+            override fun stream(): KFlow<HeadMotionSample> = flow { }
+            override fun isLocationAllowed(exercise: String) = true
+            override fun hasPermission() = true
+            override fun model(exercise: String) = model
+        }
+        val tracker = SetTracker(src, clock = { System.currentTimeMillis() })
+        tracker.configure(TrackerConfig(enabled = true, start = HeadGesture.NOD, stop = HeadGesture.SHAKE, strength = GestureStrength.SINGLE))
+        tracker.setContext("s1", "Overhead Press", true)
+        val h = Signal(0).apply { still(800); nod(15f); still(11_500); if (stop) { shake(22f, 1f); still(700) } }
+        val w = Signal(10, source = wrist).apply {
+            still(2600)
+            upFirstRep(0.75f, 0.5f, 650, 900); upFirstRep(0.68f, 0.5f, 720, 900); upFirstRep(0.55f, 0.5f, 900, 900); upFirstRep(0.45f, 0.5f, 1000, 900)
+            still(3000)
+        }
+        val end = maxOf(h.samples.last().timestampMs, w.samples.last().timestampMs)
+        val shift = System.currentTimeMillis() + 900 - end
+        val all = (h.noisy() + w.noisy()).filter { it.timestampMs <= h.samples.last().timestampMs }.sortedBy { it.timestampMs }
+        all.forEach { tracker.ingest(it.copy(timestampMs = it.timestampMs + shift)) }
+        return tracker.ui.value
+    }
+
+    @Test fun `with two sensors each gets a lane and a chip, and the one doing the lift counts`() {
+        val ui = twoSensors(stop = false)
+        assertEquals(TrackerStatus.COUNTING, ui.status)
+        assertEquals(wrist, ui.dominantSensor)
+        assertEquals(4, ui.reps)
+        show(ui, "two-sensors")
+        compose.onNodeWithContentDescription("Wrist sensor, counting, sees 4 reps").assertExists()
+        compose.onNodeWithContentDescription("Head sensor, tap to count here, sees 0 reps").assertExists()
+        compose.onNodeWithText("New lift · counts on wrist up/down · log a set to start training").assertExists()
+    }
+
+    @Test fun `tapping the other sensor's chip asks to count there`() {
+        val log = mutableListOf<String>()
+        show(twoSensors(stop = false), actions = TrackerActions(onToggleSensor = { log += "switch" }))
+        compose.onNodeWithContentDescription("Head sensor, tap to count here, sees 0 reps").performClick()
+        assertEquals(listOf("switch"), log)
+    }
+
+    @Test fun `a trained lift says how well the counter knows it`() {
+        val id = app.liftodroid.sensor.engine.ChannelId(wrist, app.liftodroid.sensor.engine.MotionAxis.VERTICAL)
+        val model = app.liftodroid.sensor.engine.ExerciseMotionModel(
+            name = "Overhead Press",
+            channels = mapOf(id.key to app.liftodroid.sensor.engine.ChannelModel(amp = 1.1f, periodMs = 2400f, firstDir = 1, score = 0.9f, sets = 12)),
+            active = id.key,
+            history = (1..10).map { app.liftodroid.sensor.engine.SetOutcome(it.toLong(), 8, if (it == 4) 9 else 8, id.key) },
+            totalSets = 12,
+        )
+        val ui = twoSensors(stop = true, model = model)
+        assertEquals(TrackerStatus.STOPPED, ui.status)
+        show(ui, "two-sensors-stopped")
+        compose.onNodeWithText("Tuned · 12 sets · 90% exact · counts on wrist up/down").assertExists()
+        compose.onNodeWithText("Correct").assertExists()
     }
 
     // ------------------------------------------------------------------------------------------ in the workout

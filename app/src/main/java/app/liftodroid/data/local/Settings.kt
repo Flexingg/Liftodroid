@@ -12,6 +12,7 @@ import app.liftodroid.data.remote.ClientIdentity
 import app.liftodroid.data.remote.LiftosaurApi.Companion.LiftoJson
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.KeyStore
@@ -37,7 +38,6 @@ data class UserPrefs(
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
     val garminDeviceAddress: String? = null,
     val garminDeviceName: String? = null,
-    val exerciseSensorKnowledge: Map<String, String> = emptyMap(),
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -80,6 +80,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
                 customStartGestureId = it[GESTURE_CUSTOM_START_ID],
                 customStopGestureId = it[GESTURE_CUSTOM_STOP_ID],
+                repSensitivity = app.liftodroid.sensor.engine.RepSensitivity.fromKey(it[REP_SENSITIVITY]),
+                learnFromSets = it[REP_LEARN] ?: true,
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
@@ -88,7 +90,6 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
             garminDeviceAddress = it[GARMIN_DEVICE_ADDRESS],
             garminDeviceName = it[GARMIN_DEVICE_NAME],
-            exerciseSensorKnowledge = runCatching { LiftoJson.decodeFromString<Map<String, String>>(it[EXERCISE_SENSOR_KNOWLEDGE_JSON] ?: "") }.getOrNull().orEmpty(),
         )
     }
 
@@ -127,6 +128,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[GESTURE_LOG_ON_STOP] = h.logSetOnStopGestureWhenStopped
         if (h.customStartGestureId == null) it.remove(GESTURE_CUSTOM_START_ID) else it[GESTURE_CUSTOM_START_ID] = h.customStartGestureId
         if (h.customStopGestureId == null) it.remove(GESTURE_CUSTOM_STOP_ID) else it[GESTURE_CUSTOM_STOP_ID] = h.customStopGestureId
+        it[REP_SENSITIVITY] = h.repSensitivity.key
+        it[REP_LEARN] = h.learnFromSets
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
@@ -141,9 +144,31 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[CUSTOM_GESTURES_JSON] = LiftoJson.encodeToString(gestures)
     }
 
-    suspend fun setExerciseSensorKnowledge(knowledge: Map<String, String>) = ds.edit {
-        it[EXERCISE_SENSOR_KNOWLEDGE_JSON] = LiftoJson.encodeToString(knowledge)
+    /** Replace one custom gesture (by id), leaving the rest as they are. Does nothing if it has been deleted. */
+    suspend fun updateCustomGesture(gesture: app.liftodroid.sensor.gesture.CustomHeadGesture) = ds.edit {
+        val current = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty()
+        if (current.any { g -> g.id == gesture.id }) {
+            it[CUSTOM_GESTURES_JSON] = LiftoJson.encodeToString(current.map { g -> if (g.id == gesture.id) gesture else g })
+        }
     }
+
+    /**
+     * What the rep counter has learned about each exercise. Its own flow, so the rest of the settings don't decode
+     * it on every change.
+     */
+    val motionModels: Flow<Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>> =
+        ds.data.map { it[MOTION_MODELS_JSON] }.distinctUntilChanged().map(::decodeModels)
+
+    /** Read, change and write the learned models in one step, so two writers can't lose each other's update. */
+    suspend fun editMotionModels(
+        change: (Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>) -> Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>,
+    ) = ds.edit {
+        it[MOTION_MODELS_JSON] = LiftoJson.encodeToString(change(decodeModels(it[MOTION_MODELS_JSON])))
+    }
+
+    private fun decodeModels(json: String?): Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel> =
+        if (json.isNullOrBlank()) emptyMap()
+        else runCatching { LiftoJson.decodeFromString<Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>>(json) }.getOrNull().orEmpty()
 
     suspend fun setGarminDevice(address: String?, name: String?) = ds.edit {
         if (address == null) it.remove(GARMIN_DEVICE_ADDRESS) else it[GARMIN_DEVICE_ADDRESS] = address
@@ -179,7 +204,9 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val GESTURE_LOG_ON_STOP = booleanPreferencesKey("gesture_log_on_stop")
         val CUSTOM_GESTURES_JSON = stringPreferencesKey("custom_gestures_json")
-        val EXERCISE_SENSOR_KNOWLEDGE_JSON = stringPreferencesKey("exercise_sensor_knowledge_json")
+        val MOTION_MODELS_JSON = stringPreferencesKey("motion_models_json")
+        val REP_SENSITIVITY = stringPreferencesKey("rep_sensitivity")
+        val REP_LEARN = booleanPreferencesKey("rep_learn")
         val GARMIN_DEVICE_ADDRESS = stringPreferencesKey("garmin_device_address")
         val GARMIN_DEVICE_NAME = stringPreferencesKey("garmin_device_name")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")

@@ -1,19 +1,30 @@
 package app.liftodroid.sensor.hub
 
-import app.liftodroid.sensor.engine.ExerciseProfile
+import app.liftodroid.sensor.engine.AngleFilter
+import app.liftodroid.sensor.engine.ChannelId
 import app.liftodroid.sensor.engine.ConcentricLobes
+import app.liftodroid.sensor.engine.CountingFilter
+import app.liftodroid.sensor.engine.ExerciseMotionModel
+import app.liftodroid.sensor.engine.ExerciseProfile
 import app.liftodroid.sensor.engine.GestureEvent
 import app.liftodroid.sensor.engine.GestureSensitivity
 import app.liftodroid.sensor.engine.GestureStrength
 import app.liftodroid.sensor.engine.HeadGesture
 import app.liftodroid.sensor.engine.HeadGestureDetector
-import app.liftodroid.sensor.engine.OnlineRepCalibrator
-import app.liftodroid.sensor.engine.RepDetector
+import app.liftodroid.sensor.engine.LearnStage
 import app.liftodroid.sensor.engine.Lobe
+import app.liftodroid.sensor.engine.MotionAxis
+import app.liftodroid.sensor.engine.RepLearner
+import app.liftodroid.sensor.engine.RepMath
+import app.liftodroid.sensor.engine.RepSensitivity
+import app.liftodroid.sensor.engine.RepSpan
+import app.liftodroid.sensor.engine.RepTuning
+import app.liftodroid.sensor.engine.SetRecording
+import app.liftodroid.sensor.engine.SwingTracker
 import app.liftodroid.sensor.engine.VelocityEstimator
 import app.liftodroid.sensor.engine.VelocityPoint
 import app.liftodroid.sensor.model.HeadMotionSample
-import app.liftodroid.sensor.model.RepDetectionEvent
+import app.liftodroid.sensor.model.SensorSourceType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +41,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 
 /** Thrown by a [MotionSource] when there are no AirPods to connect to. */
@@ -40,17 +53,14 @@ interface MotionSource {
     /** Opens the motion stream; throws [NoAirPodsException] / [IOException] if it can't. Cancelling the collector closes it. */
     fun stream(): Flow<HeadMotionSample>
     fun isLocationAllowed(exercise: String): Boolean
-    fun template(profileName: String): FloatArray?
-    fun saveTemplate(profileName: String, template: FloatArray)
     fun hasPermission(): Boolean
     fun heartRate(): Flow<Int?> = kotlinx.coroutines.flow.emptyFlow()
-    fun onExerciseChanged(exercise: String?) {}
-    fun activeSensor(): app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS
-    fun availableSensors(): List<app.liftodroid.sensor.model.SensorSourceType> = listOf(app.liftodroid.sensor.model.SensorSourceType.AIRPODS)
-    fun setActiveSensor(source: app.liftodroid.sensor.model.SensorSourceType) {}
-    fun notifyCalibration(profileName: String, message: String) {}
-    fun saveLearnedDominantSensor(exercise: String, dominant: app.liftodroid.sensor.model.SensorSourceType) {}
-    fun getLearnedDominantSensor(exercise: String): app.liftodroid.sensor.model.SensorSourceType? = null
+    fun availableSensors(): List<SensorSourceType> = listOf(SensorSourceType.AIRPODS)
+    /** What has been learned about counting [exercise], if anything. */
+    fun model(exercise: String): ExerciseMotionModel? = null
+    fun saveModel(model: ExerciseMotionModel) {}
+    /** One line about what the counter just learned from a logged set. */
+    fun notifyCalibration(exercise: String, message: String) {}
 }
 
 /** What the lifter should be told. */
@@ -88,11 +98,19 @@ data class TrackerConfig(
     val customStopGestureId: String? = null,
     val customStartGestureName: String? = null,
     val customStopGestureName: String? = null,
+    /** How big a movement must be to count as a rep. */
+    val repSensitivity: RepSensitivity = RepSensitivity.NORMAL,
+    /** Learn from the reps the lifter logs. Off: the counter keeps what it knows and stops adapting. */
+    val learn: Boolean = true,
 ) {
     val doubleNod: Boolean get() = strength == GestureStrength.DOUBLE
 }
 
-/** One counted rep. Speeds are the estimate from head acceleration; [lossPct] is against the fastest rep so far. */
+/**
+ * One counted rep. Speeds are the estimate from acceleration; [lossPct] is against the fastest rep so far.
+ * [sizePct] is how big the movement was against a typical rep of this lift (100 = typical); [activeMs] how long it
+ * was moving.
+ */
 data class RepMark(
     val index: Int,
     val tMs: Long,
@@ -100,6 +118,21 @@ data class RepMark(
     val mean: Float,
     val lossPct: Float,
     val hasSpeed: Boolean,
+    val sizePct: Int = 100,
+    val activeMs: Long = 0L,
+)
+
+/** What the counter knows about the lift on screen, for the panel. */
+data class LearningUi(
+    val stage: LearnStage = LearnStage.NEW,
+    val sets: Int = 0,
+    val accuracyPct: Int? = null,
+    /** The signal doing the counting, in words ("wrist up/down"). */
+    val channel: String = "",
+    /** True when the lifter chose the sensor; false when the counter did. */
+    val pinned: Boolean = false,
+    /** What the last logged set taught, if it was this lift. */
+    val note: String? = null,
 )
 
 data class TrackerUi(
@@ -107,8 +140,9 @@ data class TrackerUi(
     val reps: Int = 0,
     val config: TrackerConfig = TrackerConfig(),
     val exercise: String? = null,
-    /** The live speed trace (up positive), newest last. Frozen while [status] is STOPPED. */
+    /** The head sensor's live signal, newest last. Frozen while [status] is STOPPED. */
     val trace: List<VelocityPoint> = emptyList(),
+    /** The wrist sensor's live signal. */
     val garminTrace: List<VelocityPoint> = emptyList(),
     val marks: List<RepMark> = emptyList(),
     /** Slowdown of the latest rep against the fastest, in percent; null until a rep has a speed. */
@@ -119,11 +153,24 @@ data class TrackerUi(
     val lastGesture: GestureEvent? = null,
     val countingSinceMs: Long = 0L,
     val heartRate: Int? = null,
-    val activeSensor: app.liftodroid.sensor.model.SensorSourceType = app.liftodroid.sensor.model.SensorSourceType.AIRPODS,
-    val availableSensors: List<app.liftodroid.sensor.model.SensorSourceType> = emptyList(),
-    val dominantSensor: app.liftodroid.sensor.model.SensorSourceType? = null,
+    val activeSensor: SensorSourceType = SensorSourceType.AIRPODS,
+    val availableSensors: List<SensorSourceType> = emptyList(),
+    /** The sensor doing the counting. */
+    val dominantSensor: SensorSourceType? = null,
     val airpodsActive: Boolean = false,
     val garminActive: Boolean = false,
+    /** Which signal each sensor's trace shows. */
+    val headAxis: MotionAxis = MotionAxis.VERTICAL,
+    val wristAxis: MotionAxis = MotionAxis.VERTICAL,
+    /** How much each sensor is moving right now, 0..1. */
+    val headLevel: Float = 0f,
+    val wristLevel: Float = 0f,
+    /** What each sensor would count for this set on its own (null when it isn't sending or nothing is being counted). */
+    val headReps: Int? = null,
+    val wristReps: Int? = null,
+    /** Typical seconds per rep in this set, 0 until there are two. */
+    val tempoMs: Long = 0L,
+    val learning: LearningUi = LearningUi(),
 ) {
     val isLive: Boolean get() = status == TrackerStatus.ARMED || status == TrackerStatus.COUNTING || status == TrackerStatus.STANDBY || status == TrackerStatus.STOPPED
 }
@@ -134,17 +181,26 @@ sealed interface TrackerEvent {
     data class Rep(val index: Int) : TrackerEvent
     data class Stopped(val reps: Int) : TrackerEvent
     data class LogRequested(val reps: Int) : TrackerEvent
-    data class CustomGesture(val gesture: app.liftodroid.sensor.gesture.CustomHeadGesture) : TrackerEvent
+    /** A custom gesture was recognised. [learned] is the gesture as it should be saved after this recognition. */
+    data class CustomGesture(
+        val gesture: app.liftodroid.sensor.gesture.CustomHeadGesture,
+        val learned: app.liftodroid.sensor.gesture.CustomHeadGesture? = null,
+    ) : TrackerEvent
+    /** A logged set taught the counter something. */
+    data class Learned(val exercise: String, val message: String, val retuned: Boolean) : TrackerEvent
 }
 
 /**
- * The live link between a head-worn sensor and the set on screen.
+ * The live link between the body-worn sensors and the set on screen.
  *
- * One AirPods stream is held open for the whole workout (connecting takes seconds, far too slow per set). Every
- * sample feeds a gesture detector and a velocity trace; while a set is *armed* the start gesture begins counting,
- * while *counting* the rep detector runs and the stop gesture ends it, and the reps are held until the set is logged.
+ * One stream is held open for the whole workout (connecting takes seconds, far too slow per set), carrying every
+ * sensor that is on: AirPods on the head, a watch on the wrist. Every sample feeds a gesture detector and a live
+ * trace. While a set is *armed* the start gesture begins counting; while *counting*, every signal of every sensor is
+ * reduced to its turning points ([SwingTracker]) and the reps are counted on the one signal that suits this lift
+ * ([RepMath.detect]); the stop gesture ends it, and the reps are held until the set is logged. Logging hands the
+ * whole recording to [RepLearner] with the reps you actually did, which is how the counter gets better at each lift.
+ *
  * Whoever is on screen tells the tracker which set that is ([setContext]) and when it's logged ([afterLogged]).
- *
  * A manual [startCounting]/[stopCounting] always works too: gestures are a convenience, never the only way.
  */
 class SetTracker(
@@ -152,6 +208,50 @@ class SetTracker(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private enum class Link { IDLE, NEEDS_PERMISSION, CONNECTING, CONNECTED, NO_AIRPODS, ERROR }
+
+    /** One sensor: its filters, its live trace, and how lively it is. */
+    private class Lane(val source: SensorSourceType) {
+        /** The speed signal reps are counted on, and each rep's push is measured on. */
+        val counting = CountingFilter()
+        val lobes = ConcentricLobes()
+        val pitch = AngleFilter()
+        val roll = AngleFilter()
+        val customGestures = app.liftodroid.sensor.gesture.CustomGestureDetector()
+        val trace = ArrayDeque<VelocityPoint>()
+        var frozen: List<VelocityPoint>? = null
+        var axis = MotionAxis.VERTICAL
+        var seen = false
+        var lastWallMs = 0L
+        var lastStreamMs = 0L
+        var level = 0f
+
+        fun reset() {
+            counting.reset(); lobes.reset(); pitch.reset(); roll.reset(); customGestures.reset()
+            frozen = null
+        }
+    }
+
+    /** What the counter last learned from, kept so the lesson can be redone if that set's reps are corrected. */
+    private data class Taught(
+        val setId: String?,
+        val exercise: String,
+        val recording: SetRecording,
+        val used: ChannelId?,
+        val detected: Int,
+        val confirmed: Int,
+        val before: ExerciseMotionModel,
+        val profile: ExerciseProfile,
+        val atMs: Long,
+    )
+
+    /** One stretch of counting: a set that was stopped and picked up again has two. */
+    private class Segment {
+        val trackers = HashMap<ChannelId, SwingTracker>()
+        val lobes = HashMap<SensorSourceType, ArrayList<Lobe>>()
+        val started = HashSet<SensorSourceType>()
+        /** Nothing after this counts (the stop gesture's own movement). */
+        var endMs = Long.MAX_VALUE
+    }
 
     private val lock = Any()
     private val _ui = MutableStateFlow(TrackerUi())
@@ -166,18 +266,9 @@ class SetTracker(
     val holdOff = MutableStateFlow(false)
 
     private val gestures = HeadGestureDetector()
-    private val airpodsCustomGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
-    private val garminCustomGestureDetector = app.liftodroid.sensor.gesture.CustomGestureDetector()
-    private val velocity = VelocityEstimator()
-    private val garminVelocity = VelocityEstimator()
-    private val lobes = ConcentricLobes()
-    /** Recent upward pushes not yet matched to a counted rep, and counted reps still waiting for their push. */
-    private val freeLobes = ArrayList<Lobe>()
-    private val awaiting = ArrayList<Int>()
-    private var detector: RepDetector? = null
-    private var profile: ExerciseProfile? = null
-    private var lastCompletedDetector: RepDetector? = null
-    private var lastCompletedProfile: ExerciseProfile? = null
+    private val head = Lane(SensorSourceType.AIRPODS)
+    private val wrist = Lane(SensorSourceType.BLUETOOTH_LE)
+    private val segments = ArrayList<Segment>()
 
     private var cfg = TrackerConfig()
     private var link = Link.IDLE
@@ -186,26 +277,25 @@ class SetTracker(
     private var stopped = false
     private var armedCtx = false
     private var exercise: String? = null
-    private var manualDominance: app.liftodroid.sensor.model.SensorSourceType? = null
+    private var profile: ExerciseProfile = ExerciseProfile.GENERIC
+    private var model: ExerciseMotionModel? = null
+    /** The signal counting this set. Chosen when counting starts; may move while nothing has been learned yet. */
+    private var channel: ChannelId? = null
     private var setId: String? = null
     private var lastSampleMs = 0L
-    private var lastAirpodsSampleMs = 0L
-    private var lastGarminSampleMs = 0L
-    private var airpodsMotionSum = 0f
-    private var airpodsMotionCount = 0
-    private var garminMotionSum = 0f
-    private var garminMotionCount = 0
     /** Timestamp of the newest sample: "now" on the stream's own clock (equal to wall time on a real stream). */
     private var streamNowMs = 0L
     private var countingSince = 0L
     private var settleUntil = 0L
-    private var repOffset = 0
+    private var lastSurveyMs = 0L
+    private var headReps: Int? = null
+    private var wristReps: Int? = null
+    private var tempoMs = 0L
     private var lastGesture: GestureEvent? = null
-    private var frozen: List<VelocityPoint>? = null
-    private var frozenGarmin: List<VelocityPoint>? = null
-    private val marks = ArrayList<RepMark>()
-    private val trace = ArrayDeque<VelocityPoint>()
-    private val garminTrace = ArrayDeque<VelocityPoint>()
+    private var learnNote: String? = null
+    private var lastTaught: Taught? = null
+    private var learnNoteFor: String? = null
+    private var marks: List<RepMark> = emptyList()
     private var currentHr: Int? = null
     private val retry = Channel<Unit>(Channel.CONFLATED)
 
@@ -215,12 +305,14 @@ class SetTracker(
         cfg = c
         gestures.strength = c.strength
         gestures.sensitivity = c.sensitivity
-        airpodsCustomGestureDetector.gestures = c.customGestures
-        garminCustomGestureDetector.gestures = c.customGestures
+        head.customGestures.gestures = c.customGestures
+        wrist.customGestures.gestures = c.customGestures
         if (!c.enabled) {
             link = Link.IDLE
             linkMessage = null
             resetSet()
+        } else if (counting || stopped) {
+            recount()
         }
     }
 
@@ -235,24 +327,36 @@ class SetTracker(
         }
         if (exercise != this.exercise) {
             this.exercise = exercise
-            manualDominance = exercise?.let { source.getLearnedDominantSensor(it) }
-            profile = exercise?.let(ExerciseProfile::forExercise)
-            source.onExerciseChanged(exercise)
+            profile = exercise?.let(ExerciseProfile::forExercise) ?: ExerciseProfile.GENERIC
+            model = exercise?.let(source::model)
         }
         armedCtx = armed
     }
 
-    /** Easily swaps between Wrist dominant and Head dominant, immediately remembering the choice for this lift. */
+    /** Count on the other sensor, and remember that choice for this lift. */
     fun toggleSensor() = locked {
-        val current = currentDominantSensor()
-        val next = if (current == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
-            app.liftodroid.sensor.model.SensorSourceType.AIRPODS
-        } else {
-            app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
+        val current = (channel ?: pickChannel()).source
+        pinSensorLocked(if (current == SensorSourceType.BLUETOOTH_LE) SensorSourceType.AIRPODS else SensorSourceType.BLUETOOTH_LE)
+    }
+
+    /** Count this lift on [sensor], or let the counter choose again with null. */
+    fun pinSensor(sensor: SensorSourceType?) = locked { pinSensorLocked(sensor) }
+
+    private fun pinSensorLocked(sensor: SensorSourceType?) {
+        val ex = exercise ?: return
+        val updated = (model ?: source.model(ex) ?: ExerciseMotionModel(name = ex)).copy(pinnedSource = sensor?.id)
+        model = updated
+        source.saveModel(updated)
+        if (counting || stopped) {
+            channel = pickChannel()
+            recount()
         }
-        manualDominance = next
-        exercise?.let { source.saveLearnedDominantSensor(it, next) }
-        source.setActiveSensor(next)
+    }
+
+    /** The settings changed outside (the training data screen): read this lift's model again. */
+    fun refreshModel() = locked {
+        model = exercise?.let(source::model)
+        if (counting || stopped) recount()
     }
 
     // ------------------------------------------------------------------------------------------ the set
@@ -279,142 +383,137 @@ class SetTracker(
     }
 
     /**
-     * The set was logged with [confirmedReps]. Teach the rep detector from what you actually did, then get ready for
-     * the next set.
+     * The set was logged with [confirmedReps]. Teach the counter from what you actually did, then get ready for the
+     * next set. [reviewed] is false when nobody looked at the number (a set logged hands-free by a button or a
+     * gesture): the counter's own count agreeing with itself teaches nothing, so nothing is learned.
      */
-    fun afterLogged(confirmedReps: Int) = locked {
-        val d = detector ?: lastCompletedDetector
-        val p = profile ?: lastCompletedProfile
-        if (d != null && p != null && confirmedReps > 0) {
-            val report = OnlineRepCalibrator.calibrate(d, confirmedReps)
-            d.personalTemplate?.let { source.saveTemplate(p.name, it) }
-            source.notifyCalibration(p.name, report.message)
+    fun afterLogged(confirmedReps: Int, reviewed: Boolean = true) = locked {
+        val ex = exercise
+        val recording = recording()
+        val tracked = (counting || stopped) && recording.values.any { segs -> segs.any { it.size >= 3 } }
+        if (ex != null && confirmedReps > 0 && cfg.learn && tracked && reviewed) {
+            val taught = Taught(setId, ex, recording, channel, marks.size, confirmedReps, model ?: ExerciseMotionModel(name = ex), profile, clock())
+            lastTaught = taught
+            teach(taught, confirmedReps)
         }
-        learnDominance()
         resetSet()
     }
 
-    private fun learnDominance() {
-        val ex = exercise ?: return
-        if (manualDominance != null) return // Lifter's manual selection takes precedence!
-        if (garminMotionCount >= 10 && airpodsMotionCount >= 10) {
-            val gAvg = garminMotionSum / garminMotionCount
-            val aAvg = airpodsMotionSum / airpodsMotionCount
-            val learned = when {
-                gAvg > aAvg * 1.25f -> app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-                aAvg > gAvg * 1.25f -> app.liftodroid.sensor.model.SensorSourceType.AIRPODS
-                else -> null
-            }
-            if (learned != null) {
-                source.saveLearnedDominantSensor(ex, learned)
-            }
-        }
+    /**
+     * A set that was already logged has had its reps changed to [confirmedReps]. If it is the set the counter last
+     * learned from, and nothing has been learned since, learn it again with the right number: the first lesson is
+     * taken back, not added to.
+     */
+    fun correctLogged(setId: String, confirmedReps: Int) = locked {
+        val t = lastTaught ?: return@locked
+        if (t.setId != setId || confirmedReps <= 0 || confirmedReps == t.confirmed || !cfg.learn) return@locked
+        val stored = source.model(t.exercise)
+        if (stored?.history?.lastOrNull()?.atMs != t.atMs) return@locked
+        lastTaught = t.copy(confirmed = confirmedReps)
+        teach(t, confirmedReps)
     }
 
-    private fun currentDominantSensor(): app.liftodroid.sensor.model.SensorSourceType {
-        manualDominance?.let { return it }
-
-        val ex = exercise
-        if (ex != null) {
-            val learned = source.getLearnedDominantSensor(ex)
-            if (learned != null) return learned
-
-            if (garminMotionCount >= 8 && airpodsMotionCount >= 8) {
-                val gAvg = garminMotionSum / garminMotionCount
-                val aAvg = airpodsMotionSum / airpodsMotionCount
-                if (gAvg > aAvg * 1.3f) return app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-                if (aAvg > gAvg * 1.3f) return app.liftodroid.sensor.model.SensorSourceType.AIRPODS
-            }
-
-            val p = profile
-            if (p != null) {
-                if (p.name == "PRESS" || p.name == "ARM_ISOLATION") {
-                    if (lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 5000L) {
-                        return app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-                    }
-                }
-            }
-        }
-        val garminLive = lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 4000L
-        val airpodsLive = lastAirpodsSampleMs > 0 && clock() - lastAirpodsSampleMs < 4000L
-        return when {
-            garminLive && !airpodsLive -> app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-            airpodsLive && !garminLive -> app.liftodroid.sensor.model.SensorSourceType.AIRPODS
-            else -> source.activeSensor()
-        }
+    private fun teach(t: Taught, confirmedReps: Int) {
+        val result = RepLearner.learn(
+            model = t.before,
+            recording = t.recording,
+            used = t.used,
+            detected = t.detected,
+            confirmed = confirmedReps,
+            strictness = cfg.repSensitivity.strictness,
+            defaultDir = t.profile::firstDirFor,
+            nowMs = t.atMs,
+        )
+        // A sensor pinned since the set was logged stays pinned.
+        val pin = source.model(t.exercise)?.pinnedSource ?: t.before.pinnedSource
+        val learned = result.model.copy(pinnedSource = pin)
+        source.saveModel(learned)
+        if (exercise != null && ExerciseMotionModel.key(exercise!!) == ExerciseMotionModel.key(t.exercise)) model = learned
+        source.notifyCalibration(t.exercise, result.message)
+        learnNote = result.message
+        learnNoteFor = t.exercise
+        _events.tryEmit(TrackerEvent.Learned(t.exercise, result.message, result.retuned))
     }
 
     // ------------------------------------------------------------------------------------------ samples
 
     /** One motion sample from the stream. Also the entry point for tests. */
     fun ingest(s: HeadMotionSample) = locked {
+        val t = s.timestampMs
         lastSampleMs = clock()
-        streamNowMs = s.timestampMs
+        streamNowMs = t
         if (link != Link.CONNECTED) {
             link = Link.CONNECTED
             linkMessage = null
             _events.tryEmit(TrackerEvent.Connected)
         }
 
-        val isGarmin = s.source == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE
-        val sampleSpeed: Float
+        val isWrist = s.source == SensorSourceType.BLUETOOTH_LE
+        val lane = if (isWrist) wrist else head
+        val dtMs = if (lane.seen) (t - lane.lastStreamMs).coerceIn(1L, 250L) else 40L
+        lane.seen = true
+        lane.lastWallMs = lastSampleMs
+        lane.lastStreamMs = t
 
-        if (isGarmin) {
-            lastGarminSampleMs = clock()
-            val gv = garminVelocity.process(s)
-            sampleSpeed = gv
-            garminTrace.addLast(VelocityPoint(s.timestampMs, gv))
-            while (garminTrace.isNotEmpty() && garminTrace.first().tMs < s.timestampMs - TRACE_KEEP_MS) {
-                garminTrace.removeFirst()
-            }
-            if (counting) {
-                garminMotionSum += kotlin.math.abs(s.verticalAccel)
-                garminMotionCount++
-            }
-        } else {
-            lastAirpodsSampleMs = clock()
-            val v = velocity.process(s)
-            sampleSpeed = v
-            trace.addLast(VelocityPoint(s.timestampMs, v))
-            while (trace.isNotEmpty() && trace.first().tMs < s.timestampMs - TRACE_KEEP_MS) {
-                trace.removeFirst()
-            }
-            if (counting) {
-                airpodsMotionSum += kotlin.math.abs(s.verticalAccel)
-                airpodsMotionCount++
-            }
+        // The three signals this sensor offers.
+        lane.counting.feed(s.verticalAccel, dtMs)
+        val v = lane.counting.speed
+        val pitch = lane.pitch.feed(s.pitchDeg, dtMs)
+        val roll = lane.roll.feed(s.rollDeg, dtMs)
+        lane.level += (abs(v) - lane.level) * (1f - exp(-dtMs / 400f))
+
+        val active = channel ?: pickChannel()
+        val showAxis = if (active.source == lane.source) active.axis else profile.axisFor(lane.source)
+        if (showAxis != lane.axis) {
+            lane.axis = showAxis
+            if (lane.frozen == null) lane.trace.clear()
         }
+        val shown = when (showAxis) {
+            MotionAxis.VERTICAL -> lane.counting.speed
+            MotionAxis.PITCH -> lane.pitch.centred
+            MotionAxis.ROLL -> lane.roll.centred
+        }
+        lane.trace.addLast(VelocityPoint(t, shown))
+        while (lane.trace.isNotEmpty() && lane.trace.first().tMs < t - TRACE_KEEP_MS) lane.trace.removeFirst()
 
-        val dominant = currentDominantSensor()
-        val isDominantSample = (dominant == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && isGarmin) ||
-                               (dominant != app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE && !isGarmin)
+        val lobe = lane.lobes.feed(t, v)
 
-        if (isDominantSample) {
-            lobes.feed(s.timestampMs, sampleSpeed)?.let { onLobe(it) }
+        if (counting && t >= settleUntil) {
+            val seg = segments.last()
+            if (seg.started.add(lane.source)) lane.counting.settle() // the set starts from rest
+            seg.trackers.getOrPut(ChannelId(lane.source, MotionAxis.VERTICAL)) { SwingTracker(MotionAxis.VERTICAL) }.feed(t, lane.counting.speed)
+            seg.trackers.getOrPut(ChannelId(lane.source, MotionAxis.PITCH)) { SwingTracker(MotionAxis.PITCH) }.feed(t, pitch)
+            seg.trackers.getOrPut(ChannelId(lane.source, MotionAxis.ROLL)) { SwingTracker(MotionAxis.ROLL) }.feed(t, roll)
+            if (lobe != null && lobe.startMs >= settleUntil) seg.lobes.getOrPut(lane.source) { ArrayList() }.add(lobe)
         }
 
         val listening = cfg.enabled && (counting || stopped || (armedCtx && supported()))
-        val g = if (listening && !isGarmin) gestures.process(s) else null.also { if (!isGarmin) gestures.reset() }
+        val g = if (listening && !isWrist) gestures.process(s) else null.also { if (!isWrist) gestures.reset() }
         if (g != null) lastGesture = g
 
         var customTriggered = false
         if (cfg.enabled) {
-            val cgDetector = if (isGarmin) garminCustomGestureDetector else airpodsCustomGestureDetector
-            val cg = cgDetector.process(s)
+            val cg = lane.customGestures.process(s)
             if (cg != null) {
-                _events.tryEmit(TrackerEvent.CustomGesture(cg))
+                val learned = if (cfg.learn) lane.customGestures.lastMatch?.takeIf { it.gesture.id == cg.id }?.let(cg::reinforced) else null
+                _events.tryEmit(TrackerEvent.CustomGesture(cg, learned))
                 val isStart = cg.id == cfg.customStartGestureId || cg.action == app.liftodroid.session.HeadphoneAction.START_SET
                 val isStop = cg.id == cfg.customStopGestureId || cg.action == app.liftodroid.session.HeadphoneAction.STOP_SET
 
                 if (isStart) {
                     when {
-                        armedCtx && supported() -> { begin(null); customTriggered = true }
+                        counting -> Unit
                         stopped -> { resume(null); customTriggered = true }
+                        armedCtx && supported() -> { begin(null); customTriggered = true }
                     }
                 }
                 if (!customTriggered && isStop) {
                     when {
-                        counting && s.timestampMs - countingSince > MIN_COUNT_MS -> { end(null); customTriggered = true }
+                        counting && t - countingSince > MIN_COUNT_MS -> {
+                            // The gesture's own movement must not leave a rep behind: cut where it began.
+                            end(null, cutMs = t - cg.durationMs.coerceIn(300L, 2500L) - 150L)
+                            customTriggered = true
+                        }
                         stopped && cfg.logOnStopWhenStopped -> {
                             _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
                             customTriggered = true
@@ -427,10 +526,12 @@ class SetTracker(
         if (!customTriggered) {
             when {
                 counting -> {
-                    if (isDominantSample && s.timestampMs >= settleUntil) {
-                        detector?.processSample(s)?.let { onRep(it, s.timestampMs) }
+                    if (g != null && cfg.customStopGestureId == null && g.gesture == cfg.stop && t - countingSince > MIN_COUNT_MS) {
+                        end(g)
+                    } else if (t >= settleUntil) {
+                        if (t - lastSurveyMs >= SURVEY_MS) survey(t)
+                        if (lane.source == channel?.source || lobe != null) recount()
                     }
-                    if (g != null && cfg.customStopGestureId == null && g.gesture == cfg.stop && s.timestampMs - countingSince > MIN_COUNT_MS) end(g)
                 }
                 stopped -> {
                     if (g != null && cfg.customStartGestureId == null && g.gesture == cfg.start) {
@@ -447,7 +548,7 @@ class SetTracker(
     // ------------------------------------------------------------------------------------------ connection
 
     /**
-     * Holds the AirPods connection open until cancelled, reconnecting when it drops. Run it only while tracking is
+     * Holds the sensor connection open until cancelled, reconnecting when it drops. Run it only while tracking is
      * wanted; it reports progress through [ui].
      */
     suspend fun run() = coroutineScope {
@@ -472,13 +573,13 @@ class SetTracker(
                 setLink(Link.CONNECTING, null)
                 try {
                     source.stream().collect { backoff = FIRST_BACKOFF_MS; ingest(it) }
-                    setLink(Link.ERROR, "Your AirPods stopped sending motion data.")
+                    setLink(Link.ERROR, "Your sensors stopped sending motion data.")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: NoAirPodsException) {
                     setLink(Link.NO_AIRPODS, e.message)
                 } catch (e: Throwable) {
-                    setLink(Link.ERROR, e.message ?: "Couldn't read your AirPods.")
+                    setLink(Link.ERROR, e.message ?: "Couldn't read your sensors.")
                 }
                 withTimeoutOrNull(backoff) { retry.receive() }
                 backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
@@ -501,113 +602,177 @@ class SetTracker(
         if (l != Link.CONNECTED && counting) end(null) // never keep counting a set whose sensor is gone
     }
 
-    // ------------------------------------------------------------------------------------------ internals
+    // ------------------------------------------------------------------------------------------ counting
 
     private fun supported(): Boolean = exercise?.let(source::isLocationAllowed) ?: true
 
+    private fun isLive(lane: Lane) = lane.seen && clock() - lane.lastWallMs < LIVE_MS
+
+    private fun liveSources(): Set<SensorSourceType> = buildSet {
+        if (isLive(head)) add(head.source)
+        if (isLive(wrist)) add(wrist.source)
+    }
+
+    /**
+     * The signal to count on: the one this lift has been learned on, if that sensor is sending (and is the one the
+     * lifter pinned, if they pinned one); otherwise the profile's first guess.
+     */
+    private fun pickChannel(): ChannelId {
+        val live = liveSources()
+        val m = model
+        val pin = m?.pinned
+        fun usable(id: ChannelId) = (pin == null || id.source == pin || pin !in live) && (live.isEmpty() || id.source in live)
+        m?.activeChannel?.takeIf(::usable)?.let { return it }
+        // Pinned to a sensor other than the learned one: the best signal seen on that sensor so far.
+        m?.channels?.entries
+            ?.mapNotNull { (k, cm) -> ChannelId.fromKey(k)?.takeIf(::usable)?.takeIf { cm.score > 0f }?.let { it to cm.score } }
+            ?.maxByOrNull { it.second }?.let { return it.first }
+        return profile.defaultChannel(live, pin)
+    }
+
+    private fun tuningFor(id: ChannelId): RepTuning {
+        val cm = model?.channels?.get(id.key)
+        return RepTuning(
+            firstDir = cm?.firstDir?.takeIf { it != 0 } ?: profile.firstDirFor(id),
+            frac = cm?.frac ?: RepTuning.DEFAULT_FRAC,
+            learnedAmp = cm?.amp?.takeIf { it > 0f },
+            strictness = cfg.repSensitivity.strictness,
+            minActiveMs = profile.minActiveMs,
+        )
+    }
+
+    private fun pointsOf(id: ChannelId): List<List<app.liftodroid.sensor.engine.TurningPoint>> =
+        segments.map { it.trackers[id]?.points(it.endMs).orEmpty() }
+
+    private fun repsOn(id: ChannelId): List<RepSpan> = RepMath.detect(pointsOf(id), id.axis, tuningFor(id))
+
+    /** Everything the sensors saw this set, as the learner wants it. */
+    private fun recording(): SetRecording {
+        val ids = segments.flatMap { it.trackers.keys }.toSet()
+        return ids.associateWith(::pointsOf)
+    }
+
+    /**
+     * Every so often while counting: what would each sensor count on its own? That feeds the panel, and lets the
+     * counter move to the signal that is plainly doing the lift when the first guess sees nothing or only a
+     * ragged mess, as long as nothing has been learned to say otherwise (and only within a pinned sensor).
+     */
+    private fun survey(t: Long) {
+        lastSurveyMs = t
+        val current = channel ?: return
+        val live = liveSources()
+        if (current.source !in live && live.isNotEmpty()) channel = pickChannel()
+
+        val counts = HashMap<ChannelId, List<RepSpan>>()
+        for (src in live) for (axis in MotionAxis.entries) {
+            val id = ChannelId(src, axis)
+            counts[id] = repsOn(id)
+        }
+        fun bestOf(src: SensorSourceType): Int? {
+            if (src !in live) return null
+            val mine = channel?.takeIf { it.source == src }
+            if (mine != null) return counts[mine]?.size ?: 0
+            val learned = model?.channels?.entries?.mapNotNull { (k, cm) -> ChannelId.fromKey(k)?.takeIf { it.source == src && cm.score > 0f }?.let { it to cm.score } }
+                ?.maxByOrNull { it.second }?.first
+            return counts[learned ?: ChannelId(src, profile.axisFor(src))]?.size ?: 0
+        }
+        headReps = bestOf(head.source)
+        wristReps = bestOf(wrist.source)
+
+        val m = model
+        val now = channel ?: return
+        if (m?.activeChannel == null) {
+            val pin = m?.pinned
+            channel = RepMath.pickUnlearned(counts, now) { pin == null || it.source == pin }
+        }
+    }
+
+    /** Count the set again from its turning points, and rebuild the rep marks. */
+    private fun recount() {
+        val id = channel ?: return
+        val reps = repsOn(id)
+        val lobes = segments.flatMap { seg -> seg.lobes[id.source].orEmpty().filter { it.endMs <= seg.endMs } }
+        val typical = model?.channels?.get(id.key)?.amp?.takeIf { it > 0f } ?: RepMath.median(reps.map { it.amp })
+        val taken = HashSet<Lobe>()
+        var best = 0f
+        val fresh = reps.mapIndexed { i, r ->
+            // The rep's push starts inside it (it may end a moment after the rep is counted).
+            val lobe = lobes.filter { it !in taken && it.startMs in r.startMs..r.endMs }.maxByOrNull { it.peak }
+            val size = if (typical > 0f) (r.amp / typical * 100f).toInt() else 100
+            if (lobe == null) {
+                RepMark(i + 1, r.endMs, 0f, 0f, 0f, hasSpeed = false, sizePct = size, activeMs = r.activeMs)
+            } else {
+                taken += lobe
+                val loss = if (best > 0f) VelocityEstimator.lossPercent(max(best, lobe.mean), lobe.mean) else 0f
+                best = max(best, lobe.mean)
+                RepMark(i + 1, r.endMs, lobe.peak, lobe.mean, loss, hasSpeed = true, sizePct = size, activeMs = r.activeMs)
+            }
+        }
+        if (counting) for (i in marks.size + 1..fresh.size) _events.tryEmit(TrackerEvent.Rep(i))
+        marks = fresh
+        tempoMs = RepMath.period(reps).toLong()
+    }
+
     private fun begin(g: GestureEvent?) {
+        segments.clear()
+        marks = emptyList()
+        tempoMs = 0L
+        headReps = null
+        wristReps = null
+        head.frozen = null
+        wrist.frozen = null
+        channel = pickChannel()
+        open(g)
+    }
+
+    /** Pick counting up again after a stop, keeping what was counted. */
+    private fun resume(g: GestureEvent?) {
+        head.frozen = null
+        wrist.frozen = null
+        if (channel == null) channel = pickChannel()
+        open(g)
+    }
+
+    private fun open(g: GestureEvent?) {
         counting = true
         stopped = false
-        marks.clear()
-        freeLobes.clear()
-        awaiting.clear()
-        repOffset = 0
-        newDetector()
+        segments += Segment()
         val now = g?.endMs ?: streamNow()
         countingSince = now
         settleUntil = now + SETTLE_MS
+        lastSurveyMs = now
         gestures.reset()
         _events.tryEmit(TrackerEvent.Started)
     }
 
     private fun streamNow() = if (streamNowMs > 0) streamNowMs else clock()
 
-    /** Pick counting up again after a stop, keeping what was counted. */
-    private fun resume(g: GestureEvent?) {
-        counting = true
-        stopped = false
-        frozen = null
-        frozenGarmin = null
-        repOffset = marks.size
-        newDetector()
-        val now = g?.endMs ?: streamNow()
-        countingSince = now
-        settleUntil = now + SETTLE_MS
-        gestures.reset()
-        _events.tryEmit(TrackerEvent.Started)
-    }
-
-    private fun newDetector() {
-        val p = profile ?: ExerciseProfile.GENERIC_HEAD
-        detector = RepDetector(p.copy(), source.template(p.name)).also { it.reset() }
-    }
-
-    private fun end(g: GestureEvent?) {
+    private fun end(g: GestureEvent?, cutMs: Long? = null) {
         counting = false
         stopped = true
         // The head/wrist movement of the stop gesture itself must not leave a phantom rep behind.
-        if (g != null) marks.removeAll { it.tMs >= g.startMs - 150 }
-        awaiting.clear()
-        frozen = trace.toList()
-        frozenGarmin = garminTrace.toList()
-        lastCompletedDetector = detector
-        lastCompletedProfile = profile
+        val cut = cutMs ?: g?.let { it.startMs - 150 }
+        if (cut != null) segments.lastOrNull()?.endMs = cut
+        survey(streamNow())
+        recount()
+        head.frozen = head.trace.toList()
+        wrist.frozen = wrist.trace.toList()
         gestures.reset()
-        learnDominance()
         _events.tryEmit(TrackerEvent.Stopped(marks.size))
-    }
-
-    private fun onRep(ev: RepDetectionEvent, tMs: Long) {
-        val index = repOffset + ev.repIndex
-        marks += RepMark(index, tMs, 0f, 0f, 0f, hasSpeed = false)
-        // Its push may already have finished, or may finish a moment from now: take either.
-        val lobe = freeLobes.filter { it.endMs in (tMs - MATCH_BEFORE_MS)..(tMs + 100) }.maxByOrNull { it.endMs }
-        if (lobe != null) assign(marks.lastIndex, lobe) else awaiting += marks.lastIndex
-        _events.tryEmit(TrackerEvent.Rep(index))
-    }
-
-    private fun onLobe(l: Lobe) {
-        if (!counting) return
-        val waiting = awaiting.firstOrNull { marks.getOrNull(it)?.let { m -> l.endMs - m.tMs in -100L..MATCH_AFTER_MS } == true }
-        if (waiting != null) {
-            awaiting.remove(waiting)
-            assign(waiting, l)
-        } else {
-            freeLobes += l
-            freeLobes.removeAll { it.endMs < l.endMs - MATCH_BEFORE_MS }
-        }
-    }
-
-    /** Attach a push's speed to a counted rep, and rate it against the fastest rep so far. */
-    private fun assign(markIndex: Int, l: Lobe) {
-        freeLobes.remove(l)
-        val before = marks.filterIndexed { i, m -> i != markIndex && m.hasSpeed }
-        val best = before.maxOfOrNull { it.mean }
-        val loss = if (best != null) VelocityEstimator.lossPercent(max(best, l.mean), l.mean) else 0f
-        marks[markIndex] = marks[markIndex].copy(peak = l.peak, mean = l.mean, lossPct = loss, hasSpeed = true)
     }
 
     private fun resetSet() {
         counting = false
         stopped = false
-        marks.clear()
-        freeLobes.clear()
-        awaiting.clear()
-        lobes.reset()
-        frozen = null
-        frozenGarmin = null
-        detector = null
-        repOffset = 0
+        segments.clear()
+        marks = emptyList()
+        channel = null
+        tempoMs = 0L
+        headReps = null
+        wristReps = null
         gestures.reset()
-        airpodsCustomGestureDetector.reset()
-        garminCustomGestureDetector.reset()
-        velocity.reset()
-        garminVelocity.reset()
-        airpodsMotionSum = 0f
-        airpodsMotionCount = 0
-        garminMotionSum = 0f
-        garminMotionCount = 0
-        manualDominance = exercise?.let { source.getLearnedDominantSensor(it) }
+        head.reset()
+        wrist.reset()
     }
 
     private fun status(): TrackerStatus = when {
@@ -625,22 +790,22 @@ class SetTracker(
 
     private fun publish() {
         val st = status()
-        val speeds = marks.filter { it.hasSpeed }
-        val dom = currentDominantSensor()
-        val apLive = lastAirpodsSampleMs > 0 && clock() - lastAirpodsSampleMs < 3500L
-        val gmLive = lastGarminSampleMs > 0 && clock() - lastGarminSampleMs < 3500L
+        val active = channel ?: pickChannel()
+        val dom = active.source
+        val m = model
+        val off = st == TrackerStatus.OFF
         _ui.value = TrackerUi(
             status = st,
             reps = marks.size,
             config = cfg,
             exercise = exercise,
-            trace = if (st == TrackerStatus.OFF) emptyList() else (frozen ?: trace.toList()),
-            garminTrace = if (st == TrackerStatus.OFF) emptyList() else (frozenGarmin ?: garminTrace.toList()),
-            marks = marks.toList(),
-            lossPct = speeds.lastOrNull()?.lossPct,
+            trace = if (off) emptyList() else (head.frozen ?: head.trace.toList()),
+            garminTrace = if (off) emptyList() else (wrist.frozen ?: wrist.trace.toList()),
+            marks = marks,
+            lossPct = marks.lastOrNull { it.hasSpeed }?.lossPct,
             lastSampleMs = lastSampleMs,
             message = when (st) {
-                TrackerStatus.UNSUPPORTED -> if (dom == app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) {
+                TrackerStatus.UNSUPPORTED -> if (dom == SensorSourceType.BLUETOOTH_LE) {
                     "Wrist movement on ${exercise ?: "this lift"} is ignored per sensor routing rules."
                 } else {
                     "The head stays still on ${exercise ?: "this lift"}, so AirPods can't count it."
@@ -653,8 +818,23 @@ class SetTracker(
             activeSensor = dom,
             availableSensors = source.availableSensors(),
             dominantSensor = dom,
-            airpodsActive = apLive,
-            garminActive = gmLive,
+            airpodsActive = isLive(head),
+            garminActive = isLive(wrist),
+            headAxis = head.axis,
+            wristAxis = wrist.axis,
+            headLevel = if (isLive(head)) (head.level / LEVEL_FULL).coerceIn(0f, 1f) else 0f,
+            wristLevel = if (isLive(wrist)) (wrist.level / LEVEL_FULL).coerceIn(0f, 1f) else 0f,
+            headReps = headReps,
+            wristReps = wristReps,
+            tempoMs = tempoMs,
+            learning = LearningUi(
+                stage = m?.stage ?: LearnStage.NEW,
+                sets = m?.totalSets ?: 0,
+                accuracyPct = m?.accuracyPct,
+                channel = RepLearner.describe(active),
+                pinned = m?.pinned != null,
+                note = learnNote.takeIf { learnNoteFor != null && learnNoteFor == exercise },
+            ),
         )
     }
 
@@ -666,15 +846,18 @@ class SetTracker(
     }
 
     companion object {
-        /** How much speed history is kept (the graph shows the last 8 s of it). */
+        /** How much signal history is kept (the graph shows the last 8 s of it). */
         const val TRACE_KEEP_MS = 10_000L
         /** After the start gesture, ignore the tail of the head movement before counting reps. */
         const val SETTLE_MS = 700L
         /** A stop gesture right after starting is the same gesture still echoing; ignore it. */
         const val MIN_COUNT_MS = 1200L
-        /** A rep's upward push ended this long before, or this long after, the rep was counted. */
-        private const val MATCH_BEFORE_MS = 3_000L
-        private const val MATCH_AFTER_MS = 1_500L
+        /** How often the other signals are counted too, for the panel and for moving to a better one. */
+        private const val SURVEY_MS = 400L
+        /** A sensor that has been quiet this long isn't sending. */
+        private const val LIVE_MS = 4000L
+        /** Smoothed speed that fills a sensor's activity bar. */
+        private const val LEVEL_FULL = 0.45f
         private const val FIRST_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 15_000L
     }

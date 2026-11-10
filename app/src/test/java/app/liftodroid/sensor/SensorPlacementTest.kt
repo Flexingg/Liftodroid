@@ -89,16 +89,26 @@ class SensorPlacementTest {
         assertTrue(manager.isLocationAllowed("Bench Press", BodyLocation.WRIST))
         assertTrue(manager.isLocationAllowed("Squat", BodyLocation.WRIST))
 
-        // Dominance learning and manual persistence
-        manager.saveLearnedDominantSensor("Bench Press", SensorSourceType.BLUETOOTH_LE)
-        assertEquals(SensorSourceType.BLUETOOTH_LE, manager.getLearnedDominantSensor("Bench Press"))
+        // Training data: saved, pinned to a sensor, and forgotten
+        manager.saveModel(app.liftodroid.sensor.engine.ExerciseMotionModel("Bench Press", totalSets = 3))
+        assertEquals(3, manager.model("bench press ")!!.totalSets)
 
-        manager.saveLearnedDominantSensor("Squat", SensorSourceType.AIRPODS)
-        assertEquals(SensorSourceType.AIRPODS, manager.getLearnedDominantSensor("Squat"))
+        manager.pinSensor("Bench Press", SensorSourceType.BLUETOOTH_LE)
+        assertEquals(SensorSourceType.BLUETOOTH_LE, manager.model("Bench Press")!!.pinned)
+        assertEquals("pinning keeps what was learned", 3, manager.model("Bench Press")!!.totalSets)
+        manager.pinSensor("Bench Press", null)
+        assertEquals(null, manager.model("Bench Press")!!.pinned)
+
+        manager.pinSensor("Squat", SensorSourceType.AIRPODS)
+        assertEquals(2, manager.models.value.size)
+        manager.resetModel("Squat")
+        assertEquals(null, manager.model("Squat"))
+        manager.resetAllModels()
+        assertTrue(manager.models.value.isEmpty())
     }
 
     @Test
-    fun testGarminWatchShoulderPressSelectionAndLocationAllowed() {
+    fun testGarminWatchIsOfferedAndLearningGoesThroughTheManager() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val toast = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -111,20 +121,17 @@ class SensorPlacementTest {
         val stateFlow = connField.get(garminDriver) as kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.sensor.garmin.GarminConnectionState>
         stateFlow.value = app.liftodroid.sensor.garmin.GarminConnectionState.Connected("Venu 2", "AA:BB:CC:DD:EE:FF")
 
-        // When user navigates to Shoulder Press, Garmin should be auto-selected because WRIST is allowed for presses
-        val sensor = manager.selectSensorForExercise("Shoulder Press")
-        assertEquals(SensorSourceType.BLUETOOTH_LE, sensor)
-
-        manager.onExerciseChanged("Shoulder Press")
-        assertEquals(SensorSourceType.BLUETOOTH_LE, manager.activeSensorSource.value)
-
+        // A connected watch is offered to the tracker, and every lift is allowed on it
+        assertTrue(manager.availableSensors().contains(SensorSourceType.BLUETOOTH_LE))
         val source = manager.asSource { true }
-        // Location check through MotionSource should evaluate active sensor (Garmin = WRIST), which is allowed for Shoulder Press!
         assertTrue("Shoulder Press must be allowed on Garmin wrist", source.isLocationAllowed("Shoulder Press"))
-        assertEquals(SensorSourceType.BLUETOOTH_LE, source.activeSensor())
+
+        // What the tracker learns goes through the manager
+        source.saveModel(app.liftodroid.sensor.engine.ExerciseMotionModel("Shoulder Press", totalSets = 1))
+        assertEquals(1, source.model("Shoulder Press")!!.totalSets)
 
         // Test calibration notification feedback
-        source.notifyCalibration("Shoulder Press", "Lowered threshold to 0.58 to capture grinder reps")
-        assertEquals("⚡ Shoulder Press: Lowered threshold to 0.58 to capture grinder reps", toast.value)
+        source.notifyCalibration("Shoulder Press", "Counted all 8.")
+        assertEquals("Shoulder Press: Counted all 8.", toast.value)
     }
 }

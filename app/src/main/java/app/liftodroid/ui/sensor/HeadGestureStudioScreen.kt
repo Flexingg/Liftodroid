@@ -97,6 +97,8 @@ fun HeadGestureStudioScreen(
     val customGestures = prefs?.customGestures ?: emptyList()
 
     var showRecorderDialog by remember { mutableStateOf(false) }
+    /** The gesture another recording is being added to, if any. */
+    var addExampleTo by remember { mutableStateOf<CustomHeadGesture?>(null) }
 
     // Live testing detector
     val liveDetector = remember { CustomGestureDetector() }
@@ -308,7 +310,12 @@ fun HeadGestureStudioScreen(
                         onDelete = {
                             val updated = customGestures.filter { it.id != gesture.id }
                             scope.launch { app.settings.setCustomGestures(updated) }
-                        }
+                        },
+                        onAddExample = { addExampleTo = gesture },
+                        onForgetExamples = {
+                            val updated = customGestures.map { if (it.id == gesture.id) it.copy(examples = emptyList()) else it }
+                            scope.launch { app.settings.setCustomGestures(updated) }
+                        },
                     )
                 }
             }
@@ -332,6 +339,20 @@ fun HeadGestureStudioScreen(
         }
     }
 
+    addExampleTo?.let { target ->
+        GestureRecorderDialog(
+            app = app,
+            source = recordingSource,
+            addTo = target,
+            onDismiss = { addExampleTo = null },
+            onSave = { updatedGesture ->
+                val updated = customGestures.map { if (it.id == updatedGesture.id) updatedGesture else it }
+                scope.launch { app.settings.setCustomGestures(updated) }
+                addExampleTo = null
+            }
+        )
+    }
+
     if (showRecorderDialog) {
         GestureRecorderDialog(
             app = app,
@@ -346,6 +367,18 @@ fun HeadGestureStudioScreen(
     }
 }
 
+/** What a gesture has been taught, in a line: how many recordings it has and how often it has been recognised. */
+internal fun gestureTrainingText(g: CustomHeadGesture): String {
+    val n = 1 + g.examples.size
+    val recordings = if (n == 1) "1 recording" else "$n recordings"
+    val used = when (g.matches) {
+        0 -> "not used yet"
+        1 -> "recognised once"
+        else -> "recognised ${g.matches} times"
+    }
+    return "$recordings · $used"
+}
+
 @Composable
 private fun CustomGestureItem(
     gesture: CustomHeadGesture,
@@ -353,6 +386,8 @@ private fun CustomGestureItem(
     onActionChanged: (HeadphoneAction) -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onDelete: () -> Unit,
+    onAddExample: () -> Unit = {},
+    onForgetExamples: () -> Unit = {},
 ) {
     val c = Flow.colors
     var menuExpanded by remember { mutableStateOf(false) }
@@ -377,7 +412,7 @@ private fun CustomGestureItem(
                     Spacer(Modifier.width(FlowSpace.s8))
                     Column {
                         Text(gesture.name, style = Flow.type.body, color = c.textPrimary)
-                        Text("32-point normalized stroke", style = Flow.type.caption, color = c.textSecondary)
+                        Text(gestureTrainingText(gesture), style = Flow.type.caption, color = c.textSecondary)
                     }
                 }
 
@@ -452,8 +487,26 @@ private fun CustomGestureItem(
                 Slider(
                     value = gesture.threshold,
                     onValueChange = onThresholdChanged,
-                    valueRange = 0.40f..0.85f
+                    valueRange = CustomHeadGesture.MIN_THRESHOLD..CustomHeadGesture.MAX_THRESHOLD
                 )
+                Text(
+                    "Lower is stricter. Adding a recording sets this for you from how much your own recordings differ.",
+                    style = Flow.type.caption, color = c.textTertiary
+                )
+            }
+
+            // Training: more recordings of the same gesture make it easier to recognise and harder to trigger by accident.
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
+                FlowButton(
+                    text = if (gesture.examples.size >= CustomHeadGesture.MAX_EXAMPLES) "Replace oldest recording" else "Record it again",
+                    onClick = onAddExample,
+                    icon = Icons.Rounded.Add,
+                    style = FlowButtonStyle.Tonal,
+                    height = 40.dp
+                )
+                if (gesture.examples.isNotEmpty()) {
+                    TextButton(onClick = onForgetExamples) { Text("Keep only the first", color = c.textSecondary) }
+                }
             }
         }
     }
@@ -465,6 +518,8 @@ private fun GestureRecorderDialog(
     source: SensorSourceType,
     onDismiss: () -> Unit,
     onSave: (CustomHeadGesture) -> Unit,
+    /** Set to record one more example of an existing gesture instead of a new one. */
+    addTo: CustomHeadGesture? = null,
 ) {
     val c = Flow.colors
     val scope = rememberCoroutineScope()
@@ -529,10 +584,10 @@ private fun GestureRecorderDialog(
         title = {
             Text(
                 when (step) {
-                    "PREP" -> if (source == SensorSourceType.BLUETOOTH_LE) "Record Wrist Gesture" else "Record Head Gesture"
+                    "PREP" -> if (addTo != null) "Record \"${addTo.name}\" again" else if (source == SensorSourceType.BLUETOOTH_LE) "Record Wrist Gesture" else "Record Head Gesture"
                     "COUNTDOWN" -> "Get Ready..."
                     "RECORDING" -> if (source == SensorSourceType.BLUETOOTH_LE) "Move Your Wrist Now!" else "Move Your Head Now!"
-                    else -> "Review & Bind Action"
+                    else -> if (addTo != null) "Add this recording?" else "Review & Bind Action"
                 },
                 style = Flow.type.headline,
                 color = c.textPrimary
@@ -584,60 +639,68 @@ private fun GestureRecorderDialog(
                         }
                     }
                     "REVIEW" -> {
-                        OutlinedTextField(
-                            value = gestureName,
-                            onValueChange = { gestureName = it },
-                            label = { Text("Gesture Name") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (addTo != null) {
+                            Text(
+                                "This is added to the ${1 + addTo.examples.size} you already have. The gesture is recognised when a movement matches any of them, and its sensitivity is set from how much they differ.",
+                                style = Flow.type.body,
+                                color = c.textSecondary
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = gestureName,
+                                onValueChange = { gestureName = it },
+                                label = { Text("Gesture Name") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                        // Action selector
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Bound Action:", style = Flow.type.caption, color = c.textSecondary)
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(FlowRadius.sm))
-                                        .background(c.accent.copy(alpha = 0.15f))
-                                        .clickable { actionMenuOpen = true }
-                                        .padding(horizontal = FlowSpace.s8, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        selectedAction.label,
-                                        style = Flow.type.caption,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = c.accent
-                                    )
-                                }
-
-                                DropdownMenu(
-                                    expanded = actionMenuOpen,
-                                    onDismissRequest = { actionMenuOpen = false }
-                                ) {
-                                    val actions = listOf(
-                                        HeadphoneAction.LOG_SET,
-                                        HeadphoneAction.START_SET,
-                                        HeadphoneAction.STOP_SET,
-                                        HeadphoneAction.WEIGHT_UP,
-                                        HeadphoneAction.WEIGHT_DOWN,
-                                        HeadphoneAction.REP_UP,
-                                        HeadphoneAction.REP_DOWN,
-                                        HeadphoneAction.SKIP_REST,
-                                        HeadphoneAction.ADD_30,
-                                        HeadphoneAction.SUB_15
-                                    )
-                                    actions.forEach { act ->
-                                        DropdownMenuItem(
-                                            text = { Text(act.label) },
-                                            onClick = {
-                                                selectedAction = act
-                                                actionMenuOpen = false
-                                            }
+                            // Action selector
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Bound Action:", style = Flow.type.caption, color = c.textSecondary)
+                                Box {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(FlowRadius.sm))
+                                            .background(c.accent.copy(alpha = 0.15f))
+                                            .clickable { actionMenuOpen = true }
+                                            .padding(horizontal = FlowSpace.s8, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            selectedAction.label,
+                                            style = Flow.type.caption,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.accent
                                         )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = actionMenuOpen,
+                                        onDismissRequest = { actionMenuOpen = false }
+                                    ) {
+                                        val actions = listOf(
+                                            HeadphoneAction.LOG_SET,
+                                            HeadphoneAction.START_SET,
+                                            HeadphoneAction.STOP_SET,
+                                            HeadphoneAction.WEIGHT_UP,
+                                            HeadphoneAction.WEIGHT_DOWN,
+                                            HeadphoneAction.REP_UP,
+                                            HeadphoneAction.REP_DOWN,
+                                            HeadphoneAction.SKIP_REST,
+                                            HeadphoneAction.ADD_30,
+                                            HeadphoneAction.SUB_15
+                                        )
+                                        actions.forEach { act ->
+                                            DropdownMenuItem(
+                                                text = { Text(act.label) },
+                                                onClick = {
+                                                    selectedAction = act
+                                                    actionMenuOpen = false
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -701,29 +764,14 @@ private fun GestureRecorderDialog(
                 }
                 "REVIEW" -> {
                     FlowButton(
-                        text = "Save Gesture",
+                        text = if (addTo != null) "Add recording" else "Save Gesture",
                         onClick = {
-                            val template = CustomHeadGesture.extractTemplate(capturedSamples)
-                            val gesture = CustomHeadGesture(
-                                id = UUID.randomUUID().toString(),
-                                name = gestureName.ifBlank { if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture" },
-                                actionKey = selectedAction.key,
-                                pitchSeries = template.pitchSeries,
-                                yawSeries = template.yawSeries,
-                                rollSeries = template.rollSeries,
-                                accelXSeries = template.accelXSeries,
-                                accelYSeries = template.accelYSeries,
-                                accelZSeries = template.accelZSeries,
-                                pitchSpan = template.pitchSpan,
-                                yawSpan = template.yawSpan,
-                                rollSpan = template.rollSpan,
-                                accelXSpan = template.accelXSpan,
-                                accelYSpan = template.accelYSpan,
-                                accelZSpan = template.accelZSpan,
-                                durationMs = template.durationMs,
-                                threshold = 0.50f
-                            )
-                            onSave(gesture)
+                            if (addTo != null) {
+                                onSave(addTo.withExample(capturedSamples))
+                            } else {
+                                val fallback = if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture"
+                                onSave(CustomHeadGesture.record(gestureName.ifBlank { fallback }, selectedAction.key, capturedSamples))
+                            }
                         },
                         style = FlowButtonStyle.Primary
                     )
