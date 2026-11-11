@@ -40,6 +40,9 @@ class Mat3(private val a: FloatArray) {
         })
     }
 
+    /** The nine elements, row by row. */
+    fun toFloatArray(): FloatArray = a.copyOf()
+
     fun transposed() = Mat3(floatArrayOf(a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]))
 
     companion object {
@@ -131,7 +134,7 @@ class MotionPose(
 
     /** Where the trail is drawn from, in model coordinates. */
     val tip: Vec3 = when (source) {
-        SensorSourceType.AIRPODS -> Vec3(0f, 0f, 1.35f)
+        SensorSourceType.AIRPODS -> Vec3(0f, -0.05f, 1.75f)
         SensorSourceType.BLUETOOTH_LE -> Vec3(1.25f, 0f, -0.2f)
         SensorSourceType.PHONE_IMU -> Vec3(0f, 1.15f, 0f)
     }
