@@ -5,6 +5,14 @@ import app.liftodroid.ui.components.flowPressable
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import app.liftodroid.sensor.gesture.CustomHeadGesture
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +29,7 @@ import app.liftodroid.nfc.NfcAction
 import app.liftodroid.session.GestureBinding
 import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
-import app.liftodroid.ui.sensor.HeadGestureStudioScreen
+import app.liftodroid.ui.sensor.CustomGesturesScreen
 import app.liftodroid.ui.sensor.SensorTestScreen
 import app.liftodroid.ui.sensor.TrainingDataScreen
 import app.liftodroid.ui.sensor.trainingSummary
@@ -29,6 +37,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -107,7 +117,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         TrainingDataScreen(app = app, onClose = { trainingDataOpen = false })
     }
     if (gestureStudioOpen) {
-        HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
+        CustomGesturesScreen(app = app, onClose = { gestureStudioOpen = false })
     }
     if (sensorTestOpen) {
         SensorTestScreen(app = app, onClose = { sensorTestOpen = false })
@@ -226,11 +236,11 @@ fun SettingsContent(
             }
             if (headphone.airpodsMotionTracking) {
                 RepCountingSettings(headphone, onHeadphone)
-                GestureSettings(headphone, onHeadphone)
+                GestureSettings(headphone, onHeadphone, onRecord = onOpenGestureStudio)
             }
             NavRow("Training data", trainingSummary.ifBlank { "What the counter has learned about each lift, and how accurate it has been." }, onOpenTrainingData)
             NavRow("Sensors & live signal", "Connect your watch, see what each sensor sends, and try the rep counter.", onOpenSensorTest)
-            NavRow("Custom gestures", "Record your own head or wrist gestures and choose what they do.", onOpenGestureStudio)
+            NavRow("Custom gestures", "Record your own gestures with your head, wrist or phone, and choose what each does.", onOpenGestureStudio)
         }
 
         Section("Headphone & AirPods Remote")
@@ -386,105 +396,156 @@ private fun Section(title: String) {
  * Head and body gestures that start and stop counting a set. Each can be Nod, Shake, any custom recorded gesture,
  * or Off. "Twice" (default) needs the movement repeated, which is much harder to do by accident.
  */
+/** One thing that can start or stop counting: a built-in head gesture, a custom gesture, or nothing. */
+sealed interface GestureChoice {
+    data class BuiltIn(val binding: GestureBinding) : GestureChoice
+    data class Custom(val gesture: CustomHeadGesture) : GestureChoice
+}
+
+/** What currently starts counting. A custom gesture that has since been deleted reads as Off. */
+internal fun startChoice(h: HeadphonePrefs): GestureChoice =
+    h.customStartGestureId?.let { id -> h.customGestures.firstOrNull { it.id == id }?.let(GestureChoice::Custom) }
+        ?: GestureChoice.BuiltIn(if (h.customStartGestureId != null) GestureBinding.OFF else h.startGesture)
+
+/** What currently stops counting. */
+internal fun stopChoice(h: HeadphonePrefs): GestureChoice =
+    h.customStopGestureId?.let { id -> h.customGestures.firstOrNull { it.id == id }?.let(GestureChoice::Custom) }
+        ?: GestureChoice.BuiltIn(if (h.customStopGestureId != null) GestureBinding.OFF else h.stopGesture)
+
+internal fun HeadphonePrefs.withStart(c: GestureChoice): HeadphonePrefs = when (c) {
+    is GestureChoice.BuiltIn -> copy(startGesture = c.binding, customStartGestureId = null)
+    is GestureChoice.Custom -> copy(startGesture = GestureBinding.OFF, customStartGestureId = c.gesture.id)
+}
+
+internal fun HeadphonePrefs.withStop(c: GestureChoice): HeadphonePrefs = when (c) {
+    is GestureChoice.BuiltIn -> copy(stopGesture = c.binding, customStopGestureId = null)
+    is GestureChoice.Custom -> copy(stopGesture = GestureBinding.OFF, customStopGestureId = c.gesture.id)
+}
+
+private fun GestureChoice.usesNodOrShake() = this is GestureChoice.BuiltIn && binding != GestureBinding.OFF
+
+/**
+ * What starts and stops counting a set. Each is any one of: Off, a nod, a shake, or any custom gesture you have
+ * recorded (with your head, wrist or phone). Picking the same one for both makes it toggle. Nod and shake have their
+ * own settings, shown only while one of them is in use.
+ */
 @Composable
-private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> Unit) {
+private fun GestureSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs) -> Unit, onRecord: () -> Unit) {
     val c = Flow.colors
-    val bindings = GestureBinding.entries.map { it to it.label }
+    val start = startChoice(h)
+    val stop = stopChoice(h)
     Column(Modifier.padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
         Text("Start counting with", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(bindings, if (h.customStartGestureId != null) GestureBinding.OFF else h.startGesture) {
-            onHeadphone(h.copy(startGesture = it, customStartGestureId = null))
-        }
-        if (h.customGestures.isNotEmpty()) {
-            CustomGesturePills(
-                gestures = h.customGestures,
-                selectedId = h.customStartGestureId,
-                onSelect = { gestureId ->
-                    onHeadphone(h.copy(startGesture = GestureBinding.OFF, customStartGestureId = gestureId))
-                }
-            )
-        }
+        GestureChoiceRow(h.customGestures, start, onSelect = { onHeadphone(h.withStart(it)) }, onRecord = onRecord)
 
-        Text("Stop counting with", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(bindings, if (h.customStopGestureId != null) GestureBinding.OFF else h.stopGesture) {
-            onHeadphone(h.copy(stopGesture = it, customStopGestureId = null))
-        }
-        if (h.customGestures.isNotEmpty()) {
-            CustomGesturePills(
-                gestures = h.customGestures,
-                selectedId = h.customStopGestureId,
-                onSelect = { gestureId ->
-                    onHeadphone(h.copy(stopGesture = GestureBinding.OFF, customStopGestureId = gestureId))
-                }
-            )
-        }
+        Text("Stop counting with", style = Flow.type.bodyLg, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s4))
+        GestureChoiceRow(h.customGestures, stop, onSelect = { onHeadphone(h.withStop(it)) }, onRecord = onRecord)
 
-        Text("How many", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(app.liftodroid.sensor.engine.GestureStrength.entries.map { it to it.label }, h.gestureStrength) { onHeadphone(h.copy(gestureStrength = it)) }
-        Text("Sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
-        Segmented(app.liftodroid.sensor.engine.GestureSensitivity.entries.map { it to it.label }, h.gestureSensitivity) { onHeadphone(h.copy(gestureSensitivity = it)) }
+        if (start.usesNodOrShake() || stop.usesNodOrShake()) {
+            Text("Nod & shake: how many", style = Flow.type.bodyLg, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s4))
+            Segmented(app.liftodroid.sensor.engine.GestureStrength.entries.map { it to it.label }, h.gestureStrength) { onHeadphone(h.copy(gestureStrength = it)) }
+            Text("Nod & shake: sensitivity", style = Flow.type.bodyLg, color = c.textPrimary)
+            Segmented(app.liftodroid.sensor.engine.GestureSensitivity.entries.map { it to it.label }, h.gestureSensitivity) { onHeadphone(h.copy(gestureSensitivity = it)) }
+        }
         SwitchRow(
             title = "Repeat stop gesture to log & rest",
-            description = "After counting ends, repeating your stop gesture automatically logs the set and starts your rest timer.",
+            description = "After counting ends, repeating your stop gesture logs the set and starts your rest timer.",
             checked = h.logSetOnStopGestureWhenStopped,
             onChange = { onHeadphone(h.copy(logSetOnStopGestureWhenStopped = it)) },
         )
         gestureHint(h)?.let { Text(it, style = Flow.type.caption, color = c.textSecondary) }
         Text(
-            "Twice is much harder to trigger by accident. Try your gestures live in Sensor Testing.",
+            "Watch any gesture move in 3D under Sensors & live signal.",
             style = Flow.type.caption, color = c.textTertiary,
         )
     }
 }
 
+/** The sensor a gesture is done with, as an icon. */
+internal fun gestureSensorIcon(s: app.liftodroid.sensor.model.SensorSourceType?): androidx.compose.ui.graphics.vector.ImageVector = when (s) {
+    app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE -> Icons.Rounded.Watch
+    app.liftodroid.sensor.model.SensorSourceType.PHONE_IMU -> Icons.Rounded.Smartphone
+    else -> Icons.Rounded.Headphones
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun CustomGesturePills(
-    gestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture>,
-    selectedId: String?,
-    onSelect: (String) -> Unit,
+private fun GestureChoiceRow(
+    customs: List<CustomHeadGesture>,
+    selected: GestureChoice,
+    onSelect: (GestureChoice) -> Unit,
+    onRecord: () -> Unit,
 ) {
     val c = Flow.colors
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
         verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
     ) {
-        gestures.forEach { g ->
-            val on = g.id == selectedId
-            val icon = if (g.accelXSpan > 0.4f || g.rollSpan > 15f) "⚡" else "🎧"
-            Box(
+        @Composable
+        fun chip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, on: Boolean, enabled: Boolean = true, description: String, onClick: () -> Unit) {
+            Row(
                 Modifier
                     .clip(FlowRadius.pill)
                     .background(if (on) c.accent else c.surfaceRaised)
                     .border(1.dp, if (on) c.accent else c.divider, FlowRadius.pill)
-                    .clickable { onSelect(g.id) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
+                    .toggleable(value = on, role = Role.RadioButton, onValueChange = { onClick() })
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = description },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "$icon ${g.name}",
-                    style = Flow.type.caption,
-                    color = if (on) c.onAccent else c.textPrimary,
-                )
+                if (icon != null) {
+                    Icon(icon, null, tint = if (on) c.onAccent else c.textSecondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(label, style = Flow.type.label, color = if (on) c.onAccent else if (enabled) c.textPrimary else c.textTertiary)
             }
+        }
+        val headphones = Icons.Rounded.Headphones
+        for (b in listOf(GestureBinding.OFF, GestureBinding.NOD, GestureBinding.SHAKE)) {
+            val on = selected == GestureChoice.BuiltIn(b)
+            chip(
+                b.label, if (b == GestureBinding.OFF) null else headphones, on,
+                description = if (b == GestureBinding.OFF) "Off" else "${b.label}, with AirPods",
+            ) { onSelect(GestureChoice.BuiltIn(b)) }
+        }
+        for (g in customs) {
+            val on = selected is GestureChoice.Custom && selected.gesture.id == g.id
+            chip(
+                g.name, gestureSensorIcon(g.sensor), on, enabled = g.isEnabled,
+                description = g.name + ", custom gesture" + if (!g.isEnabled) ", switched off" else "",
+            ) { onSelect(GestureChoice.Custom(g)) }
+        }
+        Row(
+            Modifier
+                .clip(FlowRadius.pill)
+                .border(1.dp, c.accent.copy(alpha = 0.5f), FlowRadius.pill)
+                .clickable(onClickLabel = "Record a custom gesture", onClick = onRecord)
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Add, null, tint = c.accent, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Record", style = Flow.type.label, color = c.accent)
         }
     }
 }
 
 /** What's worth knowing about the current choice, if anything. */
 internal fun gestureHint(h: HeadphonePrefs): String? {
-    if (h.customStartGestureId != null || h.customStopGestureId != null) {
-        val startName = h.customGestures.firstOrNull { it.id == h.customStartGestureId }?.name
-        val stopName = h.customGestures.firstOrNull { it.id == h.customStopGestureId }?.name
-        val parts = mutableListOf<String>()
-        if (startName != null) parts.add("Custom gesture '$startName' will start your sets.")
-        if (stopName != null) parts.add("Custom gesture '$stopName' will stop your sets.")
-        return parts.joinToString(" ")
-    }
+    val start = startChoice(h)
+    val stop = stopChoice(h)
+    fun off(x: GestureChoice) = x == GestureChoice.BuiltIn(GestureBinding.OFF)
+    fun disabled(x: GestureChoice) = x is GestureChoice.Custom && !x.gesture.isEnabled
     return listOfNotNull(
-        if (h.startGesture != GestureBinding.OFF && h.startGesture == h.stopGesture) "The same gesture starts and stops a set: each one toggles." else null,
-        if (h.stopGesture == GestureBinding.NOD) "A nod can look like your head tilting through a rep, especially on squats and deadlifts. Shake is the safer way to stop." else null,
-        if (h.startGesture == GestureBinding.OFF || h.stopGesture == GestureBinding.OFF) "With a gesture off, tap Start or Stop on the set card instead." else null,
+        if (!off(start) && start == stop || (start is GestureChoice.Custom && stop is GestureChoice.Custom && start.gesture.id == stop.gesture.id))
+            "The same gesture starts and stops a set: each one toggles." else null,
+        if (stop == GestureChoice.BuiltIn(GestureBinding.NOD)) "A nod can look like your head tilting through a rep, especially on squats and deadlifts. Shake is the safer way to stop." else null,
+        if (disabled(start) || disabled(stop)) "A gesture you picked is switched off in Custom gestures, so it won't do anything until you switch it back on." else null,
+        if (listOf(start, stop).any { it is GestureChoice.Custom && it.gesture.sensor == app.liftodroid.sensor.model.SensorSourceType.PHONE_IMU })
+            "Phone gestures work while you hold the phone; the phone is only listened to while one is switched on." else null,
+        if (off(start) || off(stop)) "With a gesture off, tap Start or Stop on the set card instead." else null,
     ).joinToString(" ").ifEmpty { null }
 }
 

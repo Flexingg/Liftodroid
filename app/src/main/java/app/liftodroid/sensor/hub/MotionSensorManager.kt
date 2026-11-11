@@ -29,6 +29,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -289,6 +291,24 @@ class MotionSensorManager(
                 }
                 delay(2000L)
             }
+        }
+
+        // 3. The phone itself, only while a custom gesture recorded with the phone is switched on: it is listened to
+        //    for those gestures and nothing else, so it costs nothing when there are none.
+        if (settings != null) launch {
+            settings.prefs
+                .map { p -> p.customGestures.any { it.isEnabled && it.sensor == SensorSourceType.PHONE_IMU } }
+                .distinctUntilChanged()
+                .collectLatest { wanted ->
+                    if (!wanted) return@collectLatest
+                    try {
+                        PhoneInternalSensorDriver(context).startMotionStream().collect { send(it.copy(source = SensorSourceType.PHONE_IMU)) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Phone motion stream dropped: ${e.message}")
+                    }
+                }
         }
 
         // 2. Concurrently stream AirPods: continuously look for connected AirPods and stream motion

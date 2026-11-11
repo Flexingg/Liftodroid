@@ -90,4 +90,44 @@ class GestureSettingsTest {
         compose.onNodeWithText("Start counting with").performScrollTo()
         compose.onAllNodesWithText("Shake is the safer way", substring = true).let { assertTrue(it.fetchSemanticsNodes().isNotEmpty()) }
     }
+
+    private val flick = app.liftodroid.sensor.gesture.CustomHeadGesture(id = "g1", name = "Wrist flick", source = "ble", accelZSpan = 1f)
+    private val tilt = app.liftodroid.sensor.gesture.CustomHeadGesture(id = "g2", name = "Phone tilt", source = "phone", pitchSpan = 30f)
+
+    @Test fun `any gesture, built in or custom, can start or stop counting`() {
+        val state = androidx.compose.runtime.mutableStateOf(HeadphonePrefs(airpodsMotionTracking = true, customGestures = listOf(flick, tilt)))
+        fun saved() = state.value
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(true, false, UnitPref.AUTO, {}, {}, {}, {}, 0.dp, headphone = state.value, onHeadphone = { state.value = it })
+            }
+        }
+        compose.onAllNodesWithText("Wrist flick")[0].performScrollTo().performClick()
+        assertEquals("g1", saved().customStartGestureId)
+        assertEquals(GestureBinding.OFF, saved().startGesture)
+        compose.onAllNodesWithText("Phone tilt")[1].performScrollTo().performClick()
+        assertEquals("g2", saved().customStopGestureId)
+        assertEquals("start untouched", "g1", saved().customStartGestureId)
+        // Back to a built-in clears the custom one.
+        compose.onAllNodesWithText("Nod")[0].performScrollTo().performClick()
+        assertEquals(GestureBinding.NOD, saved().startGesture)
+        assertNull(saved().customStartGestureId)
+    }
+
+    @Test fun `nod and shake settings show only while nod or shake is in use`() {
+        settings(HeadphonePrefs(airpodsMotionTracking = true, customGestures = listOf(flick, tilt), customStartGestureId = "g1", customStopGestureId = "g2", startGesture = GestureBinding.OFF, stopGesture = GestureBinding.OFF))
+        assertEquals(0, compose.onAllNodesWithText("Nod & shake: how many").fetchSemanticsNodes().size)
+        compose.onAllNodesWithText("Phone gestures work while you hold the phone", substring = true).let { assertTrue(it.fetchSemanticsNodes().isNotEmpty()) }
+        compose.onAllNodesWithText("Record")[1].performScrollTo()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/gesture-settings-custom.png")
+    }
+
+    @Test fun `the choice reads back, and a deleted gesture reads as off`() {
+        val h = HeadphonePrefs(customGestures = listOf(flick), customStartGestureId = "g1", startGesture = GestureBinding.OFF)
+        assertEquals(app.liftodroid.ui.settings.GestureChoice.Custom(flick), app.liftodroid.ui.settings.startChoice(h))
+        val gone = h.copy(customGestures = emptyList())
+        assertEquals(app.liftodroid.ui.settings.GestureChoice.BuiltIn(GestureBinding.OFF), app.liftodroid.ui.settings.startChoice(gone))
+        assertTrue(gestureHint(h.copy(customStopGestureId = "g1", stopGesture = GestureBinding.OFF))!!.contains("toggles"))
+        assertTrue(gestureHint(h.copy(customGestures = listOf(flick.copy(isEnabled = false))))!!.contains("switched off"))
+    }
 }

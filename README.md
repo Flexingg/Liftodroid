@@ -111,14 +111,20 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   * **Settings**: rep sensitivity (Strict / Normal / Lenient), whether to learn from logged sets, and whether counted
     reps are filled in when logging. **Training data** shows every lift the counter has learned: the sensor and
     signal it counts on, your typical rep, the last sets as exact / −1 / +2, and each signal's reliability. Pin a lift
-    to Head or Wrist, forget one lift, or forget everything. **Sensors & live signal** connects the watch, shows each
+    to Head or Wrist, forget one lift, or forget everything. **Sensors & live signal** connects the watch, draws the
+    sensor **live in 3D** (a head for AirPods, a forearm and watch for a Garmin, the phone itself) with a fading line
+    tracing where it points and an arrow for vertical acceleration, flashes any gesture it recognises, shows each
     signal live and runs the rep counter on all three so you can see which one picks a movement up.
-  * **Gestures** are chosen in Settings: start and stop independently (Nod / Shake / Off, the same one for both just
-    toggles), once or twice (twice, the default, is far harder to trigger by accident) and sensitivity. Defaults: nod
+  * **Gestures** are chosen in Settings: start and stop independently, each from one row of choices: Off, Nod, Shake
+    (AirPods), or any custom gesture you have recorded, shown with the sensor it uses. The same one for both toggles.
+    Nod and shake have their own once/twice and sensitivity settings, shown while one of them is in use. Defaults: nod
     twice to start, shake twice to stop. Shake is the safer stop, because a nod can look like your head tilting through
-    a rep. Try them live under **Sensors & live signal → Gesture test**.
-  * **Custom gestures** (head or wrist) can be recorded more than once: a movement is recognised when it matches any
-    recording, and the sensitivity is set from how much your own recordings differ. Each confident recognition in a
+    a rep. A gesture chosen to start or stop does only that; its own action (log set, add 30 s…) does not also run.
+  * **Custom gestures** (Settings → Custom gestures) are recorded with your head (AirPods), wrist (Garmin) or the
+    **phone in your hand**, and are only looked for on that sensor. The recorder shows the sensor moving in 3D during
+    the countdown and recording, then plays the recording back on a loop. During a workout the phone is listened to
+    only while a phone gesture is switched on. A gesture can be recorded more than once: a movement is recognised when
+    it matches any recording, and the sensitivity is set from how much your own recordings differ. Each confident recognition in a
     workout nudges the template towards how you really do it. A gesture is judged once the movement has finished, and
     must stay quiet on the axes its recording never used, so lifting doesn't set one off.
   * Speed is estimated from acceleration, so judge reps against each other (the % slower than your best) rather than

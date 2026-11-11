@@ -90,7 +90,8 @@ class WorkoutSessionService : LifecycleService() {
                         headphoneRemote?.executeAction(HeadphoneAction.LOG_SET)
                     }
                     is app.liftodroid.sensor.hub.TrackerEvent.CustomGesture -> {
-                        headphoneRemote?.executeAction(e.gesture.action)
+                        // Bound to start / stop counting: the tracker has done that, and nothing else should happen.
+                        if (!e.startStop) headphoneRemote?.executeAction(e.gesture.action)
                         // Each recognition teaches the gesture a little about how you really do it.
                         e.learned?.let { container.settings.updateCustomGesture(it) }
                     }

@@ -181,10 +181,15 @@ sealed interface TrackerEvent {
     data class Rep(val index: Int) : TrackerEvent
     data class Stopped(val reps: Int) : TrackerEvent
     data class LogRequested(val reps: Int) : TrackerEvent
-    /** A custom gesture was recognised. [learned] is the gesture as it should be saved after this recognition. */
+    /**
+     * A custom gesture was recognised. [learned] is the gesture as it should be saved after this recognition.
+     * [startStop] is true when it is bound to starting or stopping counting: the tracker has dealt with it, and its
+     * own action must not run as well (a gesture chosen to start a set must not also log one).
+     */
     data class CustomGesture(
         val gesture: app.liftodroid.sensor.gesture.CustomHeadGesture,
         val learned: app.liftodroid.sensor.gesture.CustomHeadGesture? = null,
+        val startStop: Boolean = false,
     ) : TrackerEvent
     /** A logged set taught the counter something. */
     data class Learned(val exercise: String, val message: String, val retuned: Boolean) : TrackerEvent
@@ -269,6 +274,8 @@ class SetTracker(
     private val head = Lane(SensorSourceType.AIRPODS)
     private val wrist = Lane(SensorSourceType.BLUETOOTH_LE)
     private val segments = ArrayList<Segment>()
+    /** The phone itself is only listened to for custom gestures recorded with it; it never counts reps. */
+    private val phoneGestures = app.liftodroid.sensor.gesture.CustomGestureDetector()
 
     private var cfg = TrackerConfig()
     private var link = Link.IDLE
@@ -305,8 +312,9 @@ class SetTracker(
         cfg = c
         gestures.strength = c.strength
         gestures.sensitivity = c.sensitivity
-        head.customGestures.gestures = c.customGestures
-        wrist.customGestures.gestures = c.customGestures
+        head.customGestures.gestures = c.customGestures.filter { it.recognisedOn(head.source) }
+        wrist.customGestures.gestures = c.customGestures.filter { it.recognisedOn(wrist.source) }
+        phoneGestures.gestures = c.customGestures.filter { it.recognisedOn(SensorSourceType.PHONE_IMU) }
         if (!c.enabled) {
             link = Link.IDLE
             linkMessage = null
@@ -448,6 +456,11 @@ class SetTracker(
             _events.tryEmit(TrackerEvent.Connected)
         }
 
+        if (s.source == SensorSourceType.PHONE_IMU) {
+            if (cfg.enabled) onCustomGesture(phoneGestures, s)
+            return@locked
+        }
+
         val isWrist = s.source == SensorSourceType.BLUETOOTH_LE
         val lane = if (isWrist) wrist else head
         val dtMs = if (lane.seen) (t - lane.lastStreamMs).coerceIn(1L, 250L) else 40L
@@ -491,37 +504,7 @@ class SetTracker(
         val g = if (listening && !isWrist) gestures.process(s) else null.also { if (!isWrist) gestures.reset() }
         if (g != null) lastGesture = g
 
-        var customTriggered = false
-        if (cfg.enabled) {
-            val cg = lane.customGestures.process(s)
-            if (cg != null) {
-                val learned = if (cfg.learn) lane.customGestures.lastMatch?.takeIf { it.gesture.id == cg.id }?.let(cg::reinforced) else null
-                _events.tryEmit(TrackerEvent.CustomGesture(cg, learned))
-                val isStart = cg.id == cfg.customStartGestureId || cg.action == app.liftodroid.session.HeadphoneAction.START_SET
-                val isStop = cg.id == cfg.customStopGestureId || cg.action == app.liftodroid.session.HeadphoneAction.STOP_SET
-
-                if (isStart) {
-                    when {
-                        counting -> Unit
-                        stopped -> { resume(null); customTriggered = true }
-                        armedCtx && supported() -> { begin(null); customTriggered = true }
-                    }
-                }
-                if (!customTriggered && isStop) {
-                    when {
-                        counting && t - countingSince > MIN_COUNT_MS -> {
-                            // The gesture's own movement must not leave a rep behind: cut where it began.
-                            end(null, cutMs = t - cg.durationMs.coerceIn(300L, 2500L) - 150L)
-                            customTriggered = true
-                        }
-                        stopped && cfg.logOnStopWhenStopped -> {
-                            _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
-                            customTriggered = true
-                        }
-                    }
-                }
-            }
-        }
+        val customTriggered = cfg.enabled && onCustomGesture(lane.customGestures, s)
 
         if (!customTriggered) {
             when {
@@ -543,6 +526,42 @@ class SetTracker(
                 armedCtx && supported() -> if (g != null && cfg.customStartGestureId == null && g.gesture == cfg.start) begin(g)
             }
         }
+    }
+
+    /**
+     * Runs one sensor's custom gestures over [s]. A gesture chosen in Settings to start or stop counting (or whose
+     * action is Start / Stop counting) does that; any other gesture is handed on to run its action. Returns true if
+     * it started, stopped or asked to log the set.
+     */
+    private fun onCustomGesture(detector: app.liftodroid.sensor.gesture.CustomGestureDetector, s: HeadMotionSample): Boolean {
+        val cg = detector.process(s) ?: return false
+        val t = s.timestampMs
+        val learned = if (cfg.learn) detector.lastMatch?.takeIf { it.gesture.id == cg.id }?.let(cg::reinforced) else null
+        val isStart = cg.id == cfg.customStartGestureId || cg.action == app.liftodroid.session.HeadphoneAction.START_SET
+        val isStop = cg.id == cfg.customStopGestureId || cg.action == app.liftodroid.session.HeadphoneAction.STOP_SET
+        _events.tryEmit(TrackerEvent.CustomGesture(cg, learned, startStop = isStart || isStop))
+
+        if (isStart) {
+            when {
+                counting -> Unit
+                stopped -> { resume(null); return true }
+                armedCtx && supported() -> { begin(null); return true }
+            }
+        }
+        if (isStop) {
+            when {
+                counting && t - countingSince > MIN_COUNT_MS -> {
+                    // The gesture's own movement must not leave a rep behind: cut where it began.
+                    end(null, cutMs = t - cg.durationMs.coerceIn(300L, 2500L) - 150L)
+                    return true
+                }
+                stopped && cfg.logOnStopWhenStopped -> {
+                    _events.tryEmit(TrackerEvent.LogRequested(detectedReps() ?: 0))
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     // ------------------------------------------------------------------------------------------ connection
@@ -773,6 +792,7 @@ class SetTracker(
         gestures.reset()
         head.reset()
         wrist.reset()
+        phoneGestures.reset()
     }
 
     private fun status(): TrackerStatus = when {

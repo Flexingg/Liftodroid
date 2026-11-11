@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.liftodroid.AppContainer
 import app.liftodroid.sensor.gesture.CustomGestureDetector
 import app.liftodroid.sensor.gesture.CustomHeadGesture
+import app.liftodroid.sensor.engine.MotionPose
 import app.liftodroid.sensor.model.HeadMotionSample
 import app.liftodroid.sensor.model.SensorSourceType
 import app.liftodroid.session.HeadphoneAction
@@ -87,7 +88,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-fun HeadGestureStudioScreen(
+fun CustomGesturesScreen(
     app: AppContainer,
     onClose: () -> Unit,
 ) {
@@ -102,17 +103,20 @@ fun HeadGestureStudioScreen(
 
     // Live testing detector
     val liveDetector = remember { CustomGestureDetector() }
-    LaunchedEffect(customGestures) {
-        liveDetector.gestures = customGestures
+    val garminStateEarly by app.motion.garminDriver.connectionState.collectAsStateWithLifecycle()
+    var recordingSource by remember {
+        mutableStateOf(if (garminStateEarly is GarminConnectionState.Connected) SensorSourceType.BLUETOOTH_LE else SensorSourceType.AIRPODS)
     }
+    LaunchedEffect(customGestures, recordingSource) {
+        liveDetector.gestures = customGestures.filter { it.recognisedOn(recordingSource) }
+    }
+    val livePose = remember(recordingSource) { MotionPose(recordingSource) }
+    var liveMatchAt by remember { mutableStateOf(0L) }
 
     var liveTestedGesture by remember { mutableStateOf<CustomHeadGesture?>(null) }
     var liveTestActive by remember { mutableStateOf(false) }
     var testJob by remember { mutableStateOf<Job?>(null) }
 
-    val garminState by app.motion.garminDriver.connectionState.collectAsStateWithLifecycle()
-    val garminConnected = garminState is GarminConnectionState.Connected
-    var recordingSource by remember { mutableStateOf(if (garminConnected) SensorSourceType.BLUETOOTH_LE else SensorSourceType.AIRPODS) }
 
     DisposableEffect(Unit) {
         app.tracker.holdOff.value = true
@@ -131,13 +135,16 @@ fun HeadGestureStudioScreen(
             liveTestActive = true
             liveTestedGesture = null
             liveDetector.reset()
+            livePose.recenter()
             testJob = scope.launch {
                 app.motion.testMotionStream(recordingSource)
                     .catch { liveTestActive = false }
                     .collect { sample ->
+                        livePose.feed(sample)
                         val matched = liveDetector.process(sample)
                         if (matched != null) {
                             liveTestedGesture = matched
+                            liveMatchAt = System.currentTimeMillis()
                             app.haptics.setLogged()
                         }
                     }
@@ -169,12 +176,12 @@ fun HeadGestureStudioScreen(
             Spacer(modifier = Modifier.width(FlowSpace.s4))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Head Gestures Studio",
+                    "Custom gestures",
                     style = Flow.type.headline,
                     color = c.textPrimary
                 )
                 Text(
-                    "Record, calibrate & map custom head gestures",
+                    "Record a movement with your head, wrist or phone, and choose what it does",
                     style = Flow.type.caption,
                     color = c.textSecondary
                 )
@@ -190,8 +197,9 @@ fun HeadGestureStudioScreen(
             item {
                 FlowSegmented(
                     options = listOf(
-                        SensorSourceType.AIRPODS to "AirPods (Head)",
-                        SensorSourceType.BLUETOOTH_LE to "Garmin Watch (Wrist)"
+                        SensorSourceType.AIRPODS to "Head",
+                        SensorSourceType.BLUETOOTH_LE to "Wrist",
+                        SensorSourceType.PHONE_IMU to "Phone",
                     ),
                     selected = recordingSource,
                     onSelect = {
@@ -213,15 +221,10 @@ fun HeadGestureStudioScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Face, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(FlowSpace.s4))
-                            Text("Motion Template Matching", style = Flow.type.body, color = c.accent)
+                            Text(sourceTitle(recordingSource), style = Flow.type.body, color = c.accent)
                         }
                         Text(
-                            if (recordingSource == SensorSourceType.BLUETOOTH_LE)
-                                "Record wrist flicks, twists, or shakes wearing your Garmin watch. " +
-                                "The on-device DTW engine matches your wrist motion profile hands-free during workouts."
-                            else
-                                "Record any head stroke (look left twice, chin tuck, head tilt) while wearing AirPods. " +
-                                "The on-device DTW engine matches your movement profile hands-free during workouts.",
+                            sourceHelp(recordingSource),
                             style = Flow.type.caption,
                             color = c.textSecondary
                         )
@@ -231,7 +234,7 @@ fun HeadGestureStudioScreen(
 
             item {
                 // Live test bar
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .flowCard(FlowRadius.card)
@@ -247,8 +250,7 @@ fun HeadGestureStudioScreen(
                             Text(
                                 if (liveTestedGesture != null) "Triggered: ${liveTestedGesture!!.name} (${liveTestedGesture!!.action.label})"
                                 else if (liveTestActive) "Perform any saved gesture now..."
-                                else if (recordingSource == SensorSourceType.BLUETOOTH_LE) "Test active gestures with Garmin watch on wrist"
-                                else "Test all active gestures with AirPods in ear",
+                                else "Watch your ${sourceNoun(recordingSource)} move in 3D and try your gestures",
                                 style = Flow.type.caption,
                                 color = if (liveTestedGesture != null) Color(0xFF4CAF50) else c.textSecondary
                             )
@@ -260,6 +262,18 @@ fun HeadGestureStudioScreen(
                             style = if (liveTestActive) FlowButtonStyle.Danger else FlowButtonStyle.Tonal,
                             height = 40.dp
                         )
+                    }
+                    if (liveTestActive) {
+                        var now by remember { mutableStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(liveMatchAt) { while (true) { now = System.currentTimeMillis(); delay(200) } }
+                        val fresh = liveTestedGesture != null && now - liveMatchAt < 1600
+                        Spacer(Modifier.height(FlowSpace.s12))
+                        MotionView3D(
+                            livePose,
+                            Modifier.fillMaxWidth().height(230.dp),
+                            badge = if (fresh) "${liveTestedGesture!!.name} recognised" else null,
+                        )
+                        TextButton(onClick = { livePose.recenter() }) { Text("Recenter", color = c.accent) }
                     }
                 }
             }
@@ -287,8 +301,13 @@ fun HeadGestureStudioScreen(
                 }
             } else {
                 items(customGestures, key = { it.id }) { gesture ->
+                    val h = prefs?.headphone
                     CustomGestureItem(
                         gesture = gesture,
+                        binding = listOfNotNull(
+                            if (h?.customStartGestureId == gesture.id) "Starts counting" else null,
+                            if (h?.customStopGestureId == gesture.id) "Stops counting" else null,
+                        ).joinToString(" & ").ifEmpty { null },
                         onToggle = { enabled ->
                             val updated = customGestures.map {
                                 if (it.id == gesture.id) it.copy(isEnabled = enabled) else it
@@ -382,6 +401,8 @@ internal fun gestureTrainingText(g: CustomHeadGesture): String {
 @Composable
 private fun CustomGestureItem(
     gesture: CustomHeadGesture,
+    /** "Starts counting" etc. when Settings binds this gesture to start or stop a set. */
+    binding: String? = null,
     onToggle: (Boolean) -> Unit,
     onActionChanged: (HeadphoneAction) -> Unit,
     onThresholdChanged: (Float) -> Unit,
@@ -411,7 +432,14 @@ private fun CustomGestureItem(
                     )
                     Spacer(Modifier.width(FlowSpace.s8))
                     Column {
-                        Text(gesture.name, style = Flow.type.body, color = c.textPrimary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                app.liftodroid.ui.settings.gestureSensorIcon(gesture.sensor), null,
+                                tint = sensorColor(gesture.sensor ?: SensorSourceType.AIRPODS), modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(gesture.name, style = Flow.type.body, color = c.textPrimary)
+                        }
                         Text(gestureTrainingText(gesture), style = Flow.type.caption, color = c.textSecondary)
                     }
                 }
@@ -427,8 +455,8 @@ private fun CustomGestureItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Action:", style = Flow.type.caption, color = c.textSecondary)
-                Box {
+                Text(if (binding != null) "Action: $binding (set in Settings)" else "Action:", style = Flow.type.caption, color = c.textSecondary)
+                if (binding == null) Box {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(FlowRadius.sm))
@@ -533,18 +561,33 @@ private fun GestureRecorderDialog(
     val capturedSamples = remember { mutableStateListOf<HeadMotionSample>() }
     var recordJob by remember { mutableStateOf<Job?>(null) }
 
-    // Waveform visualization data
-    val pitchWave = remember { mutableStateListOf<Float>() }
-    val yawWave = remember { mutableStateListOf<Float>() }
+    // The sensor, live in 3D, from the countdown on: you see it respond before you start.
+    val livePose = remember(source) { MotionPose(source) }
 
     fun startRecordingCountdown() {
         step = "COUNTDOWN"
         countdown = 3
         capturedSamples.clear()
-        pitchWave.clear()
-        yawWave.clear()
+        livePose.recenter()
 
         recordJob = scope.launch {
+            var recordStartMs = Long.MAX_VALUE
+            val stream = launch {
+                app.motion.testMotionStream(source)
+                    .catch { }
+                    .collect { sample ->
+                        livePose.feed(sample)
+                        if (System.currentTimeMillis() < recordStartMs) return@collect
+                        capturedSamples.add(sample)
+                        // Capture 2.2 seconds of motion (stillness is automatically trimmed)
+                        if (System.currentTimeMillis() - recordStartMs > 2200L) {
+                            app.haptics.countStopped()
+                            if (gestureName.isBlank()) gestureName = "${sourceNoun(source).replaceFirstChar(Char::uppercase)} gesture #${(1..99).random()}"
+                            step = "REVIEW"
+                            recordJob?.cancel()
+                        }
+                    }
+            }
             for (i in 3 downTo 1) {
                 countdown = i
                 app.haptics.countdownTick(1)
@@ -552,26 +595,8 @@ private fun GestureRecorderDialog(
             }
             step = "RECORDING"
             app.haptics.countStarted()
-
-            val recordStartMs = System.currentTimeMillis()
-            app.motion.testMotionStream(source)
-                .catch { }
-                .collect { sample ->
-                    capturedSamples.add(sample)
-                    pitchWave.add(sample.pitchDeg)
-                    yawWave.add(sample.yawDeg)
-
-                    // Capture 2.2 seconds of motion (stillness is automatically trimmed)
-                    if (System.currentTimeMillis() - recordStartMs > 2200L) {
-                        recordJob?.cancel()
-                        app.haptics.countStopped()
-                        if (gestureName.isBlank()) {
-                            val prefix = if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture"
-                            gestureName = "$prefix #${(1..99).random()}"
-                        }
-                        step = "REVIEW"
-                    }
-                }
+            recordStartMs = System.currentTimeMillis()
+            stream.join()
         }
     }
 
@@ -584,9 +609,9 @@ private fun GestureRecorderDialog(
         title = {
             Text(
                 when (step) {
-                    "PREP" -> if (addTo != null) "Record \"${addTo.name}\" again" else if (source == SensorSourceType.BLUETOOTH_LE) "Record Wrist Gesture" else "Record Head Gesture"
-                    "COUNTDOWN" -> "Get Ready..."
-                    "RECORDING" -> if (source == SensorSourceType.BLUETOOTH_LE) "Move Your Wrist Now!" else "Move Your Head Now!"
+                    "PREP" -> if (addTo != null) "Record \"${addTo.name}\" again" else "Record a ${sourceNoun(source)} gesture"
+                    "COUNTDOWN" -> "Get ready…"
+                    "RECORDING" -> "Move your ${sourceNoun(source)} now"
                     else -> if (addTo != null) "Add this recording?" else "Review & Bind Action"
                 },
                 style = Flow.type.headline,
@@ -601,42 +626,17 @@ private fun GestureRecorderDialog(
                 when (step) {
                     "PREP" -> {
                         Text(
-                            if (source == SensorSourceType.BLUETOOTH_LE)
-                                "Wear your Garmin watch on your wrist. When you tap Start, you'll have a 3-second countdown before performing your wrist movement (flick, twist, raise, etc.)."
-                            else
-                                "Put on your AirPods and sit or stand upright. When you tap Start, you'll have a 3-second countdown before performing your head movement.",
+                            sourcePrep(source),
                             style = Flow.type.body,
                             color = c.textSecondary
                         )
                     }
                     "COUNTDOWN" -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "$countdown",
-                                fontSize = 64.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = c.accent
-                            )
-                        }
+                        MotionView3D(livePose, Modifier.fillMaxWidth().height(200.dp), badge = "$countdown", badgeColor = c.accent)
                     }
                     "RECORDING" -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Capturing motion stroke...", style = Flow.type.body, color = Color(0xFFEF5350))
-                                Spacer(Modifier.height(FlowSpace.s8))
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.8f))
-                            }
-                        }
+                        MotionView3D(livePose, Modifier.fillMaxWidth().height(200.dp), badge = "Recording", badgeColor = c.danger)
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     "REVIEW" -> {
                         if (addTo != null) {
@@ -706,48 +706,17 @@ private fun GestureRecorderDialog(
                             }
                         }
 
-                        // Stroke waveform preview & trimmed duration badge
+                        // The recording, played back in 3D on a loop, trimmed as it will be matched.
                         val template = remember(capturedSamples.size) {
                             if (capturedSamples.isNotEmpty()) CustomHeadGesture.extractTemplate(capturedSamples) else null
                         }
+                        MotionReplay3D(capturedSamples.toList(), source, Modifier.fillMaxWidth().height(200.dp))
                         if (template != null) {
                             Text(
-                                "Stroke: ${template.durationMs}ms (stillness automatically trimmed)",
+                                "The movement itself: ${template.durationMs} ms (the still parts are trimmed off)",
                                 style = Flow.type.caption,
-                                color = c.accent
+                                color = c.textSecondary
                             )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(80.dp)
-                                .clip(RoundedCornerShape(FlowRadius.sm))
-                                .background(c.bgBase)
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize().padding(FlowSpace.s4)) {
-                                if (template != null) {
-                                    val n = CustomHeadGesture.TEMPLATE_LENGTH
-                                    val stepX = size.width / (n - 1)
-                                    val midY = size.height / 2f
-
-                                    fun drawSeries(series: List<Float>, color: Color) {
-                                        if (series.all { it == 0f }) return
-                                        val path = Path()
-                                        series.forEachIndexed { i, v ->
-                                            val x = i * stepX
-                                            val y = (midY - v * 12f).coerceIn(4f, size.height - 4f)
-                                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                                        }
-                                        drawPath(path, color = color, style = Stroke(width = 3f))
-                                    }
-
-                                    // Pitch (Green), Roll (Amber), Accel Z (Cyan)
-                                    drawSeries(template.pitchSeries, Color(0xFF4CAF50))
-                                    drawSeries(template.rollSeries, Color(0xFFFFB300))
-                                    drawSeries(template.accelZSeries, Color(0xFF29B6F6))
-                                }
-                            }
                         }
                     }
                 }
@@ -769,7 +738,7 @@ private fun GestureRecorderDialog(
                             if (addTo != null) {
                                 onSave(addTo.withExample(capturedSamples))
                             } else {
-                                val fallback = if (source == SensorSourceType.BLUETOOTH_LE) "Wrist Gesture" else "Head Gesture"
+                                val fallback = "${sourceNoun(source).replaceFirstChar(Char::uppercase)} gesture"
                                 onSave(CustomHeadGesture.record(gestureName.ifBlank { fallback }, selectedAction.key, capturedSamples))
                             }
                         },
@@ -787,4 +756,49 @@ private fun GestureRecorderDialog(
             }
         }
     )
+}
+
+// ----------------------------------------------------------------------------------------------- wording
+
+internal fun sourceNoun(s: SensorSourceType): String = when (s) {
+    SensorSourceType.AIRPODS -> "head"
+    SensorSourceType.BLUETOOTH_LE -> "wrist"
+    SensorSourceType.PHONE_IMU -> "phone"
+}
+
+private fun sourceTitle(s: SensorSourceType): String = when (s) {
+    SensorSourceType.AIRPODS -> "Head gestures, with AirPods"
+    SensorSourceType.BLUETOOTH_LE -> "Wrist gestures, with a Garmin watch"
+    SensorSourceType.PHONE_IMU -> "Phone gestures, with the phone in your hand"
+}
+
+private fun sourceHelp(s: SensorSourceType): String = when (s) {
+    SensorSourceType.AIRPODS -> "A look to one side and back, a chin tuck, a head tilt: anything you wouldn't do mid-rep. It is only looked for on your AirPods."
+    SensorSourceType.BLUETOOTH_LE -> "A wrist flick, a twist, a tap on the bar: wear the watch as you do in the gym. It is only looked for on the watch."
+    SensorSourceType.PHONE_IMU -> "A flick, a twist or a tilt of the phone in your hand. During a workout the phone is listened to only while a phone gesture is switched on."
+}
+
+private fun sourcePrep(s: SensorSourceType): String = when (s) {
+    SensorSourceType.AIRPODS -> "Put your AirPods in and stand as you do between sets. After a 3-second countdown, make the movement once, then hold still."
+    SensorSourceType.BLUETOOTH_LE -> "Wear the watch on your wrist. After a 3-second countdown, make the movement once (a flick, a twist, a raise), then hold still."
+    SensorSourceType.PHONE_IMU -> "Hold the phone as you would in the gym. After a 3-second countdown, make the movement once, then hold still."
+}
+
+/** [samples] played back in 3D on a loop, at the speed they were recorded. */
+@Composable
+internal fun MotionReplay3D(samples: List<HeadMotionSample>, source: SensorSourceType, modifier: Modifier = Modifier) {
+    val pose = remember(samples, source) { MotionPose(source) }
+    LaunchedEffect(samples) {
+        if (samples.size < 2) return@LaunchedEffect
+        while (true) {
+            pose.recenter()
+            pose.feed(samples.first())
+            for (i in 1 until samples.size) {
+                delay((samples[i].timestampMs - samples[i - 1].timestampMs).coerceIn(1L, 200L))
+                pose.feed(samples[i])
+            }
+            delay(700)
+        }
+    }
+    MotionView3D(pose, modifier, badge = "Replay")
 }

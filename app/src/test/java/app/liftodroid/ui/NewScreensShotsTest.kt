@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -128,6 +129,39 @@ class NewScreensShotsTest {
                 totalSets = 1,
             ),
         )
+    }
+
+    /** Each sensor drawn in 3D part-way through a movement, so the trail shows. */
+    @Test fun motion3D() {
+        fun posed(src: app.liftodroid.sensor.model.SensorSourceType, f: (Int) -> app.liftodroid.sensor.model.HeadMotionSample) =
+            app.liftodroid.sensor.engine.MotionPose(src).apply { for (i in 0 until 60) feed(f(i)) }
+        val k = { i: Int -> kotlin.math.sin(i / 59f * Math.PI.toFloat()) }
+        val head = posed(app.liftodroid.sensor.model.SensorSourceType.AIRPODS) { i ->
+            app.liftodroid.sensor.model.HeadMotionSample(i * 40L, pitchDeg = -10f * k(i), yawDeg = 35f * kotlin.math.sin(i / 59f * 2 * Math.PI.toFloat()), rollDeg = 0f, verticalAccel = -0.2f * k(i), source = app.liftodroid.sensor.model.SensorSourceType.AIRPODS)
+        }
+        val wrist = posed(app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE) { i ->
+            app.liftodroid.sensor.model.HeadMotionSample(i * 40L, pitchDeg = 50f * k(i), yawDeg = 0f, rollDeg = -20f * k(i), verticalAccel = 0.3f, source = app.liftodroid.sensor.model.SensorSourceType.BLUETOOTH_LE)
+        }
+        val phone = posed(app.liftodroid.sensor.model.SensorSourceType.PHONE_IMU) { i ->
+            app.liftodroid.sensor.model.HeadMotionSample(i * 40L, pitchDeg = 60f - 30f * k(i), yawDeg = 40f * k(i), rollDeg = 25f * k(i), source = app.liftodroid.sensor.model.SensorSourceType.PHONE_IMU)
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.background(app.liftodroid.ui.theme.Flow.colors.bgBase).padding(16.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    app.liftodroid.ui.sensor.MotionView3D(head, Modifier.fillMaxWidth().height(250.dp), badge = "Shake recognised")
+                    app.liftodroid.ui.sensor.MotionView3D(wrist, Modifier.fillMaxWidth().height(250.dp))
+                    app.liftodroid.ui.sensor.MotionView3D(phone, Modifier.fillMaxWidth().height(250.dp))
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithContentDescription("Head (AirPods) moving live in 3D").assertExists()
+        compose.onNodeWithText("Shake recognised").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/motion-3d.png")
     }
 
     @Test fun trainingData() {

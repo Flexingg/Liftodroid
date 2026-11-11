@@ -474,4 +474,61 @@ class SetTrackerTest {
         assertTrue("every rep has a speed: $m", m.all { it.hasSpeed })
         assertTrue("the grinder reads as much slower: $m", m.last().lossPct > 40f)
     }
+
+    // ------------------------------------------------------------------------------------------ custom gestures
+
+    /** A quick flick of the phone (or any sensor): tilt and acceleration out and back over half a second. */
+    private fun flick(from: Long, src: SensorSourceType, ms: Long = 500L): List<HeadMotionSample> {
+        val n = (ms / 20).toInt()
+        return (0 until n + 15).map { i ->
+            val k = kotlin.math.sin(minOf(i, n).toFloat() / n * Math.PI.toFloat())
+            HeadMotionSample(from + i * 20L, pitchDeg = 35f * k, yawDeg = 0f, rollDeg = 0f, accelZ = 1.2f * k, source = src)
+        }
+    }
+
+    private fun phoneGesture(action: app.liftodroid.session.HeadphoneAction = app.liftodroid.session.HeadphoneAction.LOG_SET) =
+        app.liftodroid.sensor.gesture.CustomHeadGesture.record("Flick", action.key, flick(0, SensorSourceType.PHONE_IMU))
+
+    @Test fun `a phone gesture chosen to start counting starts it, and nothing else runs`() {
+        val g = phoneGesture()
+        assertEquals(SensorSourceType.PHONE_IMU, g.sensor)
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, customGestures = listOf(g), customStartGestureId = g.id))
+        arm()
+        val events = mutableListOf<app.liftodroid.sensor.hub.TrackerEvent>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { tracker.events.collect { events += it } }
+        feed { still(1000) }
+        val phone = (Signal(next, source = SensorSourceType.PHONE_IMU).apply { still(600) }.samples + flick(next + 600, SensorSourceType.PHONE_IMU))
+        val head = Signal(next).apply { still(1600) }.samples
+        (phone + head).sortedBy { it.timestampMs }.forEach(tracker::ingest)
+        assertEquals(TrackerStatus.COUNTING, status)
+        val e = events.filterIsInstance<app.liftodroid.sensor.hub.TrackerEvent.CustomGesture>().single()
+        assertTrue("bound to start: its own action (log set) must not run as well", e.startStop)
+        assertTrue("phone samples never count as reps or show on the head trace", tracker.ui.value.garminTrace.isEmpty())
+        job.cancel()
+    }
+
+    @Test fun `an unbound gesture is handed on to run its action`() {
+        val g = phoneGesture()
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, customGestures = listOf(g)))
+        arm()
+        val events = mutableListOf<app.liftodroid.sensor.hub.TrackerEvent>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { tracker.events.collect { events += it } }
+        (Signal(1000, source = SensorSourceType.PHONE_IMU).apply { still(600) }.samples + flick(1600, SensorSourceType.PHONE_IMU)).forEach(tracker::ingest)
+        assertEquals(TrackerStatus.ARMED, status)
+        assertEquals(false, events.filterIsInstance<app.liftodroid.sensor.hub.TrackerEvent.CustomGesture>().single().startStop)
+        job.cancel()
+    }
+
+    @Test fun `a gesture is only looked for on the sensor it was recorded with`() {
+        val g = phoneGesture()
+        tracker.configure(TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, customGestures = listOf(g), customStartGestureId = g.id))
+        arm()
+        // The very same movement, but from the AirPods and the watch.
+        (Signal(1000).apply { still(600) }.samples + flick(1600, SensorSourceType.AIRPODS)).forEach(tracker::ingest)
+        (Signal(4000, source = wrist).apply { still(600) }.samples + flick(4600, wrist)).forEach(tracker::ingest)
+        assertEquals(TrackerStatus.ARMED, status)
+        // Old gestures (no sensor saved) are still looked for on the head and wrist, never the phone.
+        val old = g.copy(source = null)
+        assertTrue(old.recognisedOn(head) && old.recognisedOn(wrist) && !old.recognisedOn(SensorSourceType.PHONE_IMU))
+    }
 }

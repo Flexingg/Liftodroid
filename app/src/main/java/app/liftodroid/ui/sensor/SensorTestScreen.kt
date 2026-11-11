@@ -74,6 +74,8 @@ import app.liftodroid.AppContainer
 import app.liftodroid.sensor.engine.GestureEvent
 import app.liftodroid.sensor.engine.HeadGestureDetector
 import app.liftodroid.sensor.engine.MotionAxis
+import app.liftodroid.sensor.engine.MotionPose
+import app.liftodroid.sensor.gesture.CustomGestureDetector
 import app.liftodroid.sensor.engine.RepSensitivity
 import app.liftodroid.sensor.engine.SignalProbe
 import app.liftodroid.sensor.engine.VelocityPoint
@@ -117,7 +119,7 @@ fun SensorTestScreen(
     }
 
     if (gestureStudioOpen) {
-        HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
+        CustomGesturesScreen(app = app, onClose = { gestureStudioOpen = false })
         return
     }
 
@@ -130,12 +132,14 @@ fun SensorTestScreen(
             gestureDetector.sensitivity = it.gestureSensitivity
         }
     }
-    var lastGesture by remember { mutableStateOf<GestureEvent?>(null) }
-    var lastGestureAt by remember { mutableStateOf(0L) }
-    var gestureCount by remember { mutableIntStateOf(0) }
+    // What a recognised gesture was called, and when: flashed over the 3D view.
+    var recognised by remember { mutableStateOf<String?>(null) }
+    var recognisedAt by remember { mutableStateOf(0L) }
+    val customDetector = remember { CustomGestureDetector() }
 
     // Active diagnostic source
     var selectedSource by remember { mutableStateOf(SensorSourceType.AIRPODS) }
+    var livePose by remember { mutableStateOf(MotionPose(SensorSourceType.AIRPODS)) }
     var isStreaming by remember { mutableStateOf(false) }
 
     // Body location assignment state
@@ -171,6 +175,10 @@ fun SensorTestScreen(
         traces = emptyMap()
         peakVertAccel = 0f
         isStreaming = true
+        val pose = MotionPose(selectedSource).also { livePose = it }
+        customDetector.gestures = headphone?.customGestures.orEmpty().filter { it.isEnabled && it.recognisedOn(selectedSource) }
+        customDetector.reset()
+        gestureDetector.reset()
 
         streamJob = scope.launch {
             motionManager.testMotionStream(selectedSource)
@@ -180,7 +188,10 @@ fun SensorTestScreen(
                 }
                 .collect { sample ->
                     latestSample = sample
-                    gestureDetector.process(sample)?.let { lastGesture = it; lastGestureAt = System.currentTimeMillis(); gestureCount++ }
+                    pose.feed(sample)
+                    val built = if (selectedSource == SensorSourceType.AIRPODS) gestureDetector.process(sample)?.gesture?.label else null
+                    val custom = customDetector.process(sample)?.name
+                    (custom ?: built)?.let { recognised = it; recognisedAt = System.currentTimeMillis() }
                     val vertAbs = abs(sample.verticalAccel)
                     if (vertAbs > peakVertAccel) peakVertAccel = vertAbs
 
@@ -311,7 +322,7 @@ fun SensorTestScreen(
                 style = Flow.type.caption, color = c.textSecondary,
             )
 
-            // Custom Head Gestures Studio shortcut button
+            // Custom gestures shortcut
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -325,7 +336,7 @@ fun SensorTestScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(FlowSpace.s8))
-                    Text("Custom Head Gestures Studio", style = Flow.type.body, color = c.accent)
+                    Text("Custom gestures", style = Flow.type.body, color = c.accent)
                 }
                 Text("Open", style = Flow.type.caption, color = c.accent)
             }
@@ -543,6 +554,9 @@ fun SensorTestScreen(
             val roll = s?.rollDeg ?: 0f
             val mag = if (s != null) sqrt(s.accelX * s.accelX + s.accelY * s.accelY + s.accelZ * s.accelZ) else 0f
 
+            // The sensor itself, moving live in 3D.
+            MotionPreview(livePose, isStreaming, recognised, recognisedAt, selectedSource)
+
             // Vertical Acceleration Level Bar
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -575,7 +589,6 @@ fun SensorTestScreen(
             val laneColor = if (selectedSource == SensorSourceType.BLUETOOTH_LE) WristColor else c.accent
             MotionAxis.entries.forEach { axis -> SignalLane(axis, traces[axis].orEmpty(), laneColor) }
 
-            GestureTestCard(lastGesture, lastGestureAt, gestureCount, headphone?.headphone)
         }
 
         // Rep counter test
@@ -680,44 +693,35 @@ private fun SectionHeader(title: String) {
 }
 
 /**
- * Try the head gestures live. Do a nod or a shake: it lights up with what was recognised and how big the movement was
- * on each axis, so a gesture that isn't catching can be tuned (Sensitivity in Settings) or switched.
+ * The sensor drawn in 3D as it moves, with the path its tip has traced; any gesture recognised on it (nod, shake, or
+ * one of your custom gestures for this sensor) flashes over the top. Recenter takes the current pose as neutral.
  */
 @Composable
-private fun GestureTestCard(
-    last: app.liftodroid.sensor.engine.GestureEvent?,
-    at: Long,
-    count: Int,
-    prefs: app.liftodroid.session.HeadphonePrefs?,
-) {
+private fun MotionPreview(pose: MotionPose, streaming: Boolean, recognised: String?, at: Long, source: SensorSourceType) {
     val c = Flow.colors
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     androidx.compose.runtime.LaunchedEffect(at) {
-        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }
+        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(200) }
     }
-    val age = if (last == null) Long.MAX_VALUE else now - at
-    val fresh = age < 1500
-    val tint by androidx.compose.animation.animateColorAsState(if (fresh) c.success else c.textTertiary, Flow.motion.gentle(), label = "gestureTint")
-    Column(
-        Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = if (fresh) c.success else androidx.compose.ui.graphics.Color.Unspecified).padding(FlowSpace.s16),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text("Gesture test", style = Flow.type.headline, color = c.textPrimary)
-        Text(
-            prefs?.let { "Try a nod or a shake (set to: ${it.gestureStrength.label.lowercase()}, ${it.gestureSensitivity.label.lowercase()})." } ?: "Try a nod or a shake.",
-            style = Flow.type.caption, color = c.textSecondary,
-        )
-        Text(
-            if (last == null) "Nothing recognised yet" else "${last.gesture.label} recognised",
-            style = Flow.type.titleMd, color = tint,
-        )
-        if (last != null) {
-            Text(
-                "${last.onAxisDeg.toInt()}° on its axis · ${last.offAxisDeg.toInt()}° on the other · ${(age / 1000).coerceAtLeast(0)} s ago · $count so far",
-                style = Flow.type.caption, color = c.textSecondary,
-                modifier = Modifier.semantics { contentDescription = "${last.gesture.label} recognised ${age / 1000} seconds ago" },
-            )
+    val fresh = recognised != null && now - at < 1600
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Live in 3D", style = Flow.type.headline, color = c.textPrimary)
+                Text(
+                    if (streaming) "The line follows where your ${sourceNoun(source)} points; the arrow is up/down acceleration."
+                    else "Start the live signal to see your ${sourceNoun(source)} move.",
+                    style = Flow.type.caption, color = c.textSecondary,
+                )
+            }
+            if (streaming) {
+                androidx.compose.material3.TextButton(onClick = { pose.recenter() }) { Text("Recenter", color = c.accent) }
+            }
         }
-        Text("Nothing happening when you try? Set Sensitivity to Light in Settings, or use the other gesture.", style = Flow.type.caption, color = c.textTertiary)
+        MotionView3D(
+            pose,
+            Modifier.fillMaxWidth().height(260.dp),
+            badge = if (fresh) "$recognised recognised" else null,
+        )
     }
 }

@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import app.liftodroid.sensor.model.HeadMotionSample
+import app.liftodroid.sensor.model.SensorSourceType
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -13,15 +14,20 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
- * Driver that streams motion samples from the phone's internal accelerometer and gyroscope/orientation sensors.
- * Useful for in-app diagnostics, testing without earbuds, or pocket/body tracking.
+ * Streams the phone's own motion: held in the hand for custom gestures, or for trying the sensors out without
+ * earbuds or a watch.
+ *
+ * Orientation comes from the gyro-fused game rotation vector where the phone has one, so tilt holds steady while the
+ * phone is being moved (an accelerometer alone reads every flick as a change of tilt) and there is a heading as well.
+ * Without it, tilt falls back to a low-passed accelerometer and heading stays at zero.
+ *
+ * Angles follow the watch's conventions so the same code reads both: pitch is how far the phone's top edge points
+ * above the horizon, roll its rotation about that edge (screen up is 0), yaw its heading (relative, not compass).
+ * Accelerations are in g with gravity removed; [HeadMotionSample.verticalAccel] is along true vertical.
  */
 class PhoneInternalSensorDriver(
     private val context: Context,
 ) {
-    /**
-     * Emits continuous [HeadMotionSample] objects from the phone's hardware sensors.
-     */
     fun startMotionStream(): Flow<HeadMotionSample> = callbackFlow {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         if (sensorManager == null) {
@@ -30,77 +36,78 @@ class PhoneInternalSensorDriver(
         }
 
         val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
-
         if (accelSensor == null) {
             close(IllegalStateException("Accelerometer sensor not found on this device"))
             return@callbackFlow
         }
+        val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
 
-        var gravityX = 0f
-        var gravityY = 9.8f
-        var gravityZ = 0f
+        // "Up" in the phone's own axes (unit vector), and the heading, from whichever source is available.
+        var upX = 0f
+        var upY = 0f
+        var upZ = 1f
+        var yawDeg = 0f
+        var hasFused = false
+        val rot = FloatArray(9)
+        val orientation = FloatArray(3)
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val now = System.currentTimeMillis()
-
-                if (event.sensor.type == Sensor.TYPE_GRAVITY) {
-                    gravityX = event.values[0]
-                    gravityY = event.values[1]
-                    gravityZ = event.values[2]
+                if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
+                    SensorManager.getRotationMatrixFromVector(rot, event.values)
+                    // World is (east, north, up); the third row of the matrix is world-up in the phone's axes.
+                    upX = rot[6]; upY = rot[7]; upZ = rot[8]
+                    SensorManager.getOrientation(rot, orientation)
+                    yawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+                    hasFused = true
                     return
                 }
+                if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
 
-                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                    val ax = event.values[0]
-                    val ay = event.values[1]
-                    val az = event.values[2]
+                val g = SensorManager.GRAVITY_EARTH
+                val ax = event.values[0]
+                val ay = event.values[1]
+                val az = event.values[2]
 
-                    // Low-pass filter for gravity if gravity sensor not present
-                    if (gravitySensor == null) {
-                        val alpha = 0.8f
-                        gravityX = alpha * gravityX + (1 - alpha) * ax
-                        gravityY = alpha * gravityY + (1 - alpha) * ay
-                        gravityZ = alpha * gravityZ + (1 - alpha) * az
-                    }
-
-                    // Linear acceleration after removing gravity
-                    val linearX = ax - gravityX
-                    val linearY = ay - gravityY
-                    val linearZ = az - gravityZ
-
-                    // Estimate tilt angles (degrees)
-                    val pitch = (atan2(ay.toDouble(), sqrt((ax * ax + az * az).toDouble())) * (180.0 / Math.PI)).toFloat()
-                    val roll = (atan2(-ax.toDouble(), az.toDouble()) * (180.0 / Math.PI)).toFloat()
-
-                    // Vertical acceleration relative to phone's Y/Z orientation in m/s^2 or g
-                    val vertAccel = linearY / 9.80665f
-
-                    val sample = HeadMotionSample(
-                        timestampMs = now,
-                        pitchDeg = pitch.coerceIn(-90f, 90f),
-                        yawDeg = 0f,
-                        rollDeg = roll.coerceIn(-180f, 180f),
-                        accelX = linearX / 9.80665f,
-                        accelY = linearY / 9.80665f,
-                        accelZ = linearZ / 9.80665f,
-                        verticalAccel = vertAccel,
-                    )
-
-                    trySend(sample)
+                if (!hasFused) {
+                    // No fused orientation: gravity is the slow part of the accelerometer.
+                    val m = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(0.1f)
+                    val k = 0.15f
+                    upX += (ax / m - upX) * k
+                    upY += (ay / m - upY) * k
+                    upZ += (az / m - upZ) * k
                 }
+
+                // The accelerometer reads +1 g along "up" at rest: take that away to leave the phone's own movement.
+                val lx = (ax - upX * g) / g
+                val ly = (ay - upY * g) / g
+                val lz = (az - upZ * g) / g
+
+                val pitch = Math.toDegrees(atan2(upY.toDouble(), sqrt((upX * upX + upZ * upZ).toDouble()))).toFloat()
+                val roll = Math.toDegrees(atan2(upX.toDouble(), upZ.toDouble())).toFloat()
+
+                trySend(
+                    HeadMotionSample(
+                        timestampMs = System.currentTimeMillis(),
+                        pitchDeg = pitch,
+                        yawDeg = yawDeg,
+                        rollDeg = roll,
+                        accelX = lx,
+                        accelY = ly,
+                        accelZ = lz,
+                        verticalAccel = lx * upX + ly * upY + lz * upZ,
+                        source = SensorSourceType.PHONE_IMU,
+                    ),
+                )
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
 
-        // Register at 25-50Hz (SENSOR_DELAY_GAME ~ 20ms = 50Hz)
+        // SENSOR_DELAY_GAME is about 50 Hz.
         sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
-        gravitySensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+        rotationSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
 
-        awaitClose {
-            sensorManager.unregisterListener(listener)
-        }
+        awaitClose { sensorManager.unregisterListener(listener) }
     }
 }

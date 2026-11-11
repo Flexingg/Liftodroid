@@ -84,8 +84,20 @@ data class CustomHeadGesture(
     val examples: List<GestureExample> = emptyList(),
     /** How many times it has been recognised in a workout. */
     val matches: Int = 0,
+    /**
+     * [app.liftodroid.sensor.model.SensorSourceType.id] of the sensor it was recorded with; it is only looked for on
+     * that sensor. Null for gestures recorded before this was kept: those are looked for on the head and the wrist.
+     */
+    val source: String? = null,
 ) {
     val action: HeadphoneAction get() = HeadphoneAction.fromKey(actionKey)
+
+    val sensor: app.liftodroid.sensor.model.SensorSourceType?
+        get() = app.liftodroid.sensor.model.SensorSourceType.entries.firstOrNull { it.id == source }
+
+    /** Is this gesture looked for on [s]? */
+    fun recognisedOn(s: app.liftodroid.sensor.model.SensorSourceType): Boolean =
+        if (source == null) s != app.liftodroid.sensor.model.SensorSourceType.PHONE_IMU else source == s.id
 
     /** The first recording. It is the one that follows you as the gesture is used ([reinforced]). */
     val primary: GestureTemplateData
@@ -166,11 +178,11 @@ data class CustomHeadGesture(
         /** How far one confident match moves the template towards it. */
         private const val FOLLOW = 0.15f
 
-        /** A new gesture from its first recording. */
+        /** A new gesture from its first recording, made with [samples] from one sensor. */
         fun record(name: String, actionKey: String, samples: List<HeadMotionSample>): CustomHeadGesture {
             val t = extractTemplate(samples)
             return CustomHeadGesture(
-                name = name, actionKey = actionKey,
+                name = name, actionKey = actionKey, source = samples.firstOrNull()?.source?.id,
                 pitchSeries = t.pitchSeries, yawSeries = t.yawSeries, rollSeries = t.rollSeries,
                 accelXSeries = t.accelXSeries, accelYSeries = t.accelYSeries, accelZSeries = t.accelZSeries,
                 pitchSpan = t.pitchSpan, yawSpan = t.yawSpan, rollSpan = t.rollSpan,
