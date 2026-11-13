@@ -131,6 +131,46 @@ class NewScreensShotsTest {
         )
     }
 
+    /** The head from the front, turned each way, nodding and tilted: it has to read as a head from every side. */
+    @Test fun head3D() {
+        val src = app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+        fun posed(pitch: Float, yaw: Float, roll: Float) = app.liftodroid.sensor.engine.MotionPose(src).apply {
+            feed(app.liftodroid.sensor.model.HeadMotionSample(0L, 0f, 0f, 0f, source = src))
+            feed(app.liftodroid.sensor.model.HeadMotionSample(40L, pitch, yaw, roll, source = src))
+        }
+        val poses = listOf(posed(0f, 0f, 0f), posed(0f, 55f, 0f), posed(0f, -70f, 0f), posed(-25f, -20f, 0f), posed(20f, 25f, 12f), posed(0f, 150f, 0f))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                androidx.compose.foundation.layout.Column(Modifier.background(app.liftodroid.ui.theme.Flow.colors.bgBase).padding(8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    for (row in poses.chunked(2)) androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        for (p in row) app.liftodroid.ui.sensor.MotionView3D(p, Modifier.weight(1f).height(280.dp))
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/head-3d.png")
+    }
+
+    @Test fun head3DLarge() {
+        val src = app.liftodroid.sensor.model.SensorSourceType.AIRPODS
+        val pose = app.liftodroid.sensor.engine.MotionPose(src).apply {
+            feed(app.liftodroid.sensor.model.HeadMotionSample(0L, 0f, 0f, 0f, source = src))
+            feed(app.liftodroid.sensor.model.HeadMotionSample(40L, -5f, 60f, 0f, source = src))
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                androidx.compose.foundation.layout.Box(Modifier.background(app.liftodroid.ui.theme.Flow.colors.bgBase).padding(8.dp)) {
+                    app.liftodroid.ui.sensor.MotionView3D(pose, Modifier.fillMaxWidth().height(560.dp))
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/head-3d-large.png")
+    }
+
     /** Each sensor drawn in 3D part-way through a movement, so the trail shows. */
     @Test fun motion3D() {
         fun posed(src: app.liftodroid.sensor.model.SensorSourceType, f: (Int) -> app.liftodroid.sensor.model.HeadMotionSample) =

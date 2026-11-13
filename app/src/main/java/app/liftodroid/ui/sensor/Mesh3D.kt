@@ -139,6 +139,50 @@ internal class MeshBuilder {
         }
     }
 
+    /**
+     * A free-form surface: a [rows] × [cols] grid of points from [point], wrapped around on itself, with the first
+     * and last rows each drawn in to a single point (the two ends of a sphere pulled into shape). The normals are
+     * worked out from the surface itself, so whatever [point] sculpts is lit correctly. [outward] only has to say
+     * roughly which side is outside; [shade] (1 = full colour) darkens hollows the light model can't.
+     */
+    fun sculpted(
+        rows: Int, cols: Int, m: Material,
+        outward: (Int, Int) -> Vec3, shade: (Int, Int) -> Float = { _, _ -> 1f }, point: (Int, Int) -> Vec3,
+    ) {
+        val first = fixedV.size
+        for (r in 0 until rows) for (c in 0 until cols) {
+            val k = shade(r, c)
+            vertex(point(r, c), outward(r, c), m, Color(m.color.red * k, m.color.green * k, m.color.blue * k))
+        }
+        val firstTri = tris.size
+        for (r in 0 until rows - 1) for (c in 0 until cols) {
+            val c2 = (c + 1) % cols
+            val i00 = first + r * cols + c; val i01 = first + r * cols + c2
+            val i10 = first + (r + 1) * cols + c; val i11 = first + (r + 1) * cols + c2
+            tri(i00, i10, i11); tri(i00, i11, i01)
+        }
+        // Smooth normals: each vertex takes the area-weighted average of the faces around it.
+        val acc = Array(rows * cols) { Vec3.ZERO }
+        var t = firstTri
+        while (t < tris.size) {
+            val a = tris[t]; val b = tris[t + 1]; val c = tris[t + 2]
+            val g = (p(b) - p(a)) cross (p(c) - p(a))
+            acc[a - first] = acc[a - first] + g; acc[b - first] = acc[b - first] + g; acc[c - first] = acc[c - first] + g
+            t += 3
+        }
+        // The points of an end row are one point: they share one normal.
+        for (r in listOf(0, rows - 1)) {
+            var sum = Vec3.ZERO
+            for (c in 0 until cols) sum = sum + acc[r * cols + c]
+            for (c in 0 until cols) acc[r * cols + c] = sum
+        }
+        for (i in acc.indices) {
+            val nn = acc[i].normalized()
+            val v = first + i
+            nrm[v * 3] = nn.x; nrm[v * 3 + 1] = nn.y; nrm[v * 3 + 2] = nn.z
+        }
+    }
+
     /** A rounded rod from [a] to [b], [ra] thick at one end and [rb] at the other. */
     fun capsule(a: Vec3, b: Vec3, ra: Float, m: Material, rb: Float = ra, seg: Int = 12) {
         val axis = (b - a).normalized()
@@ -162,9 +206,13 @@ internal class MeshBuilder {
 
     /**
      * A shape turned on a lathe along the x axis: at each [profile] station (x, half-width in y, half-height in z)
-     * the cross-section is an ellipse. The ends are closed.
+     * the cross-section is an ellipse. The ends are closed. [rot] and [at] stand it somewhere else. [shade] darkens
+     * station r at angle u (radians around the axis; 1 = full colour).
      */
-    fun lathe(profile: List<Triple<Float, Float, Float>>, m: Material, seg: Int = 22) {
+    fun lathe(
+        profile: List<Triple<Float, Float, Float>>, m: Material, seg: Int = 22, rot: Mat3 = Mat3.IDENTITY, at: Vec3 = Vec3.ZERO,
+        shade: (Int, Float) -> Float = { _, _ -> 1f },
+    ) {
         val first = fixedV.size
         val rows = profile.size
         for (r in 0 until rows) {
@@ -179,7 +227,8 @@ internal class MeshBuilder {
                 val ny = cos(u) / max(ry, 1e-3f)
                 val nz = sin(u) / max(rz, 1e-3f)
                 val len = sqrt(ny * ny + nz * nz)
-                vertex(Vec3(x, ry * cos(u), rz * sin(u)), Vec3(slope, ny / len, nz / len), m)
+                val k = shade(r, u)
+                vertex(at + rot * Vec3(x, ry * cos(u), rz * sin(u)), rot * Vec3(slope, ny / len, nz / len), m, Color(m.color.red * k, m.color.green * k, m.color.blue * k))
             }
         }
         for (r in 0 until rows - 1) for (j in 0 until seg) {
@@ -189,7 +238,7 @@ internal class MeshBuilder {
             tri(a, c, d); tri(a, d, b)
         }
         for ((r, dir) in listOf(0 to -1f, rows - 1 to 1f)) {
-            val centre = vertex(Vec3(profile[r].first, 0f, 0f), Vec3(dir, 0f, 0f), m)
+            val centre = vertex(at + rot * Vec3(profile[r].first, 0f, 0f), rot * Vec3(dir, 0f, 0f), m)
             for (j in 0 until seg) tri(centre, first + r * seg + j, first + r * seg + (j + 1) % seg)
         }
     }

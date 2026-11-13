@@ -134,7 +134,7 @@ class MotionPose(
 
     /** Where the trail is drawn from, in model coordinates. */
     val tip: Vec3 = when (source) {
-        SensorSourceType.AIRPODS -> Vec3(0f, -0.05f, 1.75f)
+        SensorSourceType.AIRPODS -> Vec3(0f, -0.1f, 1.12f)
         SensorSourceType.BLUETOOTH_LE -> Vec3(1.25f, 0f, -0.2f)
         SensorSourceType.PHONE_IMU -> Vec3(0f, 1.15f, 0f)
     }
