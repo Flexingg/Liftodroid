@@ -24,8 +24,9 @@ import kotlin.math.sqrt
 internal class Material(val color: Color, val specular: Float = 0.18f, val shininess: Float = 18f, val emissive: Float = 0f)
 
 /**
- * A triangle mesh with a colour and a normal at every vertex, so it can be shaded smoothly. Vertices marked [fixed]
- * stay square to the viewer while the rest turn with the sensor (shoulders under a turning head).
+ * A triangle mesh with a colour and a normal at every vertex, so it can be shaded smoothly. Each vertex has a
+ * [weight]: 1 turns fully with the sensor, 0 stays square to the viewer (shoulders under a turning head), and in
+ * between turns part of the way (a neck).
  */
 internal class Mesh(
     val pos: FloatArray,
@@ -34,12 +35,14 @@ internal class Mesh(
     val spec: FloatArray,
     val shin: FloatArray,
     val emis: FloatArray,
-    val fixed: BooleanArray,
+    val weight: FloatArray,
     val tris: IntArray,
     /** Per triangle: nudges it toward the viewer when sorting, for things laid on a surface (a screen on a phone). */
     val bias: FloatArray,
 ) {
-    val vertexCount get() = fixed.size
+    val vertexCount get() = weight.size
+    /** True if any vertex turns only part of the way, which costs a little more to draw. */
+    val blended: Boolean = weight.any { it > 0.001f && it < 0.999f }
     val triangleCount get() = bias.size
 }
 
@@ -51,7 +54,7 @@ internal class MeshBuilder {
     private val spec = ArrayList<Float>()
     private val shin = ArrayList<Float>()
     private val emis = ArrayList<Float>()
-    private val fixedV = ArrayList<Boolean>()
+    private val fixedV = ArrayList<Float>()
     private val tris = ArrayList<Int>()
     private val bias = ArrayList<Float>()
 
@@ -66,7 +69,7 @@ internal class MeshBuilder {
         nrm += nn.x; nrm += nn.y; nrm += nn.z
         rgb += c.red; rgb += c.green; rgb += c.blue
         spec += m.specular; shin += m.shininess; emis += m.emissive
-        fixedV += fixed
+        fixedV += if (fixed) 0f else 1f
         return fixedV.size - 1
     }
 
@@ -139,50 +142,6 @@ internal class MeshBuilder {
         }
     }
 
-    /**
-     * A free-form surface: a [rows] × [cols] grid of points from [point], wrapped around on itself, with the first
-     * and last rows each drawn in to a single point (the two ends of a sphere pulled into shape). The normals are
-     * worked out from the surface itself, so whatever [point] sculpts is lit correctly. [outward] only has to say
-     * roughly which side is outside; [shade] (1 = full colour) darkens hollows the light model can't.
-     */
-    fun sculpted(
-        rows: Int, cols: Int, m: Material,
-        outward: (Int, Int) -> Vec3, shade: (Int, Int) -> Float = { _, _ -> 1f }, point: (Int, Int) -> Vec3,
-    ) {
-        val first = fixedV.size
-        for (r in 0 until rows) for (c in 0 until cols) {
-            val k = shade(r, c)
-            vertex(point(r, c), outward(r, c), m, Color(m.color.red * k, m.color.green * k, m.color.blue * k))
-        }
-        val firstTri = tris.size
-        for (r in 0 until rows - 1) for (c in 0 until cols) {
-            val c2 = (c + 1) % cols
-            val i00 = first + r * cols + c; val i01 = first + r * cols + c2
-            val i10 = first + (r + 1) * cols + c; val i11 = first + (r + 1) * cols + c2
-            tri(i00, i10, i11); tri(i00, i11, i01)
-        }
-        // Smooth normals: each vertex takes the area-weighted average of the faces around it.
-        val acc = Array(rows * cols) { Vec3.ZERO }
-        var t = firstTri
-        while (t < tris.size) {
-            val a = tris[t]; val b = tris[t + 1]; val c = tris[t + 2]
-            val g = (p(b) - p(a)) cross (p(c) - p(a))
-            acc[a - first] = acc[a - first] + g; acc[b - first] = acc[b - first] + g; acc[c - first] = acc[c - first] + g
-            t += 3
-        }
-        // The points of an end row are one point: they share one normal.
-        for (r in listOf(0, rows - 1)) {
-            var sum = Vec3.ZERO
-            for (c in 0 until cols) sum = sum + acc[r * cols + c]
-            for (c in 0 until cols) acc[r * cols + c] = sum
-        }
-        for (i in acc.indices) {
-            val nn = acc[i].normalized()
-            val v = first + i
-            nrm[v * 3] = nn.x; nrm[v * 3 + 1] = nn.y; nrm[v * 3 + 2] = nn.z
-        }
-    }
-
     /** A rounded rod from [a] to [b], [ra] thick at one end and [rb] at the other. */
     fun capsule(a: Vec3, b: Vec3, ra: Float, m: Material, rb: Float = ra, seg: Int = 12) {
         val axis = (b - a).normalized()
@@ -206,13 +165,9 @@ internal class MeshBuilder {
 
     /**
      * A shape turned on a lathe along the x axis: at each [profile] station (x, half-width in y, half-height in z)
-     * the cross-section is an ellipse. The ends are closed. [rot] and [at] stand it somewhere else. [shade] darkens
-     * station r at angle u (radians around the axis; 1 = full colour).
+     * the cross-section is an ellipse. The ends are closed. [rot] and [at] stand it somewhere else.
      */
-    fun lathe(
-        profile: List<Triple<Float, Float, Float>>, m: Material, seg: Int = 22, rot: Mat3 = Mat3.IDENTITY, at: Vec3 = Vec3.ZERO,
-        shade: (Int, Float) -> Float = { _, _ -> 1f },
-    ) {
+    fun lathe(profile: List<Triple<Float, Float, Float>>, m: Material, seg: Int = 22, rot: Mat3 = Mat3.IDENTITY, at: Vec3 = Vec3.ZERO) {
         val first = fixedV.size
         val rows = profile.size
         for (r in 0 until rows) {
@@ -227,8 +182,7 @@ internal class MeshBuilder {
                 val ny = cos(u) / max(ry, 1e-3f)
                 val nz = sin(u) / max(rz, 1e-3f)
                 val len = sqrt(ny * ny + nz * nz)
-                val k = shade(r, u)
-                vertex(at + rot * Vec3(x, ry * cos(u), rz * sin(u)), rot * Vec3(slope, ny / len, nz / len), m, Color(m.color.red * k, m.color.green * k, m.color.blue * k))
+                vertex(at + rot * Vec3(x, ry * cos(u), rz * sin(u)), rot * Vec3(slope, ny / len, nz / len), m)
             }
         }
         for (r in 0 until rows - 1) for (j in 0 until seg) {
@@ -266,9 +220,27 @@ internal class MeshBuilder {
         for (k in rim.indices) tri(centre, rim[k], rim[(k + 1) % rim.size])
     }
 
+    /**
+     * Adds a ready-made mesh (a scan): [pos] and [nrm] are x, y, z per vertex, [weights] one per vertex (see
+     * [Mesh.weight]), [idx] three per triangle, counter-clockwise seen from outside.
+     */
+    fun raw(pos: FloatArray, nrm: FloatArray, weights: FloatArray, idx: IntArray, m: Material) {
+        val first = fixedV.size
+        for (i in weights.indices) {
+            vertex(Vec3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]), Vec3(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]), m)
+            fixedV[fixedV.size - 1] = weights[i]
+        }
+        var t = 0
+        while (t < idx.size) {
+            tris += first + idx[t]; tris += first + idx[t + 1]; tris += first + idx[t + 2]
+            bias += layer
+            t += 3
+        }
+    }
+
     fun build() = Mesh(
         pos.toFloatArray(), nrm.toFloatArray(), rgb.toFloatArray(), spec.toFloatArray(), shin.toFloatArray(), emis.toFloatArray(),
-        fixedV.toBooleanArray(), tris.toIntArray(), bias.toFloatArray(),
+        fixedV.toFloatArray(), tris.toIntArray(), bias.toFloatArray(),
     )
 }
 
@@ -293,13 +265,27 @@ internal class MeshRenderer(private val mesh: Mesh) {
      * point lands on screen at [cx] + x·s, [cy] − y·s with s = [scale]·[camDist]/([camDist] − z).
      */
     fun draw(d: DrawScope, rotation: Mat3, view: Mat3, lift: Float, cx: Float, cy: Float, scale: Float, camDist: Float) {
-        val mv = (view * rotation).toFloatArray()
         val v = view.toFloatArray()
         val liftX = v[1] * lift; val liftY = v[4] * lift; val liftZ = v[7] * lift
         val pos = mesh.pos; val nrm = mesh.nrm; val rgb = mesh.rgb
+        // One matrix per step of the way from not turned (0) to fully turned (LEVELS): a vertex takes the nearest.
+        // Turning part of the way is a smaller turn about the same axis, so even a half-turned neck stays round.
+        val steps = if (mesh.blended) LEVELS else 1
+        if (steps == 1) {
+            levels[0] = v
+            levels[1] = (view * rotation).toFloatArray()
+        } else {
+            // A neck only turns so far: past that, the body has turned too. The shoulders take the part of the
+            // heading beyond MAX_NECK_TURN and the neck the rest, so looking behind you never wrings the neck.
+            val f = rotation * Vec3(0f, 0f, 1f)
+            val heading = Math.toDegrees(kotlin.math.atan2(f.x.toDouble(), f.z.toDouble())).toFloat()
+            val body = Mat3.rotY(heading - heading.coerceIn(-MAX_NECK_TURN, MAX_NECK_TURN))
+            val neck = body.transposed() * rotation
+            for (k in 0..steps) levels[k] = (view * body * partOf(neck, k.toFloat() / steps)).toFloatArray()
+        }
 
         for (i in 0 until n) {
-            val m = if (mesh.fixed[i]) v else mv
+            val m = levels[(mesh.weight[i] * steps + 0.5f).toInt().coerceIn(0, steps)]
             val px = pos[i * 3]; val py = pos[i * 3 + 1]; val pz = pos[i * 3 + 2]
             val x = m[0] * px + m[1] * py + m[2] * pz + liftX
             val y = m[3] * px + m[4] * py + m[5] * pz + liftY
@@ -366,6 +352,35 @@ internal class MeshRenderer(private val mesh: Mesh) {
         }
     }
 
+    private val levels = Array(LEVELS + 1) { FloatArray(9) }
+
+    /** [t] of the way through the turn [r] (0 = none, 1 = all of it), about the same axis. */
+    private fun partOf(r: Mat3, t: Float): Mat3 {
+        if (t >= 0.999f) return r
+        if (t <= 0.001f) return Mat3.IDENTITY
+        val m = r.toFloatArray()
+        val cosA = ((m[0] + m[4] + m[8] - 1f) / 2f).coerceIn(-1f, 1f)
+        val angle = kotlin.math.acos(cosA)
+        if (angle < 1e-4f) return Mat3.IDENTITY
+        val s = sin(angle)
+        val axis = if (s > 1e-3f) {
+            Vec3(m[7] - m[5], m[2] - m[6], m[3] - m[1]) * (1f / (2f * s))
+        } else {
+            // Half a turn: the axis is in the diagonal.
+            Vec3(sqrt(max(0f, (m[0] + 1f) / 2f)), sqrt(max(0f, (m[4] + 1f) / 2f)), sqrt(max(0f, (m[8] + 1f) / 2f))).let { a ->
+                Vec3(a.x, if (m[1] < 0f) -a.y else a.y, if (m[2] < 0f) -a.z else a.z)
+            }
+        }.normalized()
+        val a = angle * t
+        val c = cos(a); val sn = sin(a); val k = 1f - c
+        val x = axis.x; val y = axis.y; val z = axis.z
+        return Mat3(floatArrayOf(
+            c + x * x * k, x * y * k - z * sn, x * z * k + y * sn,
+            y * x * k + z * sn, c + y * y * k, y * z * k - x * sn,
+            z * x * k - y * sn, z * y * k + x * sn, c + z * z * k,
+        ))
+    }
+
     private fun channel(x: Float) = (x.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
 
     private fun mix(a: Int, b: Int, c: Int): Int {
@@ -374,6 +389,10 @@ internal class MeshRenderer(private val mesh: Mesh) {
     }
 
     private companion object {
+        /** Steps between not turned and fully turned, for vertices that turn part of the way. */
+        const val LEVELS = 24
+        /** How far the head turns left or right before the shoulders turn with it, in degrees. */
+        const val MAX_NECK_TURN = 60f
         const val AMBIENT = 0.30f
         // Directions in view space (x right, y up, z toward the viewer), unit length.
         const val KEY_X = -0.42f; const val KEY_Y = 0.74f; const val KEY_Z = 0.52f

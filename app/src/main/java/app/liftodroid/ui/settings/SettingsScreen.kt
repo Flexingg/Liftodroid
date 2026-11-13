@@ -308,6 +308,10 @@ fun SettingsContent(
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
             Text("LiftoDroid ${BuildConfig.VERSION_NAME}", style = Flow.type.bodyLg, color = c.textPrimary)
             Text("A gym-floor companion for Liftosaur. Programs are built in Liftosaur; progression runs on its servers.", style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+            Text(
+                "3D head: \"Infinite, 3D Head Scan\" by Lee Perry-Smith (Infinite-Realities, based on a work at triplegangers.com), CC BY 3.0.",
+                style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 

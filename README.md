@@ -112,7 +112,8 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
     reps are filled in when logging. **Training data** shows every lift the counter has learned: the sensor and
     signal it counts on, your typical rep, the last sets as exact / −1 / +2, and each signal's reliability. Pin a lift
     to Head or Wrist, forget one lift, or forget everything. **Sensors & live signal** connects the watch, draws the
-    sensor **live in 3D** (a head for AirPods, a forearm and watch for a Garmin, the phone itself) with a fading line
+    sensor **live in 3D** (a scanned head-and-shoulders bust for AirPods, whose head turns on its neck and whose
+    shoulders follow when you turn further than a neck can; a forearm and watch for a Garmin; the phone itself) with a fading line
     tracing where it points and an arrow for vertical acceleration, flashes any gesture it recognises, shows each
     signal live and runs the rep counter on all three so you can see which one picks a movement up.
   * **Gestures** are chosen in Settings: start and stop independently, each from one row of choices: Off, Nod, Shake
@@ -196,3 +197,11 @@ Not yet verified (needs a device or emulator):
 * "Needs attention" sheet listing parked writes, with fix and resend
 * Pause / resume with `intervals` on finish (the repository already accepts them)
 * Wear OS tile mirroring the rest ring
+
+## Credits
+
+The 3D head shown for AirPods is "Infinite, 3D Head Scan" by Lee Perry-Smith (Infinite-Realities,
+http://www.ir-ltd.net/, based on a work at www.triplegangers.com), licensed under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), as distributed with three.js. It is converted to
+`app/src/main/assets/models/head.bin` by `tools/convert_head_scan.py`; the license travels with it as
+`app/src/main/assets/models/head_LICENSE.txt` and the credit is shown under Settings → About.

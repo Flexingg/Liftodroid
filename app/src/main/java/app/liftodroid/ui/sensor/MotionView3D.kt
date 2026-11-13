@@ -74,7 +74,8 @@ fun MotionView3D(
     LaunchedEffect(Unit) { while (true) withFrameMillis { frame = it } }
 
     val tint = sensorColor(pose.source)
-    val renderer = remember(pose.source, tint) { MeshRenderer(SensorModels.build(pose.source, tint)) }
+    val assets = androidx.compose.ui.platform.LocalContext.current.assets
+    val renderer = remember(pose.source, tint) { MeshRenderer(SensorModels.build(pose.source, tint, assets)) }
     val labelStyle = TextStyle(color = c.textSecondary, fontSize = 10.sp)
     val what = when (pose.source) {
         SensorSourceType.AIRPODS -> "Head (AirPods)"
@@ -96,8 +97,8 @@ fun MotionView3D(
             renderer.draw(this, pose.rotation, scene.view, pose.lift, scene.centre.x, scene.centre.y, scene.scale, scene.camDist)
             // A bust has no floor to stand on: its shoulders fade into the backdrop instead.
             if (bust) {
-                val from = scene.screen(Vec3(0f, -2.0f + pose.lift, 0.6f)).y
-                val to = scene.screen(Vec3(0f, -3.5f + pose.lift, 0.6f)).y
+                val from = scene.screen(Vec3(0f, -1.25f + pose.lift, 0.6f)).y
+                val to = scene.screen(Vec3(0f, -2.25f + pose.lift, 0.6f)).y
                 val dark = lerp(backdrop.first(), backdrop.last(), 0.7f)
                 drawRect(
                     Brush.verticalGradient(listOf(dark.copy(alpha = 0f), dark), startY = from, endY = to),
@@ -152,11 +153,11 @@ private class Scene(val size: Size, val pose: MotionPose) {
     val camDist = 12f
     /** Each model fills its card: the arm is wide, the phone tall, the head and shoulders somewhere between. */
     val scale = when (pose.source) {
-        SensorSourceType.AIRPODS -> min(size.width / 5.2f, size.height / 4.0f)
+        SensorSourceType.AIRPODS -> min(size.width / 5.0f, size.height / 4.3f)
         SensorSourceType.BLUETOOTH_LE -> min(size.width / 6.6f, size.height / 5.6f)
         SensorSourceType.PHONE_IMU -> min(size.width / 5.4f, size.height / 4.7f)
     }
-    val centre = Offset(size.width / 2f - 8f, size.height * if (pose.source == SensorSourceType.AIRPODS) 0.37f else 0.45f)
+    val centre = Offset(size.width / 2f - 8f, size.height * if (pose.source == SensorSourceType.AIRPODS) 0.42f else 0.45f)
 
     fun screen(world: Vec3): Offset {
         val v = view * world
