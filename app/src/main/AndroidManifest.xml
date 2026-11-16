@@ -66,5 +66,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Active strength-training session: rest countdown timer with lock-screen controls and end-of-rest alert, started by the user and stopped when the workout finishes." />
         </service>
+        <receiver
+            android:name=".quest.QuestLogReceiver"
+            android:exported="false" />
     </application>
 </manifest>

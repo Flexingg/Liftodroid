@@ -10,6 +10,7 @@ import app.liftodroid.data.remote.LiftosaurApi
 import app.liftodroid.session.Haptics
 import app.liftodroid.sync.WorkManagerSyncScheduler
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.flow.first
 
 /** Manual DI: one graph, built once. Small enough that a framework would cost more than it saves. */
 class AppContainer(context: Context) {
@@ -25,6 +26,14 @@ class AppContainer(context: Context) {
     val workouts = WorkoutRepository(api, db.workoutDao(), db.cacheDao(), scheduler)
     val adhoc = app.liftodroid.data.AdhocRepository(api, db.cacheDao(), scheduler)
     val insights = InsightsRepository(api, db.cacheDao())
+    val quest = app.liftodroid.data.QuestRepository(api, db.cacheDao(), scheduler)
+
+    /** Writes the quest's changed days to Liftosaur, in the unit the rest of your history uses. */
+    suspend fun syncQuest(): Boolean {
+        val pref = settings.prefs.first().unitPref
+        val recs = runCatching { insights.history() }.getOrNull()
+        return quest.sync(pref.resolve(recs?.let(app.liftodroid.domain.ProgressAnalytics::dominantUnit)))
+    }
     val haptics = Haptics(context)
     val nfc = app.liftodroid.nfc.NfcManager(context)
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
@@ -54,6 +63,8 @@ class AppContainer(context: Context) {
     /** Non-null while the user is arming an NFC tag to be written. */
     val pendingNfcWrite = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.nfc.NfcAction?>(null)
     val nfcWriteSuccess = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Set when a quest reminder is tapped; the shell switches to the Quest tab and clears it. */
+    val openQuest = kotlinx.coroutines.flow.MutableStateFlow(false)
 }
 
 class LiftoDroidApp : Application() {
@@ -63,5 +74,7 @@ class LiftoDroidApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // WorkManager starts through androidx.startup; Robolectric tests skip that, so a failure here mustn't take the app down.
+        runCatching { app.liftodroid.quest.QuestNudges.schedule(this) }
     }
 }
