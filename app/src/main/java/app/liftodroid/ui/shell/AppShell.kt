@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.History
@@ -64,6 +66,8 @@ import app.liftodroid.ui.insights.InsightsViewModel
 import app.liftodroid.ui.insights.ProgressScreen
 import app.liftodroid.ui.insights.RecordsScreen
 import app.liftodroid.ui.settings.SettingsScreen
+import app.liftodroid.ui.quest.QuestScreen
+import app.liftodroid.ui.quest.QuestViewModel
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
@@ -141,6 +145,10 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean, adhocLive: Boolean) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val dashboard = viewModel { DashboardViewModel(app) }
     val insights = viewModel { InsightsViewModel(app) }
+    val quest = viewModel { QuestViewModel(app) }
+    // A tapped quest reminder lands on the Quest tab.
+    val openQuest by app.openQuest.collectAsStateWithLifecycle()
+    LaunchedEffect(openQuest) { if (openQuest) { tab = 1; app.openQuest.value = false } }
     val islandSpace = 64.dp + 16.dp + 24.dp // island height + float gap + nav-bar allowance
     // Back from a workout: the server just advanced the program, so Up Next must refetch.
     LaunchedEffect(Unit) { dashboard.refresh() }
@@ -159,9 +167,10 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean, adhocLive: Boolean) {
                     adhocLive -> AdhocScreen(viewModel { AdhocViewModel(app) }, bottomInset = islandSpace, onRestOver = { app.haptics.restOver() })
                     else -> DashboardScreen(dashboard, onStarted = {}, bottomInset = islandSpace)
                 }
-                1 -> HistoryScreen(insights, islandSpace)
-                2 -> ProgressScreen(insights, islandSpace)
-                3 -> RecordsScreen(insights, islandSpace)
+                1 -> QuestScreen(quest, islandSpace)
+                2 -> HistoryScreen(insights, islandSpace)
+                3 -> ProgressScreen(insights, islandSpace)
+                4 -> RecordsScreen(insights, islandSpace)
                 else -> SettingsScreen(app, islandSpace)
             }
         }
@@ -169,6 +178,7 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean, adhocLive: Boolean) {
             tabs = listOf(
                 if (workoutLive || adhocLive) IslandTab("Workout", Icons.Outlined.FitnessCenter, Icons.Rounded.FitnessCenter)
                 else IslandTab("Up next", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle),
+                IslandTab("Quest", Icons.Outlined.Bolt, Icons.Rounded.Bolt),
                 IslandTab("History", Icons.Outlined.History, Icons.Rounded.History),
                 IslandTab("Progress", Icons.Outlined.Insights, Icons.Rounded.Insights),
                 IslandTab("Records", Icons.Outlined.EmojiEvents, Icons.Rounded.EmojiEvents),

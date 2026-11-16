@@ -27,7 +27,7 @@ class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val container = (applicationContext as LiftoDroidApp).container
         // Quick workouts first: they're independent of the live workout's queue.
-        val adhocSent = container.adhoc.drain()
+        val adhocSent = container.adhoc.drain() and runCatching { container.syncQuest() }.getOrDefault(false)
         return when (container.workouts.drain()) {
             DrainResult.Done -> if (adhocSent) Result.success() else Result.retry()
             DrainResult.Retry -> Result.retry()

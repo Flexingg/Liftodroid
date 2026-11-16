@@ -17,6 +17,10 @@ light as state signal, spring-driven morphing), tuned for harsh lighting and swe
   <img src="docs/screens/3-rest-dark.png" width="24%" alt="Rest timer">
   <img src="docs/screens/4-rest-pr-dark.png" width="24%" alt="Rest after a PR">
 </p>
+<p>
+  <img src="docs/screens/5-quest-dark.png" width="24%" alt="Pushup Quest">
+  <img src="docs/screens/6-quest-gauntlet-dark.png" width="24%" alt="Pushup Quest Gauntlet">
+</p>
 
 *The Active Set & Rest Flow Card in Ready, Logging, Rest, and PR states, rendered from the real
 composable by `SetFlowCardScreenshotTest` (Robolectric + Roborazzi). The renders use the opaque
@@ -84,6 +88,30 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
   doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
   Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
+* **Pushup Quest** (the Quest tab): a calisthenics RPG for push-ups. The goal is to do as many variations and reps
+  in one unbroken set as you can.
+  * **Skill tree**: 14 skills from Wall Push-up through Incline, Knee and Push-up, then branching into Reach (wide →
+    archer → one-arm), Strength (decline → diamond), Lean (pseudo planche), Overhead (pike → elevated pike → wall
+    handstand push-up) and Power (clap). Each has Bronze / Silver / Gold for reps in **one set**, and the next skill
+    unlocks at a given rank. Tap a skill for its cue, ranks and what it leads to.
+  * **Trials**: already strong? Take a trial on a locked skill. Hit its Bronze in one set and it unlocks, with every
+    skill before it counted as passed. On first open, your best sets from Liftosaur history do the same, so you start
+    where you really are.
+  * **Grease the groove**: the day has four windows (morning, midday, afternoon, evening). Your first set in each earns
+    +50% XP, and all four is a "Full day" bonus. The quick-log card suggests about half your best, so you can do fresh
+    sets all day. **Reminders** (on by default, 8:00–22:00) nudge once per window you haven't trained in, never within
+    an hour of your last set or during a workout, and "Did N" on the notification logs it without opening the app.
+  * **Daily quests** (three a day, e.g. train in 3 windows, beat your best on your frontier skill, chain a Gauntlet),
+    a **streak**, XP and levels with titles (Recruit → Mythic), and a celebration when a set earns something.
+  * **The Gauntlet**: one unbroken set across variations, hardest first. Tap each variation as you switch, fix the
+    counts after. Score = reps × difficulty, +25% for each extra variation. Your best run is on the card.
+  * **Liftosaur in the background**: each day is ONE "Pushup Quest" history record (`POST /history` on the first set,
+    then `PUT /history/:id` as the day goes on), so Liftosaur's history, charts and records see every rep without a
+    pile of tiny workouts, and your program doesn't move. Skills with a Liftosaur exercise of their own are saved as
+    it. Wide, decline, archer, one-arm and clap have none (and the API can't create custom exercises), so they're
+    saved as Push Up and named in the record's notes, along with Gauntlet runs and trials. It all works offline and
+    syncs through the same outbox worker as quick workouts. The save file is the log of sets: XP, ranks and quests are
+    replayed from it, so Undo on a set takes back exactly what it earned.
 * **Rep tracking with motion sensors** (Settings → Motion sensors & rep counting): while a workout is live, the
   workout service keeps one motion link open to your AirPods (head) and, if you have one, a Garmin watch (wrist). It
   asks for Bluetooth permission the first time. On the set card a panel says exactly where you stand:
