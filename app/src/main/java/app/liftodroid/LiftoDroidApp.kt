@@ -63,8 +63,6 @@ class AppContainer(context: Context) {
     /** Non-null while the user is arming an NFC tag to be written. */
     val pendingNfcWrite = kotlinx.coroutines.flow.MutableStateFlow<app.liftodroid.nfc.NfcAction?>(null)
     val nfcWriteSuccess = kotlinx.coroutines.flow.MutableStateFlow(false)
-    /** Set when a quest reminder is tapped; the shell switches to the Quest tab and clears it. */
-    val openQuest = kotlinx.coroutines.flow.MutableStateFlow(false)
 }
 
 class LiftoDroidApp : Application() {
@@ -74,7 +72,11 @@ class LiftoDroidApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // WorkManager starts through androidx.startup; Robolectric tests skip that, so a failure here mustn't take the app down.
-        runCatching { app.liftodroid.quest.QuestNudges.schedule(this) }
+        // v2.6.0 scheduled hourly grease-the-groove reminders; they're gone, so stop the job and drop their channel.
+        // (WorkManager starts through androidx.startup; Robolectric tests skip that, hence runCatching.)
+        runCatching {
+            androidx.work.WorkManager.getInstance(this).cancelUniqueWork("pushup-quest-nudge")
+            getSystemService(android.app.NotificationManager::class.java).deleteNotificationChannel("quest")
+        }
     }
 }

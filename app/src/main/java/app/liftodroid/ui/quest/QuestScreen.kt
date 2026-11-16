@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -42,12 +43,12 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,9 +70,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.liftodroid.domain.quest.GrooveWindow
 import app.liftodroid.domain.quest.NodeState
-import app.liftodroid.domain.quest.PushupTree
+import app.liftodroid.domain.quest.Skills
+import app.liftodroid.domain.quest.Tree
 import app.liftodroid.domain.quest.QuestEngine
 import app.liftodroid.domain.quest.QuestSet
 import app.liftodroid.domain.quest.Rank
@@ -96,7 +98,7 @@ data class QuestActions(
     val cancelTrial: () -> Unit = {},
     val openSheet: (String?) -> Unit = {},
     val dismissCelebration: () -> Unit = {},
-    val setReminders: (Boolean) -> Unit = {},
+    val tree: (Tree) -> Unit = {},
     val startGauntlet: () -> Unit = {},
     val cancelGauntlet: () -> Unit = {},
     val addLink: (String) -> Unit = {},
@@ -124,7 +126,7 @@ fun QuestScreen(vm: QuestViewModel, bottomInset: Dp) {
         u,
         QuestActions(
             vm::setReps, { vm.log() }, { vm.undo(it) }, { vm.focus(it) }, vm::startTrial, vm::cancelTrial, vm::openSheet,
-            vm::dismissCelebration, { vm.setReminders(it) }, vm::startGauntlet, vm::cancelGauntlet, vm::addLink, vm::setLink,
+            vm::dismissCelebration, { vm.tree(it) }, vm::startGauntlet, vm::cancelGauntlet, vm::addLink, vm::setLink,
             vm::removeLink, { vm.finishGauntlet() },
         ),
         bottomInset,
@@ -142,11 +144,11 @@ fun QuestContent(u: QuestUi, a: QuestActions, bottomInset: Dp = 0.dp) {
         ) {
             Spacer(Modifier.height(FlowSpace.s8))
             Hero(u)
-            Groove(u)
+            TreePicker(u, a)
             if (u.local.gauntlet != null) GauntletBuilder(u, a) else QuickLog(u, a)
             Quests(u)
             SkillTree(u, a)
-            if (u.local.gauntlet == null) GauntletCard(u, a)
+            if (u.local.gauntlet == null && Skills.of(u.tree).count { !it.hold } >= 2) GauntletCard(u, a)
             TodayLog(u, a)
             Footer(u, a)
         }
@@ -171,7 +173,7 @@ private fun Hero(u: QuestUi) {
                 }
             }
             Column(Modifier.padding(start = FlowSpace.s16).weight(1f)) {
-                Text("Pushup Quest", style = Flow.type.caption, color = c.textSecondary)
+                Text("Calisthenics Quest", style = Flow.type.caption, color = c.textSecondary)
                 Text(s.title, style = Flow.type.titleMd, color = c.textPrimary)
                 Text("${s.xp - s.levelFloor} / ${s.levelCeil - s.levelFloor} XP to level ${s.level + 1}", style = Flow.type.caption, color = c.textSecondary)
             }
@@ -187,7 +189,7 @@ private fun Hero(u: QuestUi) {
         Bar(progress, c.accent, 10.dp)
         Spacer(Modifier.height(FlowSpace.s8))
         Text(
-            "Today: ${s.today.reps} reps · +${s.today.xp} XP" + (s.bestGauntlet?.let { " · Gauntlet best ${it.score}" } ?: ""),
+            "Today: ${s.today.sets.size} set${if (s.today.sets.size == 1) "" else "s"} · +${s.today.xp} XP · best streak ${s.longestStreak}",
             style = Flow.type.label, color = c.textSecondary,
         )
     }
@@ -200,42 +202,28 @@ private fun Bar(progress: Float, color: Color, height: Dp = 6.dp) {
     }
 }
 
-// ---------------------------------------------------------------- groove windows
+// ---------------------------------------------------------------- tree picker
 
 @Composable
-private fun Groove(u: QuestUi) {
+private fun TreePicker(u: QuestUi, a: QuestActions) {
     val c = Flow.colors
-    val zone = ZoneId.systemDefault()
-    val current = QuestEngine.windowOf(u.now, zone)
-    val lit = u.state.today.windows
-    Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-        Text("Grease the groove", style = Flow.type.headline, color = c.textPrimary)
-        Text(
-            when {
-                lit.size == GrooveWindow.entries.size -> "Full day! Every window lit."
-                current in lit -> "${current.label} done. Next bonus: ${GrooveWindow.entries.firstOrNull { it.ordinal > current.ordinal }?.label?.lowercase() ?: "tomorrow morning"}."
-                else -> "${current.label} window is open: your first set in it earns +50% XP."
-            },
-            style = Flow.type.caption, color = c.textSecondary,
-        )
-        Spacer(Modifier.height(FlowSpace.s12))
-        Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-            GrooveWindow.entries.forEach { w ->
-                val on = w in lit
-                val now = w == current
-                val past = w.ordinal < current.ordinal
-                Column(
-                    Modifier.weight(1f).clip(FlowRadius.pill)
-                        .background(if (on) c.accent else if (now) c.accent.copy(alpha = 0.14f) else c.textPrimary.copy(alpha = if (past) 0.04f else 0.08f))
-                        .then(if (now && !on) Modifier.border(1.5.dp, c.accent, FlowRadius.pill) else Modifier)
-                        .padding(vertical = 8.dp)
-                        .semantics { contentDescription = "${w.label}: " + if (on) "done" else if (now) "open now" else if (past) "missed" else "later" },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (on) Icon(Icons.Rounded.Check, null, tint = c.onAccent, modifier = Modifier.size(16.dp))
-                    else Text("${w.fromHour % 24}h", style = Flow.type.caption, color = if (now) c.accent else c.textTertiary)
-                    Text(w.label, style = Flow.type.caption.copy(fontSize = 11.sp), color = if (on) c.onAccent else if (now) c.accent else c.textSecondary, maxLines = 1)
-                }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+    ) {
+        Tree.entries.forEach { t ->
+            val on = t == u.tree
+            val stars = u.state.stars(t)
+            val max = Skills.of(t).size * 3
+            Column(
+                Modifier.clip(FlowRadius.card)
+                    .background(if (on) c.accent else c.textPrimary.copy(alpha = 0.08f))
+                    .flowPressable(small = true) { a.tree(t) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .semantics { contentDescription = "${t.label} tree, $stars of $max ranks" },
+            ) {
+                Text(t.label, style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary)
+                Text("★ $stars/$max", style = Flow.type.caption, color = if (on) c.onAccent.copy(alpha = 0.8f) else c.textSecondary)
             }
         }
     }
@@ -248,6 +236,8 @@ private fun QuickLog(u: QuestUi, a: QuestActions) {
     val c = Flow.colors
     val n = u.state.node(u.focus)
     val trial = u.local.trial != null
+    val uri = LocalUriHandler.current
+    val step = if (n.node.hold) 5 else 1
     Column(
         Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = if (trial) c.record else Color.Unspecified).padding(FlowSpace.s16).testTag("quicklog"),
     ) {
@@ -256,30 +246,32 @@ private fun QuickLog(u: QuestUi, a: QuestActions) {
                 Text(if (trial) "TRIAL" else "DROP AND DO", style = Flow.type.caption.copy(fontWeight = FontWeight.Bold), color = if (trial) c.record else c.accent)
                 Text(n.node.name, style = Flow.type.titleMd, color = c.textPrimary, modifier = Modifier.flowPressable(small = true) { a.openSheet(n.node.id) })
             }
+            FlowTonalIconButton(Icons.Rounded.PlayCircle, "How to do ${n.node.name}: YouTube", { uri.openUri(n.node.videoUrl) }, size = 44.dp, tint = c.danger)
+            Spacer(Modifier.width(FlowSpace.s8))
             RankBadge(n, 40.dp)
         }
         Text(
             when {
-                trial -> "Hit ${n.node.ranks[0]} in one set to unlock it and skip everything before it."
-                n.best > 0 -> "Easy set: about half your best (${n.best}). Fresh reps all day beat one grind. Going for a max? A new best earns +${QuestEngine.BEST_XP} XP."
-                else -> "First go: try for ${n.node.ranks[0]} for Bronze."
+                trial -> "Hit ${n.node.amount(n.node.ranks[0])} in one set to unlock it and skip everything before it."
+                n.best > 0 -> "Your best is ${n.node.amount(n.best)}. One more is a new best: +${QuestEngine.BEST_XP} XP."
+                else -> "First go: ${n.node.amount(n.node.ranks[0])} earns Bronze." + if (n.node.perSide) " Count each side." else ""
             },
             style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp),
         )
         Spacer(Modifier.height(FlowSpace.s12))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-            FlowTonalIconButton(Icons.Rounded.Remove, "Fewer reps", { a.setReps(u.reps - 1) }, size = 56.dp)
+            FlowTonalIconButton(Icons.Rounded.Remove, "Fewer reps", { a.setReps(u.reps - step) }, size = 56.dp)
             Text(
-                "${u.reps}", style = Flow.type.numeralLarge, color = c.textPrimary, textAlign = TextAlign.Center,
-                modifier = Modifier.width(120.dp).semantics { contentDescription = "${u.reps} reps" },
+                n.node.amount(u.reps), style = Flow.type.numeralLarge, color = c.textPrimary, textAlign = TextAlign.Center,
+                modifier = Modifier.width(120.dp).semantics { contentDescription = "${u.reps} ${n.node.unit}" },
             )
-            FlowTonalIconButton(Icons.Rounded.Add, "More reps", { a.setReps(u.reps + 1) }, size = 56.dp)
+            FlowTonalIconButton(Icons.Rounded.Add, "More reps", { a.setReps(u.reps + step) }, size = 56.dp)
         }
         val nextRank = n.rank.next
         if (nextRank != null && !trial) {
             val gap = n.node.threshold(nextRank) - u.reps
             Text(
-                if (gap <= 0) "${nextRank.label} if you hit this!" else "$gap more for ${nextRank.label}",
+                if (gap <= 0) "${nextRank.label} if you hit this!" else "${n.node.amount(gap)} more for ${nextRank.label}",
                 style = Flow.type.caption, color = if (gap <= 0) rankColor(nextRank) else c.textTertiary,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
             )
@@ -288,14 +280,14 @@ private fun QuickLog(u: QuestUi, a: QuestActions) {
         Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
             if (trial) FlowButton("Cancel", a.cancelTrial, style = FlowButtonStyle.Tonal, height = 56.dp)
             FlowButton(
-                "Log ${u.reps}", a.log, Modifier.weight(1f).testTag("log"), height = 64.dp,
+                "Log ${n.node.amount(u.reps)}", a.log, Modifier.weight(1f).testTag("log"), height = 64.dp,
                 color = if (trial) c.record else Color.Unspecified,
             )
         }
-        if (!trial && u.state.unlocked.size > 1) {
+        if (!trial && u.state.unlocked(u.tree).size > 1) {
             Spacer(Modifier.height(FlowSpace.s12))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                u.state.unlocked.forEach { s -> Chip(s.node.name, s.node.id == u.focus, rankColor(s.rank)) { a.focus(s.node.id) } }
+                u.state.unlocked(u.tree).forEach { s -> Chip(s.node.name, s.node.id == u.focus, rankColor(s.rank)) { a.focus(s.node.id) } }
             }
         }
     }
@@ -322,7 +314,7 @@ private fun RankBadge(n: NodeState, size: Dp) {
         Modifier.size(size).clip(CircleShape).background(if (n.rank == Rank.NONE) c.divider else rankColor(n.rank)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(if (n.best > 0) "${n.best}" else "–", style = Flow.type.label.copy(fontWeight = FontWeight.Bold), color = if (n.rank == Rank.NONE) c.textSecondary else Color(0xFF1B1B1B))
+        Text(if (n.best > 0) n.node.amount(n.best) else "–", style = Flow.type.label.copy(fontWeight = FontWeight.Bold), color = if (n.rank == Rank.NONE) c.textSecondary else Color(0xFF1B1B1B))
     }
 }
 
@@ -361,19 +353,20 @@ private fun SkillTree(u: QuestUi, a: QuestActions) {
     val rowH = 96.dp
     val bubble = 52.dp
     Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(vertical = FlowSpace.s16)) {
-        Text("Skill tree", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(horizontal = FlowSpace.s16))
+        Text("${u.tree.label} tree", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(horizontal = FlowSpace.s16))
         Text(
-            "Rank up a skill with reps in one set. Tap a skill for its ranks. Already strong? Take a trial and skip ahead.",
+            "${u.tree.goal} Rank up with reps (or seconds) in one set. Tap a skill for its ranks and a how-to video. Already strong? Take a trial and skip ahead.",
             style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = FlowSpace.s16),
         )
         Spacer(Modifier.height(FlowSpace.s12))
-        BoxWithConstraints(Modifier.fillMaxWidth().height(rowH * PushupTree.rows)) {
-            val colW = maxWidth / PushupTree.COLS
+        BoxWithConstraints(Modifier.fillMaxWidth().height(rowH * Skills.rows(u.tree))) {
+            val colW = maxWidth / Skills.COLS
+            val nodes = u.state.tree(u.tree)
             fun center(n: NodeState) = (colW * n.node.col + colW / 2) to (rowH * n.node.row + bubble / 2 + 4.dp)
             val lineOn = c.accent
             val lineOff = c.divider
             Canvas(Modifier.fillMaxSize()) {
-                for (n in u.state.nodes.values) {
+                for (n in nodes) {
                     val parent = n.node.requires?.first?.let { u.state.nodes[it] } ?: continue
                     val (x1, y1) = center(parent)
                     val (x2, y2) = center(n)
@@ -383,7 +376,7 @@ private fun SkillTree(u: QuestUi, a: QuestActions) {
                     )
                 }
             }
-            for (n in u.state.nodes.values) {
+            for (n in nodes) {
                 Column(
                     Modifier.offset(x = colW * n.node.col, y = rowH * n.node.row + 4.dp).width(colW)
                         .clickable(interactionSource = MutableInteractionSource(), indication = null) { a.openSheet(n.node.id) }
@@ -443,7 +436,7 @@ private fun TreeBubble(n: NodeState, size: Dp, focused: Boolean) {
                 !n.unlocked -> Icon(Icons.Rounded.Lock, null, tint = c.textTertiary, modifier = Modifier.size(16.dp))
                 n.best == 0 && n.rank != Rank.NONE -> Icon(Icons.Rounded.Check, "Passed by a trial", tint = Color(0xFF1B1B1B), modifier = Modifier.size(20.dp))
                 else -> Text(
-                    if (n.best > 0) "${n.best}" else "NEW", style = Flow.type.label.copy(fontWeight = FontWeight.Bold, fontSize = if (n.best > 0) 14.sp else 10.sp),
+                    if (n.best > 0) n.node.amount(n.best) else "NEW", style = Flow.type.label.copy(fontWeight = FontWeight.Bold, fontSize = if (n.best > 0) (if (n.best > 99) 11.sp else 14.sp) else 10.sp),
                     color = if (n.rank == Rank.NONE) c.accent else Color(0xFF1B1B1B),
                 )
             }
@@ -454,11 +447,17 @@ private fun TreeBubble(n: NodeState, size: Dp, focused: Boolean) {
 @Composable
 private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
     val c = Flow.colors
+    val uri = LocalUriHandler.current
     ModalBottomSheet(onDismissRequest = { a.openSheet(null) }, containerColor = c.surfaceSolid) {
         Column(Modifier.padding(horizontal = FlowSpace.s24).padding(bottom = FlowSpace.s24).navigationBarsPadding()) {
-            Text(n.node.branch.label.uppercase(), style = Flow.type.caption.copy(fontWeight = FontWeight.Bold), color = c.accent)
+            Text("${n.node.tree.label} · ${n.node.branch}".uppercase(), style = Flow.type.caption.copy(fontWeight = FontWeight.Bold), color = c.accent)
             Text(n.node.name, style = Flow.type.titleLg, color = c.textPrimary)
             Text(n.node.cue, style = Flow.type.body, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(FlowSpace.s12))
+            FlowButton(
+                "Watch how on YouTube", { uri.openUri(n.node.videoUrl) }, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal,
+                height = 48.dp, icon = Icons.Rounded.PlayCircle, color = c.danger,
+            )
             Spacer(Modifier.height(FlowSpace.s16))
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
                 listOf(Rank.BRONZE, Rank.SILVER, Rank.GOLD).forEach { r ->
@@ -467,7 +466,7 @@ private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
                         Modifier.weight(1f).clip(FlowRadius.card).background(if (got) rankColor(r) else c.textPrimary.copy(alpha = 0.08f)).padding(vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("${n.node.threshold(r)}", style = Flow.type.titleMd, color = if (got) Color(0xFF1B1B1B) else c.textPrimary)
+                        Text(n.node.amount(n.node.threshold(r)), style = Flow.type.titleMd, color = if (got) Color(0xFF1B1B1B) else c.textPrimary)
                         Text(r.label + if (n.node.perSide) " /side" else "", style = Flow.type.caption, color = if (got) Color(0xFF1B1B1B) else c.textSecondary)
                     }
                 }
@@ -475,8 +474,8 @@ private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
             Spacer(Modifier.height(FlowSpace.s12))
             Text(
                 buildString {
-                    append(if (n.best > 0) "Your best: ${n.best} in one set. " else "No sets yet. ")
-                    append("${n.node.power} XP a rep. ")
+                    append(if (n.best > 0) "Your best: ${n.node.amount(n.best)} in one set. " else "No sets yet. ")
+                    append(if (n.node.hold) "${n.node.power} XP per 3 seconds. " else "${n.node.power} XP a rep. ")
                     if (n.node.savedAsParent) append("Saved to Liftosaur as ${n.node.liftosaur} (it has no exercise of its own), and named in the workout notes.")
                     else append("Saved to Liftosaur as ${n.node.liftosaur}.")
                 },
@@ -486,11 +485,11 @@ private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
             if (!n.unlocked && req != null) {
                 val p = u.state.node(req.first)
                 Text(
-                    "Unlocks at ${req.second.label} on ${p.node.name} (${p.node.threshold(req.second)} in one set; your best is ${p.best}).",
+                    "Unlocks at ${req.second.label} on ${p.node.name} (${p.node.amount(p.node.threshold(req.second))} in one set; your best is ${p.node.amount(p.best)}).",
                     style = Flow.type.body, color = c.textPrimary, modifier = Modifier.padding(top = FlowSpace.s12),
                 )
             }
-            val unlocks = PushupTree.children(n.node.id)
+            val unlocks = Skills.children(n.node.id)
             if (unlocks.isNotEmpty()) {
                 Text(
                     "Leads to: " + unlocks.joinToString { "${it.name} (${it.requires!!.second.label})" },
@@ -500,14 +499,14 @@ private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
             Spacer(Modifier.height(FlowSpace.s20))
             when {
                 n.unlocked -> FlowButton("Train this", { a.focus(n.node.id) }, Modifier.fillMaxWidth())
-                n.trialOpen -> FlowButton("Take the trial: ${n.node.ranks[0]} reps", { a.startTrial(n.node.id) }, Modifier.fillMaxWidth(), color = c.record)
+                n.trialOpen -> FlowButton("Take the trial: ${n.node.amount(n.node.ranks[0])}${if (n.node.hold) "" else " reps"}", { a.startTrial(n.node.id) }, Modifier.fillMaxWidth(), color = c.record)
                 else -> FlowButton(
-                    "Take the trial: ${n.node.ranks[0]} reps", { a.startTrial(n.node.id) }, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal,
+                    "Take the trial: ${n.node.amount(n.node.ranks[0])}${if (n.node.hold) "" else " reps"}", { a.startTrial(n.node.id) }, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal,
                 )
             }
             if (!n.unlocked) {
                 Text(
-                    "A trial is one set. Reach ${n.node.ranks[0]} and this skill unlocks, with everything before it counted as passed.",
+                    "A trial is one set. Reach ${n.node.amount(n.node.ranks[0])} and this skill unlocks, with everything before it counted as passed.",
                     style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = FlowSpace.s8),
                 )
             }
@@ -520,29 +519,30 @@ private fun NodeSheet(u: QuestUi, n: NodeState, a: QuestActions) {
 @Composable
 private fun GauntletCard(u: QuestUi, a: QuestActions) {
     val c = Flow.colors
-    val best = u.state.bestGauntlet
+    val best = u.state.gauntlets[u.tree]
+    val chainable = u.state.unlocked(u.tree).count { !it.node.hold }
     Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.EmojiEvents, null, tint = c.record)
-            Text("The Gauntlet", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(start = 8.dp).weight(1f))
+            Text("${u.tree.label} Gauntlet", style = Flow.type.headline, color = c.textPrimary, modifier = Modifier.padding(start = 8.dp).weight(1f))
             if (best != null) Text("Best ${best.score}", style = Flow.type.label, color = c.record)
         }
         Text(
-            "One unbroken set: chain as many variations as you can without resting, hardest first. Score = reps × difficulty, +25% for every extra variation.",
+            "One unbroken set: chain as many ${u.tree.label.lowercase()} variations as you can without resting, hardest first. Score = reps × difficulty, +25% for every extra variation.",
             style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp),
         )
         if (best != null && best.links.size > 1) {
             Text(
-                best.links.joinToString(" → ") { "${PushupTree.node(it.node).name.removeSuffix(" Push-up")} ${it.reps}" },
+                best.links.joinToString(" → ") { "${Skills.node(it.node).name} ${it.reps}" },
                 style = Flow.type.caption, color = c.textPrimary, modifier = Modifier.padding(top = 6.dp),
             )
         }
         Spacer(Modifier.height(FlowSpace.s12))
         FlowButton(
             "Run the Gauntlet", a.startGauntlet, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, height = 56.dp,
-            enabled = u.state.unlocked.size >= 2, color = c.record,
+            enabled = chainable >= 2, color = c.record,
         )
-        if (u.state.unlocked.size < 2) Text("Unlock a second skill to chain them.", style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = 6.dp))
+        if (chainable < 2) Text("Unlock a second ${u.tree.label.lowercase()} skill to chain them.", style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -567,7 +567,7 @@ private fun GauntletBuilder(u: QuestUi, a: QuestActions) {
         links.forEachIndexed { i, (id, reps) ->
             Row(Modifier.padding(top = FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
                 Text("${i + 1}", style = Flow.type.label, color = c.record, modifier = Modifier.width(20.dp))
-                Text(PushupTree.node(id).name, style = Flow.type.body, color = c.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Skills.node(id).name, style = Flow.type.body, color = c.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 FlowTonalIconButton(Icons.Rounded.Remove, "Fewer", { if (reps <= 1) a.removeLink(i) else a.setLink(i, reps - 1) }, size = 40.dp)
                 Text("$reps", style = Flow.type.headline, color = c.textPrimary, textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
                 FlowTonalIconButton(Icons.Rounded.Add, "More", { a.setLink(i, reps + 1) }, size = 40.dp)
@@ -575,7 +575,7 @@ private fun GauntletBuilder(u: QuestUi, a: QuestActions) {
         }
         Spacer(Modifier.height(FlowSpace.s12))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            u.state.unlocked.sortedByDescending { it.node.power }.forEach { s ->
+            u.state.unlocked(u.tree).filter { !it.node.hold }.sortedByDescending { it.node.power }.forEach { s ->
                 Chip("+ " + s.node.name, false, rankColor(s.rank)) { a.addLink(s.node.id) }
             }
         }
@@ -598,7 +598,7 @@ private fun TodayLog(u: QuestUi, a: QuestActions) {
             Row(Modifier.padding(top = FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
                 Text(Instant.ofEpochMilli(s.at).atZone(ZoneId.systemDefault()).format(fmt), style = Flow.type.caption, color = c.textTertiary, modifier = Modifier.width(44.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${s.reps} × ${PushupTree[s.node]?.name ?: s.node}", style = Flow.type.body, color = c.textPrimary)
+                    Text(Skills[s.node]?.let { n -> if (n.hold) "${n.name} · ${n.amount(s.reps)}" else "${s.reps} × ${n.name}" } ?: s.node, style = Flow.type.body, color = c.textPrimary)
                     val tag = listOfNotNull("Gauntlet".takeIf { s.gauntlet != null }, "Trial".takeIf { s.trial }).joinToString(" · ")
                     if (tag.isNotEmpty()) Text(tag, style = Flow.type.caption, color = c.record)
                 }
@@ -616,20 +616,12 @@ private fun Footer(u: QuestUi, a: QuestActions) {
     val error = u.save.errors.values.firstOrNull()
     Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Reminders through the day", style = Flow.type.body, color = c.textPrimary)
-                Text("One nudge per window you haven't trained in, 8:00–22:00. Log from the notification.", style = Flow.type.caption, color = c.textSecondary)
-            }
-            Switch(u.save.reminders, a.setReminders)
-        }
-        Spacer(Modifier.height(FlowSpace.s12))
-        Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(if (waiting == 0 && error == null) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff, null, tint = if (error != null) c.danger else c.textSecondary, modifier = Modifier.size(18.dp))
             Text(
                 when {
                     error != null -> "Liftosaur refused a day: $error"
                     waiting > 0 -> "$waiting day${if (waiting == 1) "" else "s"} waiting to save to Liftosaur"
-                    else -> "Each day is one \"Pushup Quest\" workout in your Liftosaur history. Your program doesn't move."
+                    else -> "Each day is one \"Calisthenics Quest\" workout in your Liftosaur history. Your program doesn't move."
                 },
                 style = Flow.type.caption, color = if (error != null) c.danger else c.textSecondary, modifier = Modifier.padding(start = 8.dp),
             )

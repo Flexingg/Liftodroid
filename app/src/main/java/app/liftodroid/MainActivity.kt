@@ -62,7 +62,6 @@ class MainActivity : ComponentActivity() {
         val animationsOn = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         var splashPending = savedInstanceState == null && animationsOn
         handleNfcIntent(intent)
-        handleQuestIntent(intent)
 
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
@@ -100,14 +99,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleNfcIntent(intent)
-        handleQuestIntent(intent)
-    }
-
-    /** A Pushup Quest reminder was tapped: open the Quest tab. */
-    private fun handleQuestIntent(intent: android.content.Intent?) {
-        if (intent?.getBooleanExtra(app.liftodroid.quest.QuestNudges.EXTRA_OPEN_QUEST, false) == true) {
-            (application as LiftoDroidApp).container.openQuest.value = true
-        }
     }
 
     private fun handleNfcIntent(intent: android.content.Intent?) {

@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Renders the Pushup Quest screen to build/outputs/roborazzi (only when run with -Proborazzi.test.record=true). */
+/** Renders the Calisthenics Quest screen to build/outputs/roborazzi (only when run with -Proborazzi.test.record=true). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp-xxhdpi")
@@ -39,14 +39,17 @@ class QuestShotsTest {
         QuestSet(at(13, back = 1), "pike", 6),
         QuestSet(at(8, 15), "pushup", 11),
         QuestSet(at(11, 30), "wide", 9),
+        QuestSet(at(10, back = 1), "pullup", 6, trial = true),
+        QuestSet(at(10, 5), "plank", 70),
+        QuestSet(at(10, 20), "airsquat", 35),
     )
 
-    private fun shot(name: String, dark: Boolean, local: QuestLocal = QuestLocal()) {
+    private fun shot(name: String, dark: Boolean, local: QuestLocal = QuestLocal(), tree: String = "PUSH") {
         val now = at(12, 10)
         val state = QuestEngine.replay(log, zone, now)
         compose.setContent {
             FlowTheme(dark = dark, reduceTransparency = true) {
-                QuestContent(QuestUi(state, QuestSave(sets = log, focus = "pushup"), local, now), QuestActions())
+                QuestContent(QuestUi(state, QuestSave(sets = log, focusByTree = mapOf("PUSH" to "pushup"), tree = tree), local, now), QuestActions())
             }
         }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
@@ -54,6 +57,8 @@ class QuestShotsTest {
 
     @Test fun questDark() = shot("quest-dark", true)
     @Test fun questLight() = shot("quest-light", false)
+    @Test fun pull() = shot("quest-pull", true, tree = "PULL")
+    @Test fun core() = shot("quest-core", false, tree = "CORE")
     @Test fun gauntlet() = shot("quest-gauntlet", true, QuestLocal(gauntlet = listOf("decline" to 6, "pushup" to 10, "knee" to 12)))
     @Test fun celebrate() {
         val state = QuestEngine.replay(log, zone, at(12, 10))

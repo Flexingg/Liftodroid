@@ -146,9 +146,6 @@ private fun Tabs(app: AppContainer, workoutLive: Boolean, adhocLive: Boolean) {
     val dashboard = viewModel { DashboardViewModel(app) }
     val insights = viewModel { InsightsViewModel(app) }
     val quest = viewModel { QuestViewModel(app) }
-    // A tapped quest reminder lands on the Quest tab.
-    val openQuest by app.openQuest.collectAsStateWithLifecycle()
-    LaunchedEffect(openQuest) { if (openQuest) { tab = 1; app.openQuest.value = false } }
     val islandSpace = 64.dp + 16.dp + 24.dp // island height + float gap + nav-bar allowance
     // Back from a workout: the server just advanced the program, so Up Next must refetch.
     LaunchedEffect(Unit) { dashboard.refresh() }

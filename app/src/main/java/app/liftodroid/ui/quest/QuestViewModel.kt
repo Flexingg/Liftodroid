@@ -3,11 +3,14 @@ package app.liftodroid.ui.quest
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.liftodroid.AppContainer
+import app.liftodroid.data.QuestRepository
 import app.liftodroid.data.QuestSave
 import app.liftodroid.domain.quest.EventKind
 import app.liftodroid.domain.quest.QuestEngine
 import app.liftodroid.domain.quest.QuestEvent
 import app.liftodroid.domain.quest.QuestState
+import app.liftodroid.domain.quest.Skills
+import app.liftodroid.domain.quest.Tree
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,8 +37,16 @@ data class QuestUi(
     val local: QuestLocal,
     val now: Long,
 ) {
+    /** The tree on screen: the one you picked, else the one you trained last, else Push. */
+    val tree: Tree
+        get() = local.trial?.let { Skills[it]?.tree }
+            ?: save.tree?.let { t -> Tree.entries.firstOrNull { it.name == t } }
+            ?: state.lastTree ?: Tree.PUSH
+
     val focus: String
-        get() = local.trial ?: save.focus?.takeIf { state.nodes[it]?.unlocked == true } ?: state.frontier.first().node.id
+        get() = local.trial
+            ?: (save.focusByTree[tree.name] ?: save.focus?.takeIf { tree == Tree.PUSH })?.takeIf { state.nodes[it]?.unlocked == true && Skills[it]?.tree == tree }
+            ?: state.frontier(tree).node.id
 
     val reps: Int get() = local.reps ?: if (local.trial != null) state.node(focus).node.ranks[0] else QuestEngine.suggestedReps(state.node(focus))
 }
@@ -49,15 +60,15 @@ class QuestViewModel(private val app: AppContainer, private val zone: () -> Zone
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
     init {
-        // The clock moves the groove windows and rolls the day over.
+        // The clock rolls the day over (today's quests and log).
         viewModelScope.launch { while (true) { delay(60_000); now.value = System.currentTimeMillis() } }
         viewModelScope.launch { importOnce() }
         viewModelScope.launch { runCatching { app.syncQuest() } }
     }
 
-    /** First visit: your Liftosaur history sets your starting ranks, so a strong presser doesn't start at the wall. */
+    /** Your Liftosaur history sets your starting ranks, so a strong lifter doesn't start at the bottom of every tree. */
     private suspend fun importOnce() {
-        if (app.quest.current().imported) return
+        if (app.quest.current().importedVersion >= QuestRepository.IMPORT_VERSION) return
         val records = runCatching { app.insights.history() }.getOrNull() ?: return
         val before = app.quest.current().sets.map { it.at }.toSet()
         app.quest.importFrom(records)
@@ -71,7 +82,7 @@ class QuestViewModel(private val app: AppContainer, private val zone: () -> Zone
         }
     }
 
-    fun setReps(n: Int) = local.update { it.copy(reps = n.coerceIn(1, 999)) }
+    fun setReps(n: Int) = local.update { it.copy(reps = n.coerceIn(1, 3600)) }
 
     fun log() = viewModelScope.launch {
         val u = ui.value ?: return@launch
@@ -107,11 +118,15 @@ class QuestViewModel(private val app: AppContainer, private val zone: () -> Zone
         local.update { it.copy(reps = null, trial = null, sheet = null) }
     }
 
+    fun tree(t: Tree) = viewModelScope.launch {
+        app.quest.setTree(t)
+        local.update { it.copy(reps = null, trial = null, gauntlet = null) }
+    }
+
     fun startTrial(node: String) = local.update { it.copy(trial = node, reps = null, sheet = null) }
     fun cancelTrial() = local.update { it.copy(trial = null, reps = null) }
     fun openSheet(node: String?) = local.update { it.copy(sheet = node) }
     fun dismissCelebration() = local.update { it.copy(celebration = null) }
-    fun setReminders(on: Boolean) = viewModelScope.launch { app.quest.setReminders(on) }
 
     // ---- gauntlet: one unbroken set, switching variations without resting
 
@@ -119,8 +134,7 @@ class QuestViewModel(private val app: AppContainer, private val zone: () -> Zone
     fun cancelGauntlet() = local.update { it.copy(gauntlet = null) }
 
     fun addLink(node: String) = local.update { l ->
-        val u = ui.value
-        val start = u?.state?.nodes?.get(node)?.let { QuestEngine.suggestedReps(it) } ?: 5
+        val start = ui.value?.state?.nodes?.get(node)?.let { if (it.best > 0) (it.best + 1) / 2 else it.node.ranks[0] } ?: 5
         l.copy(gauntlet = l.gauntlet.orEmpty() + (node to start))
     }
 
@@ -135,11 +149,12 @@ class QuestViewModel(private val app: AppContainer, private val zone: () -> Zone
         if (links.isEmpty()) { cancelGauntlet(); return@launch }
         val start = app.quest.logGauntlet(links)
         local.update { it.copy(gauntlet = null) }
-        celebrate(start, null, (start until start + links.size).toSet())
-        val state = QuestEngine.replay(app.quest.current().sets, zone(), System.currentTimeMillis())
+        val ats = (start until start + links.size).toSet()
+        celebrate(start, null, ats)
         if (local.value.celebration == null) {
+            val state = QuestEngine.replay(app.quest.current().sets, zone(), System.currentTimeMillis())
             val score = QuestEngine.gauntletScore(state.today.sets.filter { it.gauntlet == start })
-            local.update { it.copy(celebration = Celebration("Gauntlet: $score", emptyList(), (start until start + links.size).sumOf { at -> state.setXp[at] ?: 0 })) }
+            local.update { it.copy(celebration = Celebration("Gauntlet: $score", emptyList(), ats.sumOf { at -> state.setXp[at] ?: 0 })) }
         }
         app.haptics.restOver()
         runCatching { app.syncQuest() }

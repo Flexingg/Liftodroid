@@ -21,8 +21,8 @@ import java.time.ZoneId
 
 /**
  * The quest's save file. [records] maps a day (ISO date) to its Liftosaur history record id; [dirty] lists days whose
- * record needs writing. [focus] is the skill on the quick-log card. [imported] is set once Liftosaur history has
- * been read for starting ranks.
+ * record needs writing. [focus] is the old single log-card skill (push-ups only); [focusByTree] replaces it.
+ * [imported] / [importVersion] say how far Liftosaur history has been read for starting ranks.
  */
 @Serializable
 data class QuestSave(
@@ -32,13 +32,18 @@ data class QuestSave(
     val errors: Map<String, String> = emptyMap(),
     val focus: String? = null,
     val imported: Boolean = false,
-    val reminders: Boolean = true,
-    /** Last window a reminder was sent for, as "date/WINDOW", so each window nags at most once. */
-    val lastNudge: String? = null,
-)
+    /** Which history import has run: 1 read the push-ups, 2 every tree. */
+    val importVersion: Int = 0,
+    /** The tree on screen. */
+    val tree: String? = null,
+    /** The skill on each tree's log card, by tree name. */
+    val focusByTree: Map<String, String> = emptyMap(),
+) {
+    val importedVersion: Int get() = maxOf(importVersion, if (imported) 1 else 0)
+}
 
 /**
- * Pushup Quest storage and Liftosaur sync. Everything is saved on the phone first (the cache table, so it survives the
+ * Calisthenics Quest storage and Liftosaur sync. Everything is saved on the phone first (the cache table, so it survives the
  * app being killed and works with no signal). Each day's sets then go to Liftosaur as ONE history record, created on
  * the day's first set and rewritten (`PUT /history/:id`) as more sets come in.
  */
@@ -79,13 +84,24 @@ class QuestRepository(
         s.copy(sets = s.sets - drop).markDirty(at)
     }
 
-    suspend fun setFocus(node: String) = edit { it.copy(focus = node) }
-    suspend fun setReminders(on: Boolean) = edit { it.copy(reminders = on) }
-    suspend fun markNudged(key: String) = edit { it.copy(lastNudge = key) }
+    suspend fun setFocus(node: String) = edit { s ->
+        val tree = app.liftodroid.domain.quest.Skills[node]?.tree?.name ?: return@edit s
+        s.copy(focusByTree = s.focusByTree + (tree to node))
+    }
 
-    /** Seed starting ranks from Liftosaur history, once. */
+    suspend fun setTree(tree: app.liftodroid.domain.quest.Tree) = edit { it.copy(tree = tree.name) }
+
+    /**
+     * Seed starting ranks from Liftosaur history. Runs once per [IMPORT_VERSION]: a newer version only adds skills
+     * the earlier import didn't cover (new trees), so nothing is counted twice.
+     */
     suspend fun importFrom(records: List<HistoryRecord>) = edit { s ->
-        if (s.imported) s else s.copy(sets = s.sets + QuestRecord.importBests(records), imported = true)
+        if (s.importedVersion >= IMPORT_VERSION) return@edit s
+        val done = s.sets.filter { it.imported }.map { it.node }.toSet() +
+            if (s.importedVersion >= 1) app.liftodroid.domain.quest.Skills.of(app.liftodroid.domain.quest.Tree.PUSH).map { it.id } else emptyList()
+        val taken = s.sets.map { it.at }.toHashSet()
+        val added = QuestRecord.importBests(records, done).map { q -> var t = q.at; while (t in taken) t++; taken += t; q.copy(at = t) }
+        s.copy(sets = s.sets + added, imported = true, importVersion = IMPORT_VERSION)
     }
 
     /**
@@ -181,7 +197,8 @@ class QuestRepository(
     private fun decode(json: String?): QuestSave =
         json?.takeIf { it.isNotEmpty() }?.let { runCatching { LiftoJson.decodeFromString(QuestSave.serializer(), it) }.getOrNull() } ?: QuestSave()
 
-    private companion object {
-        const val KEY = "pushup_quest"
+    companion object {
+        const val IMPORT_VERSION = 2
+        private const val KEY = "pushup_quest" // kept: it's where existing saves live
     }
 }
