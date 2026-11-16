@@ -18,8 +18,8 @@ light as state signal, spring-driven morphing), tuned for harsh lighting and swe
   <img src="docs/screens/4-rest-pr-dark.png" width="24%" alt="Rest after a PR">
 </p>
 <p>
-  <img src="docs/screens/5-quest-dark.png" width="24%" alt="Pushup Quest">
-  <img src="docs/screens/6-quest-gauntlet-dark.png" width="24%" alt="Pushup Quest Gauntlet">
+  <img src="docs/screens/5-quest-dark.png" width="24%" alt="Calisthenics Quest: Push tree">
+  <img src="docs/screens/6-quest-pull-dark.png" width="24%" alt="Calisthenics Quest: Pull tree">
 </p>
 
 *The Active Set & Rest Flow Card in Ready, Logging, Rest, and PR states, rendered from the real
@@ -88,30 +88,31 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   hint and per-lift history. Finish saves it to Liftosaur as a one-off history record (`POST /history`), so your program
   doesn't move. It's kept on the phone until then, and if you finish offline it uploads when you're back online.
   Liftosaur's API can't add exercises to a live workout, so nothing is sent until you finish.
-* **Pushup Quest** (the Quest tab): a calisthenics RPG for push-ups. The goal is to do as many variations and reps
-  in one unbroken set as you can.
-  * **Skill tree**: 14 skills from Wall Push-up through Incline, Knee and Push-up, then branching into Reach (wide →
-    archer → one-arm), Strength (decline → diamond), Lean (pseudo planche), Overhead (pike → elevated pike → wall
-    handstand push-up) and Power (clap). Each has Bronze / Silver / Gold for reps in **one set**, and the next skill
-    unlocks at a given rank. Tap a skill for its cue, ranks and what it leads to.
+* **Calisthenics Quest** (the Quest tab): a bodyweight-skills RPG. One character, one level, six skill trees.
+  * **Trees** (pick one along the top; each shows the ranks you've earned): **Push** (wall push-up → push-up, then
+    wide → archer → one-arm, decline → diamond, pseudo planche, pike → elevated pike → wall handstand push-up, clap),
+    **Pull** (dead hang → scapular pull-up → negatives → pull-up / chin-up → wide, archer, muscle-up; inverted row →
+    tuck front lever row → front lever row), **Legs** (air squat → reverse lunge → Bulgarian split squat → shrimp /
+    pistol; glute bridge → single-leg bridge → Nordic curl; jump squat → sissy squat), **Core** (plank → hollow hold →
+    V-up → ab wheel → dragon flag; hanging knee → leg raise → knees to elbows; side plank → Copenhagen plank), **Dips**
+    (bench → negative → parallel bar → upright triceps dip / ring dip) and **Balance** (wall handstand → crow →
+    freestanding handstand).
+  * Every skill has Bronze / Silver / Gold for reps, or seconds for holds, in **one set**, and the next skills unlock
+    at a given rank. Tap a skill for its cue, its ranks, what it leads to, and **Watch how on YouTube** (a search for a
+    form tutorial; the same ▶ button sits on the log card).
   * **Trials**: already strong? Take a trial on a locked skill. Hit its Bronze in one set and it unlocks, with every
-    skill before it counted as passed. On first open, your best sets from Liftosaur history do the same, so you start
-    where you really are.
-  * **Grease the groove**: the day has four windows (morning, midday, afternoon, evening). Your first set in each earns
-    +50% XP, and all four is a "Full day" bonus. The quick-log card suggests about half your best, so you can do fresh
-    sets all day. **Reminders** (on by default, 8:00–22:00) nudge once per window you haven't trained in, never within
-    an hour of your last set or during a workout, and "Did N" on the notification logs it without opening the app.
-  * **Daily quests** (three a day, e.g. train in 3 windows, beat your best on your frontier skill, chain a Gauntlet),
+    skill before it counted as passed. On first open, your best sets from Liftosaur history do the same in every tree.
+  * **Daily quests** (three a day, e.g. beat your best on your frontier skill, train in two trees, chain a Gauntlet),
     a **streak**, XP and levels with titles (Recruit → Mythic), and a celebration when a set earns something.
-  * **The Gauntlet**: one unbroken set across variations, hardest first. Tap each variation as you switch, fix the
-    counts after. Score = reps × difficulty, +25% for each extra variation. Your best run is on the card.
-  * **Liftosaur in the background**: each day is ONE "Pushup Quest" history record (`POST /history` on the first set,
-    then `PUT /history/:id` as the day goes on), so Liftosaur's history, charts and records see every rep without a
-    pile of tiny workouts, and your program doesn't move. Skills with a Liftosaur exercise of their own are saved as
-    it. Wide, decline, archer, one-arm and clap have none (and the API can't create custom exercises), so they're
-    saved as Push Up and named in the record's notes, along with Gauntlet runs and trials. It all works offline and
-    syncs through the same outbox worker as quick workouts. The save file is the log of sets: XP, ranks and quests are
-    replayed from it, so Undo on a set takes back exactly what it earned.
+  * **The Gauntlet** (per tree): one unbroken set across that tree's variations, hardest first. Tap each variation as
+    you switch, fix the counts after. Score = reps × difficulty, +25% for each extra variation.
+  * **Liftosaur in the background**: each day is ONE "Calisthenics Quest" history record (`POST /history` on the
+    first set, then `PUT /history/:id` as the day goes on), so Liftosaur's history, charts and records see every rep
+    without a pile of tiny workouts, and your program doesn't move. Holds are saved as timed sets ("1x1 0kg 60s").
+    Skills without a Liftosaur exercise of their own (wide / decline / archer / one-arm / clap push-ups, for
+    example) are saved as the closest one and named in the record's notes, along with Gauntlet runs and trials. It
+    all works offline and syncs through the same outbox worker as quick workouts. The save file is the log of sets:
+    XP, ranks and quests are replayed from it, so Undo on a set takes back exactly what it earned.
 * **Rep tracking with motion sensors** (Settings → Motion sensors & rep counting): while a workout is live, the
   workout service keeps one motion link open to your AirPods (head) and, if you have one, a Garmin watch (wrist). It
   asks for Bluetooth permission the first time. On the set card a panel says exactly where you stand:
