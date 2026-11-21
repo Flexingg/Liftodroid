@@ -34,7 +34,7 @@ jobs:
         if: env.TOKEN != ''
         working-directory: homeassistant/liftodroid_barbell
         run: |
-          pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML pytest
+          pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML jinja2 pytest
           python -m pytest -q tests
 
       - name: Publish

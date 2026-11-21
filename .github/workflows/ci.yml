@@ -44,6 +44,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install (no OCR runtime needed for tests)
-        run: pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML pytest
+        run: pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML jinja2 pytest
       - name: Barbell camera worker tests
         run: python -m pytest -q tests
