@@ -23,6 +23,8 @@ import app.liftodroid.domain.WeightUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import app.liftodroid.data.BarbellUi
+import app.liftodroid.domain.barbell.BarbellDecision
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -58,7 +60,7 @@ data class ExerciseRef(val name: String, val equipment: String?, val imageUrl: S
 /** [history] is null while the records are still loading. */
 data class HistorySheetState(val ref: ExerciseRef, val history: ExerciseHistory?)
 
-class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
+class WorkoutViewModel(val app: AppContainer) : ViewModel() {
 
     private val repo = app.workouts
     private val phase = MutableStateFlow<LocalPhase>(LocalPhase.Idle)
@@ -120,7 +122,44 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
 
     val ui: StateFlow<WorkoutUi> = combine(baseUi, prProgress) { u, p -> u.copy(prProgress = p) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUi(null, null, emptyList(), emptyMap(), DrainResult.Done))
 
+    /** What the barbell camera sees for the set on the card. */
+    val barbell = app.barbell.ui
+
+    fun barbellUse() = app.barbell.choose(BarbellUi.Choice.USE_CAMERA)
+    fun barbellKeep() = app.barbell.choose(BarbellUi.Choice.KEEP_PLANNED)
+    fun barbellReadNow() { app.barbell.readNow() }
+
+    override fun onCleared() {
+        app.barbell.setContext(null, null, null, null, isBarbell = false)
+        super.onCleared()
+    }
+
     init {
+        // The barbell camera watches the bar for the set on the card, and during rest for the set that's next
+        // (that's when plates get changed). Only straight-bar lifts; other lifts switch it off.
+        viewModelScope.launch {
+            ui.map { u ->
+                val t = when (val f = u.flow) {
+                    is SetFlowState.Ready -> f.target
+                    is SetFlowState.Resting -> f.next
+                    is SetFlowState.Logging -> f.target.takeIf { f.adding == null && !f.editing }
+                    else -> null
+                }
+                t?.let { Triple(it, it.equipment?.let { e -> u.profiles[e] }, it.equipment == "barbell" && !it.isTimed) }
+            }.distinctUntilChanged().collect { x ->
+                if (x == null) app.barbell.setContext(null, null, null, null, isBarbell = false)
+                else app.barbell.setContext(x.first.setId, x.first.exerciseName, x.first.weight, x.second, x.third)
+            }
+        }
+        // A weight the camera applied by itself: a light tap, so the lifter knows without looking.
+        viewModelScope.launch {
+            var lastAuto: String? = null
+            app.barbell.ui.collect { b ->
+                val key = (b.decision as? BarbellDecision.AutoApply)?.let { "${b.setId}:${it.weight}" }
+                if (key != null && key != lastAuto) app.haptics.countStarted()
+                lastAuto = key
+            }
+        }
         // A write the server refused (e.g. missing_set_input) gets parked; tell the lifter's hand too.
         viewModelScope.launch {
             var seen = -1
@@ -186,9 +225,12 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
         val state = ui.value.flow
         when (e) {
             // Reps the AirPods counted replace the prescribed ones; logging ends any count still running.
-            SetFlowEvent.LogAsPrescribed -> (state as? SetFlowState.Ready)?.target?.let { save(it, SetDraft.from(it).withDetectedReps(app.tracker.takeReps())) }
+            // ... and the weight the barbell camera saw on the bar replaces the planned one, when it's sure or confirmed.
+            SetFlowEvent.LogAsPrescribed -> (state as? SetFlowState.Ready)?.target?.let {
+                save(it, SetDraft.from(it).withDetectedReps(app.tracker.takeReps()).withDetectedWeight(app.barbell.weightFor(it.setId)))
+            }
             SetFlowEvent.OpenLogging -> (state as? SetFlowState.Ready)?.target?.let {
-                phase.value = LocalPhase.Logging(it.setId, SetDraft.from(it).withDetectedReps(app.tracker.takeReps()))
+                phase.value = LocalPhase.Logging(it.setId, SetDraft.from(it).withDetectedReps(app.tracker.takeReps()).withDetectedWeight(app.barbell.weightFor(it.setId)))
             }
             SetFlowEvent.CancelLogging -> phase.value = LocalPhase.Idle
             is SetFlowEvent.Reps -> editDraft { d ->
@@ -299,6 +341,7 @@ class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
             app.tracker.afterLogged(d.reps)
             return
         }
+        app.barbell.onSetLogged()
         val logged = LoggedSet(reps = d.reps, repsLeft = d.repsLeft, weight = d.weight, rpe = d.rpe, isAmrap = t.isAmrap)
         val pr = !t.isWarmup && ProgressAnalytics.isE1rmPr(history[labelFor(t)], logged)
         lastWasPr.value = pr

@@ -102,6 +102,10 @@ data class TrackerConfig(
     val repSensitivity: RepSensitivity = RepSensitivity.NORMAL,
     /** Learn from the reps the lifter logs. Off: the counter keeps what it knows and stops adapting. */
     val learn: Boolean = true,
+    /** Which sensor listens for the start and stop gestures (built-in and custom). */
+    val gestureSensor: app.liftodroid.sensor.model.GestureSensor = app.liftodroid.sensor.model.GestureSensor.HEAD,
+    /** Which sensor counts reps; a lift pinned by hand overrides it. */
+    val countSensor: app.liftodroid.sensor.model.CountSensor = app.liftodroid.sensor.model.CountSensor.AUTO,
 ) {
     val doubleNod: Boolean get() = strength == GestureStrength.DOUBLE
 }
@@ -266,6 +270,8 @@ class SetTracker(
     val holdOff = MutableStateFlow(false)
 
     private val gestures = HeadGestureDetector()
+    /** The same detector on the wrist: a nod is a flick of the hand (pitch), a shake a twist of the forearm (roll). */
+    private val wristGestures = HeadGestureDetector()
     private val head = Lane(SensorSourceType.AIRPODS)
     private val wrist = Lane(SensorSourceType.BLUETOOTH_LE)
     private val segments = ArrayList<Segment>()
@@ -302,9 +308,14 @@ class SetTracker(
     // ------------------------------------------------------------------------------------------ configuration
 
     fun configure(c: TrackerConfig) = locked {
+        val countMoved = c.countSensor != cfg.countSensor
         cfg = c
-        gestures.strength = c.strength
-        gestures.sensitivity = c.sensitivity
+        for (d in listOf(gestures, wristGestures)) {
+            d.strength = c.strength
+            d.sensitivity = c.sensitivity
+        }
+        // A new counting sensor takes over the set on screen at once.
+        if (countMoved && channel != null) channel = pickChannel()
         head.customGestures.gestures = c.customGestures
         wrist.customGestures.gestures = c.customGestures
         if (!c.enabled) {
@@ -488,11 +499,13 @@ class SetTracker(
         }
 
         val listening = cfg.enabled && (counting || stopped || (armedCtx && supported()))
-        val g = if (listening && !isWrist) gestures.process(s) else null.also { if (!isWrist) gestures.reset() }
+        val gestureLane = cfg.gestureSensor.listensTo(lane.source)
+        val detector = if (isWrist) wristGestures else gestures
+        val g = if (listening && gestureLane) detector.process(if (isWrist) s.copy(yawDeg = s.rollDeg) else s) else null.also { detector.reset() }
         if (g != null) lastGesture = g
 
         var customTriggered = false
-        if (cfg.enabled) {
+        if (cfg.enabled && gestureLane) {
             val cg = lane.customGestures.process(s)
             if (cg != null) {
                 val learned = if (cfg.learn) lane.customGestures.lastMatch?.takeIf { it.gesture.id == cg.id }?.let(cg::reinforced) else null
@@ -606,6 +619,14 @@ class SetTracker(
 
     private fun supported(): Boolean = exercise?.let(source::isLocationAllowed) ?: true
 
+    /** The sensor counting must use: this lift's own pin first, else the lifter's choice for every lift, else any. */
+    private fun countPin(): SensorSourceType? = model?.pinned ?: cfg.countSensor.source
+
+    private fun resetGestures() {
+        gestures.reset()
+        wristGestures.reset()
+    }
+
     private fun isLive(lane: Lane) = lane.seen && clock() - lane.lastWallMs < LIVE_MS
 
     private fun liveSources(): Set<SensorSourceType> = buildSet {
@@ -620,7 +641,7 @@ class SetTracker(
     private fun pickChannel(): ChannelId {
         val live = liveSources()
         val m = model
-        val pin = m?.pinned
+        val pin = countPin()
         fun usable(id: ChannelId) = (pin == null || id.source == pin || pin !in live) && (live.isEmpty() || id.source in live)
         m?.activeChannel?.takeIf(::usable)?.let { return it }
         // Pinned to a sensor other than the learned one: the best signal seen on that sensor so far.
@@ -661,7 +682,9 @@ class SetTracker(
         lastSurveyMs = t
         val current = channel ?: return
         val live = liveSources()
-        if (current.source !in live && live.isNotEmpty()) channel = pickChannel()
+        val pin = countPin()
+        // Started on whatever was sending; once the sensor this lift must count on is sending too, hand it over.
+        if ((current.source !in live && live.isNotEmpty()) || (pin != null && current.source != pin && pin in live)) channel = pickChannel()
 
         val counts = HashMap<ChannelId, List<RepSpan>>()
         for (src in live) for (axis in MotionAxis.entries) {
@@ -682,7 +705,7 @@ class SetTracker(
         val m = model
         val now = channel ?: return
         if (m?.activeChannel == null) {
-            val pin = m?.pinned
+            val pin = countPin()
             channel = RepMath.pickUnlearned(counts, now) { pin == null || it.source == pin }
         }
     }
@@ -741,7 +764,7 @@ class SetTracker(
         countingSince = now
         settleUntil = now + SETTLE_MS
         lastSurveyMs = now
-        gestures.reset()
+        resetGestures()
         _events.tryEmit(TrackerEvent.Started)
     }
 
@@ -757,7 +780,7 @@ class SetTracker(
         recount()
         head.frozen = head.trace.toList()
         wrist.frozen = wrist.trace.toList()
-        gestures.reset()
+        resetGestures()
         _events.tryEmit(TrackerEvent.Stopped(marks.size))
     }
 
@@ -770,7 +793,7 @@ class SetTracker(
         tempoMs = 0L
         headReps = null
         wristReps = null
-        gestures.reset()
+        resetGestures()
         head.reset()
         wrist.reset()
     }
@@ -832,7 +855,7 @@ class SetTracker(
                 sets = m?.totalSets ?: 0,
                 accuracyPct = m?.accuracyPct,
                 channel = RepLearner.describe(active),
-                pinned = m?.pinned != null,
+                pinned = countPin() != null,
                 note = learnNote.takeIf { learnNoteFor != null && learnNoteFor == exercise },
             ),
         )

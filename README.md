@@ -20,6 +20,7 @@ light as state signal, spring-driven morphing), tuned for harsh lighting and swe
 <p>
   <img src="docs/screens/5-quest-dark.png" width="24%" alt="Calisthenics Quest: Push tree">
   <img src="docs/screens/6-quest-pull-dark.png" width="24%" alt="Calisthenics Quest: Pull tree">
+  <img src="docs/screens/7-sensors-dark.png" width="24%" alt="Sensors: checklist, roles, earbuds and watch">
 </p>
 
 *The Active Set & Rest Flow Card in Ready, Logging, Rest, and PR states, rendered from the real
@@ -33,6 +34,7 @@ reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
 | [1 · Architecture](docs/01-architecture.md) | Stack, data flow, workout state machine, offline-first sync and failure taxonomy, background execution |
 | [2 · UI blueprint](docs/02-ui-blueprint.md) | Living Flow applied screen by screen, thumb-zone map, ASCII layouts, card states, motion and haptics table, accessibility checklist |
 | [3 · API integration](docs/03-api-integration.md) | Endpoint contract, headers, sequences (online and fully offline), models, repository surface |
+| [4 · Barbell camera](docs/04-barbell-camera.md) | Home Assistant audit, HA app + phone architecture, MQTT/state contract, edge cases |
 
 ## Where the code is
 
@@ -150,8 +152,31 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
     recording, and the sensitivity is set from how much your own recordings differ. Each confident recognition in a
     workout nudges the template towards how you really do it. A gesture is judged once the movement has finished, and
     must stay quiet on the axes its recording never used, so lifting doesn't set one off.
+  * **Sensors** (Settings → Motion sensors → Sensors, or **Fix** on the set card when a sensor is missing) is one
+    screen for getting sensors working:
+    * A **checklist** with a one-tap fix per line: Bluetooth on, the "Nearby devices" permission (connect *and*
+      scan, which a watch search needs), motion tracking switched on, the earbuds connected, the watch connected.
+    * **AirPods & earbuds**: pick which paired pair is your head sensor (or leave it on Automatic: connected AirPods
+      first), **Test** them (streams a few seconds and says whether motion came through), or **Pair new** in
+      Bluetooth settings.
+    * **Garmin watch**: Reconnect, Disconnect, Forget, or **Find nearby** (a 30-second scan listing watches with
+      their signal strength; Connect saves it).
+    * **Who does what**: take the **start/stop gestures** from the AirPods, the watch or either, and **count reps** on
+      the AirPods, the watch, or Auto (per lift, learned). On the watch a nod is a quick flick of the hand and a
+      shake is a twist of the forearm. A lift you pinned to a sensor on the set card keeps it. So AirPods for
+      gestures and the watch for reps works, and so does the other way round.
   * Speed is estimated from acceleration, so judge reps against each other (the % slower than your best) rather than
     trusting the absolute m/s.
+* **Barbell camera** (Settings → Home Assistant → Barbell camera): an overhead gym camera reads the plates on the
+  bar so the set logs what you really lifted. A Home Assistant app ([`homeassistant/liftodroid_barbell`](homeassistant/liftodroid_barbell))
+  does the vision: fisheye correction, a settle timer after the sleeve stops moving, plate slabs measured along the
+  sleeve, the white lettering read on black plates, and every loading your plates can make scored against both.
+  On barbell sets (and during the rest before them) the phone arms it with the set, the planned weight and your bar
+  and plates from Liftosaur, and reads the result. The set card says "Camera agrees", or "Camera sees 245 lb · will
+  log it" with a Keep button when it's sure, or asks Use / Keep when it isn't, when the sides don't match or your
+  plates can't make it. The Done button reads "Log 245 lb". Tap the line to see the marked-up frame. How it's built:
+  [docs/04-barbell-camera.md](docs/04-barbell-camera.md). Install it from GitHub as an app repository in Home
+  Assistant: [homeassistant/README.md](homeassistant/README.md).
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
   halved). The open exercise lists what to load on each side for every weight still to lift.
 * **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where

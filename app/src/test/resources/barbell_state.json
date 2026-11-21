@@ -1,0 +1,51 @@
+{
+  "entity_id": "sensor.barbell_camera_weight",
+  "state": "245.0",
+  "attributes": {
+    "detected_weight": 245.0,
+    "unit": "lb",
+    "confidence": 0.937,
+    "per_side_breakdown": [
+      45,
+      45,
+      10
+    ],
+    "per_side_b": null,
+    "symmetric": null,
+    "raw_ocr_matches": [],
+    "needs_confirmation": false,
+    "status": "ok",
+    "reasons": [
+      "No lettering read: from plate sizes only.",
+      "Differs from the planned 225 lb."
+    ],
+    "alternatives": [
+      {
+        "total": 245.0,
+        "per_side": 100,
+        "probability": 0.937
+      },
+      {
+        "total": 235.0,
+        "per_side": 95,
+        "probability": 0.03
+      },
+      {
+        "total": 250.0,
+        "per_side": 102.5,
+        "probability": 0.012
+      }
+    ],
+    "frame_timestamp": 1700000100.5,
+    "last_motion_ts": 1700000098.0,
+    "context": {
+      "set_id": "set-7",
+      "exercise": "Squat",
+      "expected": 225
+    },
+    "unit_of_measurement": "lb",
+    "device_class": "weight",
+    "friendly_name": "Barbell Camera Weight"
+  },
+  "last_changed": "2023-11-14T22:15:00+00:00"
+}

@@ -1,0 +1,6 @@
+# Lets Home Assistant add this repository as an app store (Settings → Apps → App store → ⋮ → Repositories).
+# The app lives in homeassistant/liftodroid_barbell. This repository is private, so Home Assistant can only clone it
+# with credentials; the public mirror (see homeassistant/README.md) is the easier way in.
+name: LiftoDroid
+url: https://github.com/Flexingg/Liftodroid
+maintainer: Flexingg

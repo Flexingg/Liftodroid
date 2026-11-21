@@ -32,3 +32,18 @@ jobs:
           name: test-reports
           path: app/build/reports/tests/
           retention-days: 7
+
+  homeassistant-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: homeassistant/liftodroid_barbell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (no OCR runtime needed for tests)
+        run: pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML pytest
+      - name: Barbell camera worker tests
+        run: python -m pytest -q tests

@@ -28,6 +28,18 @@ class AppContainer(context: Context) {
     val insights = InsightsRepository(api, db.cacheDao())
     val quest = app.liftodroid.data.QuestRepository(api, db.cacheDao(), scheduler)
 
+    /** Home Assistant (only for the barbell camera; nothing calls it unless it's set up in Settings). */
+    val homeAssistant = app.liftodroid.data.remote.HomeAssistantClient(
+        OkHttp.create(),
+        baseUrl = { settings.prefs.first().homeAssistantUrl },
+        token = settings::homeAssistantToken,
+    )
+    val barbell = app.liftodroid.data.BarbellCamera(
+        homeAssistant,
+        kotlinx.coroutines.flow.flow { settings.prefs.collect { emit(it.barbell.copy(enabled = it.barbell.enabled && it.hasHomeAssistantToken) to it.barbellEntity) } },
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+    )
+
     /** Writes the quest's changed days to Liftosaur, in the unit the rest of your history uses. */
     suspend fun syncQuest(): Boolean {
         val pref = settings.prefs.first().unitPref

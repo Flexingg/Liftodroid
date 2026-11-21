@@ -8,3 +8,7 @@ local.properties
 captures/
 *.apk
 *.aab
+
+# Python (HA app)
+__pycache__/
+.pytest_cache/

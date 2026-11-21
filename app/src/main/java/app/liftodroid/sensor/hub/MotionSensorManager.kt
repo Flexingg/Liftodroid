@@ -55,6 +55,9 @@ class MotionSensorManager(
     val phoneLocation = MutableStateFlow(BodyLocation.WRIST)
     val garminLocation = MutableStateFlow(BodyLocation.WRIST)
 
+    /** The earbuds the lifter chose as the head sensor (Bluetooth address), or null to find AirPods by name. */
+    val preferredHeadAddress = MutableStateFlow<String?>(null)
+
     /**
      * What the rep counter has learned, per exercise (keyed by [ExerciseMotionModel.key]). Kept here in memory for
      * the tracker and the training-data screen, and written through to settings on every change.
@@ -76,6 +79,7 @@ class MotionSensorManager(
                 settings.prefs.collect { prefs ->
                     airpodsLocation.value = BodyLocation.fromId(prefs.airpodsLocation)
                     phoneLocation.value = BodyLocation.fromId(prefs.phoneLocation)
+                    preferredHeadAddress.value = prefs.headDeviceAddress
                     if (!prefs.garminDeviceAddress.isNullOrBlank() &&
                         garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected
                     ) {
@@ -333,22 +337,32 @@ class MotionSensorManager(
         }
     }
 
-    /**
-     * Attempts to find a connected AirPods device from bonded devices.
-     */
-    fun findConnectedAirPods(): BluetoothDevice? {
-        return runCatching {
-            val adapter = BluetoothAdapter.getDefaultAdapter() ?: return null
-            if (!adapter.isEnabled) return null
-            val bonded = adapter.bondedDevices ?: return null
-            bonded.firstOrNull { d ->
-                val name = runCatching { d.name }.getOrNull()?.lowercase().orEmpty()
-                name.contains("airpod") || name.contains("airpods") || name.contains("pods")
-            } ?: bonded.firstOrNull { d ->
-                val deviceClass = runCatching { d.bluetoothClass?.deviceClass }.getOrNull()
-                // AUDIO_VIDEO_WEARABLE_HEADSET (0x0404) or AUDIO_VIDEO_HEADPHONES (0x0418)
-                deviceClass == 0x0404 || deviceClass == 0x0418
-            }
-        }.getOrNull()
+    /** Every device paired with the phone, with whether it's connected right now. Empty without permission. */
+    fun pairedDevices(): List<Pair<BluetoothDevice, PairedDevice>> = runCatching {
+        val adapter = BluetoothAdapter.getDefaultAdapter() ?: return emptyList()
+        if (!adapter.isEnabled) return emptyList()
+        adapter.bondedDevices.orEmpty().map { d ->
+            val cls = runCatching { d.bluetoothClass?.majorDeviceClass }.getOrNull()
+            d to PairedDevice(
+                address = d.address,
+                name = runCatching { d.name }.getOrNull() ?: d.address,
+                isAudio = cls == android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO,
+                connected = isConnected(d),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    /** BluetoothDevice.isConnected() is hidden API, but present on every Android version this app runs on. */
+    private fun isConnected(d: BluetoothDevice): Boolean =
+        runCatching { d.javaClass.getMethod("isConnected").invoke(d) as Boolean }.getOrDefault(false)
+
+    /** The earbuds the head sensor will stream from: see [HeadDevices.pick]. */
+    fun headDevice(): Pair<BluetoothDevice, PairedDevice>? {
+        val paired = pairedDevices()
+        val chosen = HeadDevices.pick(paired.map { it.second }, preferredHeadAddress.value) ?: return null
+        return paired.first { it.second.address == chosen.address }
     }
+
+    /** The AirPods (or other earbuds) to stream head motion from: the chosen pair, else the best guess. */
+    fun findConnectedAirPods(): BluetoothDevice? = headDevice()?.first
 }

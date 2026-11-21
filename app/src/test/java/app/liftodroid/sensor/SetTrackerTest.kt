@@ -12,6 +12,8 @@ import app.liftodroid.sensor.hub.SetTracker
 import app.liftodroid.sensor.hub.TrackerConfig
 import app.liftodroid.sensor.hub.TrackerStatus
 import app.liftodroid.sensor.model.HeadMotionSample
+import app.liftodroid.sensor.model.CountSensor
+import app.liftodroid.sensor.model.GestureSensor
 import app.liftodroid.sensor.model.SensorSourceType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -355,6 +357,84 @@ class SetTrackerTest {
 
         tracker.pinSensor(null)
         assertNull(source.models["mystery lift"]?.pinned)
+    }
+
+    // ------------------------------------------------------------------------------------------ sensor roles
+
+    private fun roles(gestures: GestureSensor, counting: CountSensor = CountSensor.AUTO) = tracker.configure(
+        TrackerConfig(enabled = true, strength = GestureStrength.SINGLE, gestureSensor = gestures, countSensor = counting),
+    )
+
+    /** Wrist-only samples, as if only the watch were sending. */
+    private fun feedWrist(block: Signal.() -> Unit) {
+        val w = Signal(next, source = wrist).apply(block)
+        w.samples.forEach(tracker::ingest)
+        next = w.t
+    }
+
+    @Test fun `gestures on the watch - a hand flick starts, a forearm twist stops`() {
+        roles(GestureSensor.WRIST); arm("Mystery Lift")
+        feedWrist { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.COUNTING, status)
+        feedWrist { repeat(3) { upFirstRep() }; still(600); twist(22f); still(600) }
+        assertEquals(TrackerStatus.STOPPED, status)
+    }
+
+    @Test fun `gestures on the watch - a head nod does nothing`() {
+        roles(GestureSensor.WRIST); arm()
+        feed { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.ARMED, status)
+    }
+
+    @Test fun `gestures on the AirPods (the default) - a wrist flick does nothing`() {
+        roles(GestureSensor.HEAD); arm()
+        feedWrist { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.ARMED, status)
+        feed { still(400); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.COUNTING, status)
+    }
+
+    @Test fun `either sensor can start the set`() {
+        roles(GestureSensor.EITHER); arm()
+        feedWrist { still(1000); nod(15f); still(1200) }
+        assertEquals(TrackerStatus.COUNTING, status)
+    }
+
+    @Test fun `AirPods for gestures, watch for reps`() {
+        roles(GestureSensor.HEAD, CountSensor.WRIST); arm("Mystery Lift")
+        feed { still(1000); nod(15f); still(800) }
+        assertEquals(TrackerStatus.COUNTING, status)
+        // The head bobs as if squatting; the wrist does 4 reps. The watch is the one that counts.
+        feedBoth({ repeat(6) { squatRep() } }, { still(600); repeat(4) { upFirstRep() }; still(4000) })
+        assertEquals(wrist, tracker.ui.value.dominantSensor)
+        assertEquals(4, reps)
+        assertTrue(tracker.ui.value.learning.pinned)
+    }
+
+    @Test fun `watch for gestures, AirPods for reps`() {
+        roles(GestureSensor.WRIST, CountSensor.HEAD); arm("Mystery Lift")
+        feedWrist { still(1000); nod(15f); still(800) }
+        assertEquals(TrackerStatus.COUNTING, status)
+        feedBoth({ still(600); repeat(3) { squatRep() } }, { repeat(5) { upFirstRep() } })
+        assertEquals(head, tracker.ui.value.dominantSensor)
+        assertEquals(3, reps)
+    }
+
+    @Test fun `a lift pinned by hand keeps its sensor whatever the default`() {
+        source.models["mystery lift"] = ExerciseMotionModel(name = "Mystery Lift", pinnedSource = SensorSourceType.AIRPODS.id)
+        roles(GestureSensor.HEAD, CountSensor.WRIST); arm("Mystery Lift")
+        feed { still(1000); nod(15f); still(800) }
+        assertEquals(head, tracker.ui.value.dominantSensor)
+    }
+
+    @Test fun `changing the counting sensor mid-set hands the count over`() {
+        roles(GestureSensor.HEAD); arm("Mystery Lift")
+        feed { still(1000); nod(15f); still(800) }
+        feedBoth({ repeat(4) { squatRep() } }, { still(600); repeat(2) { upFirstRep() }; still(6000) })
+        assertEquals(head, tracker.ui.value.dominantSensor)
+        roles(GestureSensor.HEAD, CountSensor.WRIST)
+        assertEquals(wrist, tracker.ui.value.dominantSensor)
+        assertEquals(2, reps)
     }
 
     // ------------------------------------------------------------------------------------------ learning
