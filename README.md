@@ -175,7 +175,8 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
   and plates from Liftosaur, and reads the result. The set card says "Camera agrees", or "Camera sees 245 lb · will
   log it" with a Keep button when it's sure, or asks Use / Keep when it isn't, when the sides don't match or your
   plates can't make it. The Done button reads "Log 245 lb". Tap the line to see the marked-up frame. How it's built:
-  [docs/04-barbell-camera.md](docs/04-barbell-camera.md).
+  [docs/04-barbell-camera.md](docs/04-barbell-camera.md). Install it from GitHub as an app repository in Home
+  Assistant: [homeassistant/README.md](homeassistant/README.md).
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
   halved). The open exercise lists what to load on each side for every weight still to lift.
 * **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where

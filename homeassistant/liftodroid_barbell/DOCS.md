@@ -27,21 +27,28 @@ runs on your phone but a lightweight status check; the vision work happens here,
 
 ## Install
 
-This is a local app:
+**From GitHub (recommended).** Settings → Apps → App store → ⋮ → **Repositories**, add the LiftoDroid app
+repository URL (the public mirror, e.g. `https://github.com/Flexingg/liftodroid-ha-apps`; see the repository's
+`homeassistant/README.md`), then install **LiftoDroid Barbell Camera** from the store. Home Assistant builds it
+on your machine the first time (a few minutes). New versions arrive as normal app updates.
 
-1. Copy the `liftodroid_barbell` folder into `/addons/` on Home Assistant (Studio Code Server or the SSH app).
-2. **Settings → Apps → App store → ⋮ → Check for updates**. "LiftoDroid Barbell Camera" appears under *Local apps*.
-3. Install it. It needs the Mosquitto broker app (already running if you use VisionState).
-4. Copy `barbell.example.yaml` to the app's config folder as `barbell.yaml`
-   (`/addon_configs/local_liftodroid_barbell/` from Studio Code Server).
-5. In the app's **Configuration**: set `camera_url` to the camera's RTSP(S) stream (the same URL your Generic camera
+**Or as a local app.** Copy the `liftodroid_barbell` folder into `/addons/` (Studio Code Server or the SSH app),
+then App store → ⋮ → **Check for updates**; it appears under *Local apps*.
+
+Then:
+
+1. It needs the Mosquitto broker app (already running if you use VisionState).
+2. Copy `barbell.example.yaml` to the app's config folder as `barbell.yaml`. That's the folder under
+   `/addon_configs/` whose name ends in `liftodroid_barbell` (Studio Code Server shows it).
+3. In the app's **Configuration**: set `camera_url` to the camera's RTSP(S) stream (the same URL your Generic camera
    uses), or `camera_entity` to a camera entity. Optionally `person_entity: binary_sensor.in_squat_rack_person`.
-6. Start it, then calibrate (below). Until calibrated it logs what's missing and waits.
+4. Start it, then calibrate (below). Until calibrated it logs what's missing and waits.
 
 ## Calibrate
 
-Open a terminal in the app (`docker exec -it addon_local_liftodroid_barbell bash` from the SSH app), then
-`cd /app` and use `/opt/venv/bin/python -m barbell.calibrate …`. Work in `/config` so files survive updates.
+Open a terminal in the app from the SSH app (protection mode off):
+`docker exec -it $(docker ps -qf name=liftodroid_barbell) bash`, then `cd /app` and use
+`/opt/venv/bin/python -m barbell.calibrate …`. Work in `/config` so files survive updates.
 
 1. **Grab a frame**: `grab --url "$URL" --out /config/frame.jpg`.
 2. **Lens (fisheye).** Print a 9×6 checkerboard (25 mm squares), tape it to something flat, and grab 15–20 frames

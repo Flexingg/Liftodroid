@@ -1,0 +1,60 @@
+name: Publish Home Assistant app
+
+# Copies homeassistant/ (and nothing else) to a public repository that Home Assistant can add as an app store.
+# Does nothing until the HA_APPS_TOKEN secret is set; see homeassistant/README.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "homeassistant/**"
+      - ".github/workflows/publish-ha-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ha-app
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.HA_APPS_TOKEN }}
+      TARGET: ${{ vars.HA_APPS_REPO || 'Flexingg/liftodroid-ha-apps' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip without a token
+        if: env.TOKEN == ''
+        run: echo "::notice::HA_APPS_TOKEN isn't set, so the Home Assistant app wasn't published. See homeassistant/README.md."
+
+      - name: Test the app before publishing it
+        if: env.TOKEN != ''
+        working-directory: homeassistant/liftodroid_barbell
+        run: |
+          pip install numpy "opencv-python-headless>=4.9,<5" "paho-mqtt>=2,<3" PyYAML pytest
+          python -m pytest -q tests
+
+      - name: Publish
+        if: env.TOKEN != ''
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TARGET}.git" target || {
+            echo "::error::Couldn't clone ${TARGET}. Create it (public, can be empty) and give the token Contents read/write on it."
+            exit 1
+          }
+          # The mirror's root is homeassistant/: repository.yaml, the README and the app folders.
+          rsync -a --delete --exclude .git --exclude __pycache__ --exclude .pytest_cache homeassistant/ target/
+          sed -i "s#^url: .*#url: https://github.com/${TARGET}#" target/repository.yaml
+          cd target
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Already up to date."
+            exit 0
+          fi
+          git commit -m "Publish from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push origin HEAD
