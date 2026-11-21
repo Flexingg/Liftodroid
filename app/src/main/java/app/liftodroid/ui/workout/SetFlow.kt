@@ -69,6 +69,9 @@ data class SetDraft(
     val holdLeftSec: Int?,
     val userVars: Map<String, Double>,
 ) {
+    /** Use the weight the barbell camera saw on the bar, if it has one for this set. */
+    fun withDetectedWeight(w: Weight?): SetDraft = if (w != null && w.value > 0) copy(weight = w) else this
+
     /** Use the reps the AirPods counted, if there are any. */
     fun withDetectedReps(n: Int?): SetDraft = if (n != null && n > 0) copy(reps = n) else this
 

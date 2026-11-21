@@ -76,6 +76,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var gestureStudioOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var trainingDataOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var barbellOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val motionModels by app.motion.models.collectAsStateWithLifecycle()
 
     SettingsContent(
@@ -103,7 +104,18 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onOpenGestureStudio = { gestureStudioOpen = true },
         onOpenTrainingData = { trainingDataOpen = true },
         trainingSummary = trainingSummary(motionModels.values),
+        onOpenBarbell = { barbellOpen = true },
+        barbellSummary = prefs?.let { p ->
+            when {
+                p.homeAssistantUrl.isNullOrBlank() || !p.hasHomeAssistantToken -> "Read the plates with a Home Assistant camera. Not set up."
+                !p.barbell.enabled -> "Connected to Home Assistant, switched off."
+                else -> "On · " + (p.barbell.autoApplyConfidence?.let { "applies at ${(it * 100).toInt()}% sure" } ?: "always asks")
+            }
+        }.orEmpty(),
     )
+    if (barbellOpen) {
+        BarbellCameraScreen(app = app, onClose = { barbellOpen = false })
+    }
     if (trainingDataOpen) {
         TrainingDataScreen(app = app, onClose = { trainingDataOpen = false })
     }
@@ -163,6 +175,8 @@ fun SettingsContent(
     onOpenGestureStudio: () -> Unit = {},
     onOpenTrainingData: () -> Unit = {},
     trainingSummary: String = "",
+    onOpenBarbell: () -> Unit = {},
+    barbellSummary: String = "",
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -236,6 +250,11 @@ fun SettingsContent(
             }
             NavRow("Training data", trainingSummary.ifBlank { "What the counter has learned about each lift, and how accurate it has been." }, onOpenTrainingData)
             NavRow("Custom gestures", "Record your own head or wrist gestures and choose what they do.", onOpenGestureStudio)
+        }
+
+        Section("Home Assistant")
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+            NavRow("Barbell camera", barbellSummary.ifBlank { "Read the plates with a Home Assistant camera." }, onOpenBarbell)
         }
 
         Section("Headphone & AirPods Remote")

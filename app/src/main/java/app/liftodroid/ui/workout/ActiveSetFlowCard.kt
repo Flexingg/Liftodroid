@@ -171,6 +171,9 @@ fun ActiveSetFlowCard(
     /** The AirPods set tracker. Read only inside its own panel, so the card isn't redrawn for every sample. */
     tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
     trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+    /** The barbell camera's view of this set's bar (Home Assistant), if it's set up. */
+    barbell: androidx.compose.runtime.State<app.liftodroid.data.BarbellUi>? = null,
+    barbellActions: BarbellActions = BarbellActions(),
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -210,7 +213,7 @@ fun ActiveSetFlowCard(
                     when (s) {
                         is SetFlowState.Ready -> ReadyContent(
                             s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0),
-                            tracker = tracker, trackerActions = trackerActions,
+                            tracker = tracker, trackerActions = trackerActions, barbell = barbell, barbellActions = barbellActions,
                         )
                         is SetFlowState.Logging -> LoggingContent(
                             s.target, s.draft, profile, shared, onEvent, s.adding, editing = s.editing,
@@ -336,6 +339,8 @@ private fun ReadyContent(
     t: SetTarget, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit, manualRest: Boolean = false, record: Boolean = false,
     tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
     trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+    barbell: androidx.compose.runtime.State<app.liftodroid.data.BarbellUi>? = null,
+    barbellActions: BarbellActions = BarbellActions(),
 ) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
@@ -362,6 +367,15 @@ private fun ReadyContent(
         Spacer(Modifier.height(FlowSpace.s12))
         PlateStrip(t.plates, modifier = Modifier.shared("plates:${t.setId}", shared))
     }
+    // Barbell camera: what it sees on the bar, and whether that's what gets logged.
+    if (barbell != null) {
+        val on by remember(barbell) { androidx.compose.runtime.derivedStateOf { barbell.value.decision !is app.liftodroid.domain.barbell.BarbellDecision.Off && barbell.value.setId == t.setId } }
+        if (on) {
+            Spacer(Modifier.height(FlowSpace.s12))
+            BarbellChip(barbell, barbellActions)
+        }
+    }
+    val cameraWeight by remember(barbell, t.setId) { androidx.compose.runtime.derivedStateOf { barbell?.value?.loggedWeight(t.setId) } }
     // AirPods: are they on, do I need to start the set, is it counting, how fast.
     if (tracker != null && !t.isTimed) {
         val shown by remember(tracker) { androidx.compose.runtime.derivedStateOf { tracker.value.status != app.liftodroid.sensor.hub.TrackerStatus.OFF } }
@@ -387,7 +401,10 @@ private fun ReadyContent(
             t.isTimed -> FlowButton("Start hold", { onEvent(SetFlowEvent.StartHold) }, Modifier.weight(1f), icon = Icons.Rounded.Timer, height = FlowTargets.primary)
             t.needsInput -> FlowButton(if (t.isAmrap) "Log reps" else "Log set", { onEvent(SetFlowEvent.OpenLogging) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary)
             else -> FlowButton(
-                counted?.let { n -> if (n == 1) "Log 1 rep" else "Log $n reps" } ?: "Done",
+                listOfNotNull(
+                    counted?.let { n -> if (n == 1) "1 rep" else "$n reps" },
+                    cameraWeight?.let { w -> "${Weight.formatNumber(w.value)} ${w.unit.suffix}" },
+                ).takeIf { it.isNotEmpty() }?.joinToString(" × ", prefix = "Log ") ?: "Done",
                 { onEvent(SetFlowEvent.LogAsPrescribed) }, Modifier.weight(1f), icon = Icons.Rounded.Check, height = FlowTargets.primary,
             )
         }

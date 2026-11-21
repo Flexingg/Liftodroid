@@ -34,6 +34,7 @@ reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
 | [1 · Architecture](docs/01-architecture.md) | Stack, data flow, workout state machine, offline-first sync and failure taxonomy, background execution |
 | [2 · UI blueprint](docs/02-ui-blueprint.md) | Living Flow applied screen by screen, thumb-zone map, ASCII layouts, card states, motion and haptics table, accessibility checklist |
 | [3 · API integration](docs/03-api-integration.md) | Endpoint contract, headers, sequences (online and fully offline), models, repository surface |
+| [4 · Barbell camera](docs/04-barbell-camera.md) | Home Assistant audit, HA app + phone architecture, MQTT/state contract, edge cases |
 
 ## Where the code is
 
@@ -166,6 +167,15 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
       gestures and the watch for reps works, and so does the other way round.
   * Speed is estimated from acceleration, so judge reps against each other (the % slower than your best) rather than
     trusting the absolute m/s.
+* **Barbell camera** (Settings → Home Assistant → Barbell camera): an overhead gym camera reads the plates on the
+  bar so the set logs what you really lifted. A Home Assistant app ([`homeassistant/liftodroid_barbell`](homeassistant/liftodroid_barbell))
+  does the vision: fisheye correction, a settle timer after the sleeve stops moving, plate slabs measured along the
+  sleeve, the white lettering read on black plates, and every loading your plates can make scored against both.
+  On barbell sets (and during the rest before them) the phone arms it with the set, the planned weight and your bar
+  and plates from Liftosaur, and reads the result. The set card says "Camera agrees", or "Camera sees 245 lb · will
+  log it" with a Keep button when it's sure, or asks Use / Keep when it isn't, when the sides don't match or your
+  plates can't make it. The Done button reads "Log 245 lb". Tap the line to see the marked-up frame. How it's built:
+  [docs/04-barbell-camera.md](docs/04-barbell-camera.md).
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are
   halved). The open exercise lists what to load on each side for every weight still to lift.
 * **Editing past workouts**: on History, open a workout and tap "Edit or add sets". It opens in the Workout tab, where

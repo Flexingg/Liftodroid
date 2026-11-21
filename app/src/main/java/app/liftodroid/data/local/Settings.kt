@@ -41,9 +41,17 @@ data class UserPrefs(
     /** The earbuds chosen as the head sensor (a paired Bluetooth device), or null to find AirPods by name. */
     val headDeviceAddress: String? = null,
     val headDeviceName: String? = null,
+    /** Home Assistant, for the barbell camera: base URL (e.g. http://homeassistant.local:8123) and whether a token is saved. */
+    val homeAssistantUrl: String? = null,
+    val hasHomeAssistantToken: Boolean = false,
+    val barbell: app.liftodroid.domain.barbell.BarbellSettings = app.liftodroid.domain.barbell.BarbellSettings(),
+    val barbellEntity: String = DEFAULT_BARBELL_ENTITY,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
+
+/** The weight sensor the LiftoDroid Barbell Camera app creates in Home Assistant. */
+const val DEFAULT_BARBELL_ENTITY = "sensor.barbell_camera_weight"
 
 class SettingsStore(private val context: Context, private val clientVersion: String) {
 
@@ -97,6 +105,14 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             garminDeviceName = it[GARMIN_DEVICE_NAME],
             headDeviceAddress = it[HEAD_DEVICE_ADDRESS],
             headDeviceName = it[HEAD_DEVICE_NAME],
+            homeAssistantUrl = it[HA_URL],
+            hasHomeAssistantToken = it[HA_TOKEN] != null,
+            barbell = app.liftodroid.domain.barbell.BarbellSettings(
+                enabled = it[BARBELL_ENABLED] ?: false,
+                autoApplyConfidence = when (val v = it[BARBELL_AUTO]) { null -> 0.8; "off" -> null; else -> v.toDoubleOrNull() ?: 0.8 },
+                ttlSec = it[BARBELL_TTL] ?: 180,
+            ),
+            barbellEntity = it[BARBELL_ENTITY] ?: DEFAULT_BARBELL_ENTITY,
         )
     }
 
@@ -179,6 +195,27 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         if (json.isNullOrBlank()) emptyMap()
         else runCatching { LiftoJson.decodeFromString<Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>>(json) }.getOrNull().orEmpty()
 
+    /** Home Assistant's long-lived access token, decrypted. Never logged, never in prefs flows. */
+    suspend fun homeAssistantToken(): String? = ds.data.first()[HA_TOKEN]?.let(KeyCipher::decrypt)
+
+    /** [token] null keeps the saved one; blank removes it. */
+    suspend fun setHomeAssistant(url: String?, token: String?) = ds.edit {
+        val u = url?.trim()?.trimEnd('/')
+        if (u.isNullOrBlank()) it.remove(HA_URL) else it[HA_URL] = u
+        when {
+            token == null -> Unit
+            token.isBlank() -> it.remove(HA_TOKEN)
+            else -> it[HA_TOKEN] = KeyCipher.encrypt(token.trim())
+        }
+    }
+
+    suspend fun setBarbell(b: app.liftodroid.domain.barbell.BarbellSettings, entity: String? = null) = ds.edit {
+        it[BARBELL_ENABLED] = b.enabled
+        it[BARBELL_AUTO] = b.autoApplyConfidence?.toString() ?: "off"
+        it[BARBELL_TTL] = b.ttlSec
+        if (!entity.isNullOrBlank()) it[BARBELL_ENTITY] = entity.trim()
+    }
+
     suspend fun setHeadDevice(address: String?, name: String?) = ds.edit {
         if (address == null) it.remove(HEAD_DEVICE_ADDRESS) else it[HEAD_DEVICE_ADDRESS] = address
         if (name == null) it.remove(HEAD_DEVICE_NAME) else it[HEAD_DEVICE_NAME] = name
@@ -224,6 +261,12 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val GARMIN_DEVICE_ADDRESS = stringPreferencesKey("garmin_device_address")
         val GARMIN_DEVICE_NAME = stringPreferencesKey("garmin_device_name")
         val HEAD_DEVICE_ADDRESS = stringPreferencesKey("head_device_address")
+        val HA_URL = stringPreferencesKey("ha_url")
+        val HA_TOKEN = stringPreferencesKey("ha_token_enc")
+        val BARBELL_ENABLED = booleanPreferencesKey("barbell_enabled")
+        val BARBELL_AUTO = stringPreferencesKey("barbell_auto_apply")
+        val BARBELL_TTL = androidx.datastore.preferences.core.intPreferencesKey("barbell_ttl_sec")
+        val BARBELL_ENTITY = stringPreferencesKey("barbell_entity")
         val HEAD_DEVICE_NAME = stringPreferencesKey("head_device_name")
         val GESTURE_SENSOR = stringPreferencesKey("gesture_sensor")
         val COUNT_SENSOR = stringPreferencesKey("count_sensor")

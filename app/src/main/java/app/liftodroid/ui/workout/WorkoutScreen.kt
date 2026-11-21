@@ -116,6 +116,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
     val tracker = vm.tracker.collectAsStateWithLifecycle()
+    val barbell = vm.barbell.collectAsStateWithLifecycle()
     var sensorsOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     WorkoutContent(
         ui,
@@ -133,6 +134,8 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
         ),
         bottomInset,
         tracker = tracker,
+        barbell = barbell,
+        barbellActions = BarbellActions(vm::barbellUse, vm::barbellKeep, vm::barbellReadNow),
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
     if (sensorsOpen) app.liftodroid.ui.sensor.SensorsScreen(vm.app, onClose = { sensorsOpen = false; vm.trackerRetry() })
@@ -152,6 +155,8 @@ fun WorkoutContent(
     bottomInset: Dp = 0.dp,
     /** The AirPods tracker's live state. Passed as State so only the pill and panel redraw as samples arrive. */
     tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    barbell: androidx.compose.runtime.State<app.liftodroid.data.BarbellUi>? = null,
+    barbellActions: BarbellActions = BarbellActions(),
 ) {
     val active = ui.active ?: return
     val c = Flow.colors
@@ -239,6 +244,8 @@ fun WorkoutContent(
                 onCollapsedChange = { cardFolded = it },
                 tracker = tracker,
                 trackerActions = actions.tracker,
+                barbell = barbell,
+                barbellActions = barbellActions,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
