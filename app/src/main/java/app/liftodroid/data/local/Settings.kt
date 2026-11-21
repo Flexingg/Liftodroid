@@ -38,6 +38,9 @@ data class UserPrefs(
     val customGestures: List<app.liftodroid.sensor.gesture.CustomHeadGesture> = emptyList(),
     val garminDeviceAddress: String? = null,
     val garminDeviceName: String? = null,
+    /** The earbuds chosen as the head sensor (a paired Bluetooth device), or null to find AirPods by name. */
+    val headDeviceAddress: String? = null,
+    val headDeviceName: String? = null,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -82,6 +85,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 customStopGestureId = it[GESTURE_CUSTOM_STOP_ID],
                 repSensitivity = app.liftodroid.sensor.engine.RepSensitivity.fromKey(it[REP_SENSITIVITY]),
                 learnFromSets = it[REP_LEARN] ?: true,
+                gestureSensor = app.liftodroid.sensor.model.GestureSensor.fromKey(it[GESTURE_SENSOR]),
+                countSensor = app.liftodroid.sensor.model.CountSensor.fromKey(it[COUNT_SENSOR]),
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
@@ -90,6 +95,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
             garminDeviceAddress = it[GARMIN_DEVICE_ADDRESS],
             garminDeviceName = it[GARMIN_DEVICE_NAME],
+            headDeviceAddress = it[HEAD_DEVICE_ADDRESS],
+            headDeviceName = it[HEAD_DEVICE_NAME],
         )
     }
 
@@ -130,6 +137,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         if (h.customStopGestureId == null) it.remove(GESTURE_CUSTOM_STOP_ID) else it[GESTURE_CUSTOM_STOP_ID] = h.customStopGestureId
         it[REP_SENSITIVITY] = h.repSensitivity.key
         it[REP_LEARN] = h.learnFromSets
+        it[GESTURE_SENSOR] = h.gestureSensor.key
+        it[COUNT_SENSOR] = h.countSensor.key
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
@@ -170,6 +179,11 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         if (json.isNullOrBlank()) emptyMap()
         else runCatching { LiftoJson.decodeFromString<Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>>(json) }.getOrNull().orEmpty()
 
+    suspend fun setHeadDevice(address: String?, name: String?) = ds.edit {
+        if (address == null) it.remove(HEAD_DEVICE_ADDRESS) else it[HEAD_DEVICE_ADDRESS] = address
+        if (name == null) it.remove(HEAD_DEVICE_NAME) else it[HEAD_DEVICE_NAME] = name
+    }
+
     suspend fun setGarminDevice(address: String?, name: String?) = ds.edit {
         if (address == null) it.remove(GARMIN_DEVICE_ADDRESS) else it[GARMIN_DEVICE_ADDRESS] = address
         if (name == null) it.remove(GARMIN_DEVICE_NAME) else it[GARMIN_DEVICE_NAME] = name
@@ -209,6 +223,10 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val REP_LEARN = booleanPreferencesKey("rep_learn")
         val GARMIN_DEVICE_ADDRESS = stringPreferencesKey("garmin_device_address")
         val GARMIN_DEVICE_NAME = stringPreferencesKey("garmin_device_name")
+        val HEAD_DEVICE_ADDRESS = stringPreferencesKey("head_device_address")
+        val HEAD_DEVICE_NAME = stringPreferencesKey("head_device_name")
+        val GESTURE_SENSOR = stringPreferencesKey("gesture_sensor")
+        val COUNT_SENSOR = stringPreferencesKey("count_sensor")
         val HEADPHONE_AUTO_REPS = booleanPreferencesKey("headphone_auto_reps")
         val HEADPHONE_LIFTING_SINGLE = stringPreferencesKey("headphone_lifting_single")
         val HEADPHONE_LIFTING_DOUBLE = stringPreferencesKey("headphone_lifting_double")

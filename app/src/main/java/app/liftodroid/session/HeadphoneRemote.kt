@@ -93,6 +93,10 @@ data class HeadphonePrefs(
     val repSensitivity: app.liftodroid.sensor.engine.RepSensitivity = app.liftodroid.sensor.engine.RepSensitivity.NORMAL,
     /** Let the rep counter learn from the reps you log. */
     val learnFromSets: Boolean = true,
+    /** Which sensor takes the start/stop gestures: AirPods (default), the watch, or either. */
+    val gestureSensor: app.liftodroid.sensor.model.GestureSensor = app.liftodroid.sensor.model.GestureSensor.HEAD,
+    /** Which sensor counts reps: chosen per lift (default), always the AirPods, or always the watch. */
+    val countSensor: app.liftodroid.sensor.model.CountSensor = app.liftodroid.sensor.model.CountSensor.AUTO,
 )
 
 /** The tracker's settings, from the headphone preferences. */
@@ -111,6 +115,8 @@ fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
     customStopGestureName = customGestures.firstOrNull { it.id == customStopGestureId }?.name,
     repSensitivity = repSensitivity,
     learn = learnFromSets,
+    gestureSensor = gestureSensor,
+    countSensor = countSensor,
 )
 
 /**

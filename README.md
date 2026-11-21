@@ -20,6 +20,7 @@ light as state signal, spring-driven morphing), tuned for harsh lighting and swe
 <p>
   <img src="docs/screens/5-quest-dark.png" width="24%" alt="Calisthenics Quest: Push tree">
   <img src="docs/screens/6-quest-pull-dark.png" width="24%" alt="Calisthenics Quest: Pull tree">
+  <img src="docs/screens/7-sensors-dark.png" width="24%" alt="Sensors: checklist, roles, earbuds and watch">
 </p>
 
 *The Active Set & Rest Flow Card in Ready, Logging, Rest, and PR states, rendered from the real
@@ -150,6 +151,19 @@ On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur
     recording, and the sensitivity is set from how much your own recordings differ. Each confident recognition in a
     workout nudges the template towards how you really do it. A gesture is judged once the movement has finished, and
     must stay quiet on the axes its recording never used, so lifting doesn't set one off.
+  * **Sensors** (Settings → Motion sensors → Sensors, or **Fix** on the set card when a sensor is missing) is one
+    screen for getting sensors working:
+    * A **checklist** with a one-tap fix per line: Bluetooth on, the "Nearby devices" permission (connect *and*
+      scan, which a watch search needs), motion tracking switched on, the earbuds connected, the watch connected.
+    * **AirPods & earbuds**: pick which paired pair is your head sensor (or leave it on Automatic: connected AirPods
+      first), **Test** them (streams a few seconds and says whether motion came through), or **Pair new** in
+      Bluetooth settings.
+    * **Garmin watch**: Reconnect, Disconnect, Forget, or **Find nearby** (a 30-second scan listing watches with
+      their signal strength; Connect saves it).
+    * **Who does what**: take the **start/stop gestures** from the AirPods, the watch or either, and **count reps** on
+      the AirPods, the watch, or Auto (per lift, learned). On the watch a nod is a quick flick of the hand and a
+      shake is a twist of the forearm. A lift you pinned to a sensor on the set card keeps it. So AirPods for
+      gestures and the watch for reps works, and so does the other way round.
   * Speed is estimated from acceleration, so judge reps against each other (the % slower than your best) rather than
     trusting the absolute m/s.
 * **Plates per side**: all plate readouts show one side of the bar (Liftosaur's own counts cover both sides and are

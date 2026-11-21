@@ -41,6 +41,12 @@ class Signal(
         }
     }
 
+    /** [cycles] forearm twists (roll) at [hz], ±[amp] degrees: a wrist "shake". */
+    fun twist(amp: Float, cycles: Float = 1f, hz: Float = 3f) {
+        val n = (cycles * 1000f / hz / stepMs).toInt()
+        for (i in 0..n) add(roll = amp * sin(2f * PI.toFloat() * i / n * cycles))
+    }
+
     /** A slow tilt down and back, like glancing at the phone. */
     fun glance(amp: Float, ms: Long) = nod(amp, ms)
 

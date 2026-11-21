@@ -58,7 +58,7 @@ data class ExerciseRef(val name: String, val equipment: String?, val imageUrl: S
 /** [history] is null while the records are still loading. */
 data class HistorySheetState(val ref: ExerciseRef, val history: ExerciseHistory?)
 
-class WorkoutViewModel(private val app: AppContainer) : ViewModel() {
+class WorkoutViewModel(val app: AppContainer) : ViewModel() {
 
     private val repo = app.workouts
     private val phase = MutableStateFlow<LocalPhase>(LocalPhase.Idle)

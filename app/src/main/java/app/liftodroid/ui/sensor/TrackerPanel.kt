@@ -93,6 +93,8 @@ class TrackerActions(
     val onAllowBluetooth: () -> Unit = {},
     val onCorrect: () -> Unit = {},
     val onToggleSensor: () -> Unit = {},
+    /** Open the Sensors screen: pair, choose or reconnect. */
+    val onFixSensors: () -> Unit = {},
 )
 
 /** How long a stretch of the speed trace the graph shows. */
@@ -262,7 +264,10 @@ private fun PanelAction(ui: TrackerUi, a: TrackerActions) {
             FlowButton("Redo", a.onRestart, style = FlowButtonStyle.Tonal, height = 40.dp)
         }
         TrackerStatus.NEEDS_PERMISSION -> FlowButton("Allow", a.onAllowBluetooth, style = FlowButtonStyle.Tonal, height = 44.dp, color = Flow.colors.warning)
-        TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR -> FlowButton("Retry", a.onRetry, style = FlowButtonStyle.Tonal, height = 44.dp)
+        TrackerStatus.NO_AIRPODS, TrackerStatus.ERROR -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowButton("Retry", a.onRetry, style = FlowButtonStyle.Tonal, height = 40.dp)
+            FlowButton("Fix", a.onFixSensors, style = FlowButtonStyle.Tonal, height = 40.dp, color = Flow.colors.warning)
+        }
         else -> Unit
     }
 }

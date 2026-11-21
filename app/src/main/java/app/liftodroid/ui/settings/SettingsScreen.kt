@@ -23,6 +23,7 @@ import app.liftodroid.session.HeadphonePrefs
 import app.liftodroid.ui.nfc.NfcTagScreen
 import app.liftodroid.ui.sensor.HeadGestureStudioScreen
 import app.liftodroid.ui.sensor.SensorTestScreen
+import app.liftodroid.ui.sensor.SensorsScreen
 import app.liftodroid.ui.sensor.TrainingDataScreen
 import app.liftodroid.ui.sensor.trainingSummary
 import androidx.compose.foundation.layout.Arrangement
@@ -110,7 +111,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         HeadGestureStudioScreen(app = app, onClose = { gestureStudioOpen = false })
     }
     if (sensorTestOpen) {
-        SensorTestScreen(app = app, onClose = { sensorTestOpen = false })
+        SensorsScreen(app = app, onClose = { sensorTestOpen = false })
     }
     if (equipmentOpen) {
         val vm = androidx.lifecycle.viewmodel.compose.viewModel { EquipmentViewModel(app) }
@@ -221,6 +222,11 @@ fun SettingsContent(
             SwitchRow("Count reps with motion sensors", "AirPods on your head and a Garmin watch on your wrist count reps, time each one and take start and stop gestures.", headphone.airpodsMotionTracking) {
                 onHeadphone(headphone.copy(airpodsMotionTracking = it))
             }
+            NavRow(
+                "Sensors",
+                "Gestures: ${headphone.gestureSensor.label} · Reps: ${headphone.countSensor.label}. Connect, choose and test your AirPods and watch.",
+                onOpenSensorTest,
+            )
             SwitchRow("Fill in counted reps", "Put the counted reps into the set when you log it. You can always correct them.", headphone.autoPopulateDetectedReps) {
                 onHeadphone(headphone.copy(autoPopulateDetectedReps = it))
             }
@@ -229,7 +235,6 @@ fun SettingsContent(
                 GestureSettings(headphone, onHeadphone)
             }
             NavRow("Training data", trainingSummary.ifBlank { "What the counter has learned about each lift, and how accurate it has been." }, onOpenTrainingData)
-            NavRow("Sensors & live signal", "Connect your watch, see what each sensor sends, and try the rep counter.", onOpenSensorTest)
             NavRow("Custom gestures", "Record your own head or wrist gestures and choose what they do.", onOpenGestureStudio)
         }
 

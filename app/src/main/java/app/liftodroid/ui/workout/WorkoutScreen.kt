@@ -116,6 +116,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
     val tracker = vm.tracker.collectAsStateWithLifecycle()
+    var sensorsOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     WorkoutContent(
         ui,
         WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet,
@@ -127,12 +128,14 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
                 onAllowBluetooth = vm::trackerAllowBluetooth,
                 onCorrect = { vm.onEvent(SetFlowEvent.OpenLogging) },
                 onToggleSensor = vm::trackerToggleSensor,
+                onFixSensors = { sensorsOpen = true },
             ),
         ),
         bottomInset,
         tracker = tracker,
     )
     sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
+    if (sensorsOpen) app.liftodroid.ui.sensor.SensorsScreen(vm.app, onClose = { sensorsOpen = false; vm.trackerRetry() })
 }
 
 /**
