@@ -66,12 +66,16 @@ class BarbellCamera(
     /** When the last set was logged: plates loaded after it belong to the next set. */
     private var lastLoggedMs = 0L
 
+    private var lastFrameMsForImage: Long? = null
+    private var cachedImageUrl: String? = null
+
     /**
      * The set on the card, or null (no workout, resting, not a barbell lift). Call on every change; it's cheap when
      * nothing changed.
      */
     fun setContext(setId: String?, exercise: String?, planned: Weight?, profile: LoadingProfile?, isBarbell: Boolean) {
         scope.launch {
+            var shouldDisarm = false
             lock.withLock {
                 val next = if (setId != null && exercise != null && isBarbell) {
                     BarbellSetContext(setId, exercise, planned, profile, notBeforeMs = lastLoggedMs)
@@ -81,13 +85,14 @@ class BarbellCamera(
                 ctx = next
                 if (next == null) {
                     job?.cancel(); job = null
-                    if (armedFor != null) runCatching { ha.publish(TOPIC_DISARM, "") }
+                    shouldDisarm = armedFor != null
                     armedFor = null
-                    publishUi()
+                    publishUi(settings.first().first, offline = false)
                 } else if (job?.isActive != true) {
                     job = scope.launch { loop() }
                 }
             }
+            if (shouldDisarm) runCatching { ha.publish(TOPIC_DISARM, "") }
         }
     }
 
@@ -115,23 +120,31 @@ class BarbellCamera(
     fun readNow() = scope.launch { runCatching { ha.publish(TOPIC_DETECT, "") } }
 
     private suspend fun loop() {
+        var failStreak = 0
         while (scope.isActive) {
             val c = lock.withLock { ctx } ?: return
             val (s, entity) = settings.first()
+            var offline = false
             if (s.enabled) {
                 try {
                     if (armedFor != c.setId || now() - lastArmMs > REARM_MS) arm(c)
                     val state = ha.state(entity)
-                    val image = (state?.get("attributes") as? JsonObject)?.let { imagePathFor(entity) }
-                    reading = state?.let { BarbellReading.fromHaState(it, image) }
-                    _ui.value = _ui.value.copy(offline = false)
+                    val parsed = state?.let { BarbellReading.fromHaState(it, cachedImageUrl) }
+                    if (parsed != null && (parsed.frameMs != lastFrameMsForImage || cachedImageUrl == null)) {
+                        cachedImageUrl = imagePathFor(entity)
+                        lastFrameMsForImage = parsed.frameMs
+                    }
+                    reading = parsed?.copy(imagePath = cachedImageUrl)
+                    failStreak = 0
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    _ui.value = _ui.value.copy(offline = true)
+                    offline = true
+                    failStreak = (failStreak + 1).coerceAtMost(4)
                 }
             }
-            lock.withLock { publishUi() }
-            delay(pollMs)
+            lock.withLock { publishUi(s, offline) }
+            val waitMs = if (offline && failStreak >= 2) pollMs * 3 else pollMs
+            delay(waitMs)
         }
     }
 
@@ -163,11 +176,11 @@ class BarbellCamera(
         lastArmMs = now()
     }
 
-    private suspend fun publishUi() {
+    private fun publishUi(s: BarbellSettings, offline: Boolean) {
         val c = ctx
-        val (s, _) = settings.first()
         val d = BarbellPolicy.decide(reading, c, now(), s)
-        _ui.value = _ui.value.copy(decision = d, setId = c?.setId, imageUrl = reading?.imagePath)
+        val next = _ui.value.copy(decision = d, setId = c?.setId, imageUrl = reading?.imagePath, offline = offline)
+        if (next != _ui.value) _ui.value = next
     }
 
     companion object {

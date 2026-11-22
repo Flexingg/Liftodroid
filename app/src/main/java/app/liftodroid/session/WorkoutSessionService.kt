@@ -74,8 +74,8 @@ class WorkoutSessionService : LifecycleService() {
     private fun startTracker() {
         val tracker = container.tracker
         val prefs = container.settings.prefs.map { it.headphone }
-        lifecycleScope.launch { prefs.map { it.toTrackerConfig() }.distinctUntilChanged().collect { tracker.configure(it) } }
-        lifecycleScope.launch {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) { prefs.map { it.toTrackerConfig() }.distinctUntilChanged().collect { tracker.configure(it) } }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             combine(prefs.map { it.airpodsMotionTracking }.distinctUntilChanged(), tracker.permissionVersion, tracker.holdOff) { on, _, hold -> on && !hold }
                 .distinctUntilChanged()
                 .collectLatest { run -> if (run) tracker.run() }

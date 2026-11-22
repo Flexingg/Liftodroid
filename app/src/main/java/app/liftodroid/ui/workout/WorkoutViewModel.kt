@@ -107,7 +107,7 @@ class WorkoutViewModel(val app: AppContainer) : ViewModel() {
             SetFlow.resolve(it.workout, it.pendingRewriteSetIds, it.restEndsAtMs, it.restTotalSec, ph, f, env.lastWasPr, env.now, unit, profileFor)
         }
         WorkoutUi(active, flow, active?.let { SetFlow.targets(it.workout, it.pendingRewriteSetIds, unit, profileFor) }.orEmpty(), profiles, env.sync, unit, extras, restPrefs.value)
-    }
+    }.flowOn(Dispatchers.Default)
 
     /** Recomputed only when the exercises, the history or the unit change, not on every tick. */
     private val prProgress = combine(

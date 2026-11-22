@@ -130,4 +130,44 @@ class BarbellCameraTest {
         assertEquals(BarbellDecision.Off, cam.ui.value.decision)
         assertTrue(published.isEmpty())
     }
+
+    @Test fun `image entity is only fetched when the frame timestamp changes`() = runTest {
+        var imageFetches = 0
+        val engine = MockEngine(
+            io.ktor.client.engine.mock.MockEngineConfig().apply {
+                dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+                addHandler { req ->
+                    when (req.url.encodedPath) {
+                        "/api/services/mqtt/publish" -> respond("[]", HttpStatusCode.OK)
+                        "/api/states/sensor.barbell_camera_weight" ->
+                            respond(state, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                        "/api/states/image.barbell_camera_last_reading" -> {
+                            imageFetches++
+                            respond(
+                                """{"attributes":{"entity_picture":"/api/image_proxy/image.barbell_camera_last_reading?token=abc"}}""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                        else -> respond("{}", HttpStatusCode.NotFound)
+                    }
+                }
+            },
+        )
+        val ha = HomeAssistantClient(engine, { "http://ha.local:8123/" }, { "secret-token" })
+        val cam = BarbellCamera(
+            ha,
+            MutableStateFlow(BarbellSettings(enabled = true) to "sensor.barbell_camera_weight"),
+            backgroundScope,
+            now = { frameMs + 5_000 },
+        )
+        cam.setContext("set-7", "Squat", Weight(225.0, WeightUnit.LB), gym, isBarbell = true)
+        runCurrent()
+        assertEquals(1, imageFetches)
+        assertEquals("http://ha.local:8123/api/image_proxy/image.barbell_camera_last_reading?token=abc", cam.ui.value.imageUrl)
+
+        advanceTimeBy(6_500)
+        runCurrent()
+        assertEquals("unchanged frame_timestamp should reuse cached image URL", 1, imageFetches)
+    }
 }

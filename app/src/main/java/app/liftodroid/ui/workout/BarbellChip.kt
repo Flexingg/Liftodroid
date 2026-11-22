@@ -140,8 +140,12 @@ private fun FrameDialog(r: BarbellReading, imageUrl: String?, onDismiss: () -> U
         text = {
             Column {
                 if (imageUrl != null) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val req = remember(imageUrl) {
+                        coil.request.ImageRequest.Builder(ctx).data(imageUrl).size(960, 540).build()
+                    }
                     AsyncImage(
-                        model = imageUrl, contentDescription = "The camera's view of the bar, with what it found marked",
+                        model = req, contentDescription = "The camera's view of the bar, with what it found marked",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(FlowRadius.card).background(c.divider),
                     )

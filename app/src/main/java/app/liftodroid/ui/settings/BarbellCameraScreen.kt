@@ -91,16 +91,31 @@ fun BarbellCameraScreen(app: AppContainer, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val p = prefs ?: return
 
-    // While this screen is open: the camera's latest reading, every two seconds.
+    // While this screen is open: the camera's latest reading, every two seconds (off the Main thread).
     LaunchedEffect(p.homeAssistantUrl, p.hasHomeAssistantToken, p.barbellEntity) {
+        var lastImgFrameMs: Long? = null
         while (true) {
-            now = System.currentTimeMillis()
             if (p.hasHomeAssistantToken && !p.homeAssistantUrl.isNullOrBlank()) {
-                runCatching {
-                    reading = app.homeAssistant.state(p.barbellEntity)?.let { BarbellReading.fromHaState(it) }
-                    val img = "image." + p.barbellEntity.substringAfter('.').removeSuffix("_weight") + "_last_reading"
-                    image = ((app.homeAssistant.state(img)?.get("attributes") as? JsonObject)?.get("entity_picture") as? JsonPrimitive)
-                        ?.contentOrNull?.let { app.homeAssistant.absolute(it) }
+                val polled = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val r = app.homeAssistant.state(p.barbellEntity)?.let { BarbellReading.fromHaState(it) }
+                        val imgUrl = if (r != null && (r.frameMs != lastImgFrameMs || image == null)) {
+                            val img = "image." + p.barbellEntity.substringAfter('.').removeSuffix("_weight") + "_last_reading"
+                            ((app.homeAssistant.state(img)?.get("attributes") as? JsonObject)?.get("entity_picture") as? JsonPrimitive)
+                                ?.contentOrNull?.let { app.homeAssistant.absolute(it) }
+                        } else {
+                            image
+                        }
+                        r to imgUrl
+                    }.getOrNull()
+                }
+                if (polled != null) {
+                    reading = polled.first
+                    if (polled.second != null) {
+                        image = polled.second
+                        lastImgFrameMs = polled.first?.frameMs
+                    }
+                    now = System.currentTimeMillis()
                 }
             }
             delay(2000)
@@ -118,25 +133,27 @@ fun BarbellCameraScreen(app: AppContainer, onClose: () -> Unit) {
                 scope.launch {
                     app.settings.setHomeAssistant(url, token)
                     test = "Testing…" to false
-                    test = try {
-                        if (app.homeAssistant.ping()) {
-                            val st = app.homeAssistant.state(p.barbellEntity)
-                            when {
-                                st == null -> "Connected, but ${p.barbellEntity} doesn't exist yet. Install and start the LiftoDroid Barbell Camera app in Home Assistant." to false
-                                BarbellReading.fromHaState(st) == null && (st["state"] as? JsonPrimitive)?.contentOrNull != "unknown" ->
-                                    "Connected, but ${p.barbellEntity} isn't the barbell camera's sensor." to false
-                                else -> "Connected. The barbell camera is there." to true
-                            }
-                        } else "Home Assistant refused the token." to false
-                    } catch (e: HomeAssistantClient.NotConfigured) {
-                        "Enter the address and a token." to false
-                    } catch (e: Exception) {
-                        "Can't reach Home Assistant at that address (${e.message ?: e.javaClass.simpleName})." to false
+                    test = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            if (app.homeAssistant.ping()) {
+                                val st = app.homeAssistant.state(p.barbellEntity)
+                                when {
+                                    st == null -> "Connected, but ${p.barbellEntity} doesn't exist yet. Install and start the LiftoDroid Barbell Camera app in Home Assistant." to false
+                                    BarbellReading.fromHaState(st) == null && (st["state"] as? JsonPrimitive)?.contentOrNull != "unknown" ->
+                                        "Connected, but ${p.barbellEntity} isn't the barbell camera's sensor." to false
+                                    else -> "Connected. The barbell camera is there." to true
+                                }
+                            } else "Home Assistant refused the token." to false
+                        } catch (e: HomeAssistantClient.NotConfigured) {
+                            "Enter the address and a token." to false
+                        } catch (e: Exception) {
+                            "Can't reach Home Assistant at that address (${e.message ?: e.javaClass.simpleName})." to false
+                        }
                     }
                 }
             },
             setSettings = { s, entity -> scope.launch { app.settings.setBarbell(s, entity) } },
-            readNow = { scope.launch { runCatching { app.homeAssistant.publish(BarbellCamera.TOPIC_DETECT, "") } } },
+            readNow = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.homeAssistant.publish(BarbellCamera.TOPIC_DETECT, "") } } },
         ),
     )
 }
@@ -216,9 +233,13 @@ fun BarbellCameraContent(ui: BarbellScreenUi, a: BarbellScreenActions) {
                 r.frameMs?.let { Text("Seen ${((ui.nowMs - it) / 1000).coerceAtLeast(0)} s ago · ${r.status}", style = Flow.type.caption, color = c.textSecondary) }
                 r.reasons.forEach { Text("• $it", style = Flow.type.caption, color = c.textSecondary) }
             }
-            ui.imageUrl?.let {
+            ui.imageUrl?.let { imgUrl ->
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val req = remember(imgUrl) {
+                    coil.request.ImageRequest.Builder(ctx).data(imgUrl).size(960, 540).build()
+                }
                 AsyncImage(
-                    model = it, contentDescription = "The camera's last reading, with the sleeve and plates it found marked",
+                    model = req, contentDescription = "The camera's last reading, with the sleeve and plates it found marked",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(FlowRadius.card).background(c.divider),
                 )
