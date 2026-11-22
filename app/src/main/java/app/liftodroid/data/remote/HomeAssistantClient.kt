@@ -48,16 +48,19 @@ class HomeAssistantClient(
     /** `GET /api/`: true when the URL and token work. */
     suspend fun ping(): Boolean {
         val (url, t) = target()
-        return http.get("$url/api/") { bearerAuth(t) }.status.isSuccess()
+        val r = http.get("$url/api/") { bearerAuth(t) }
+        runCatching { r.bodyAsText() }
+        return r.status.isSuccess()
     }
 
     /** An entity's state object, or null if it doesn't exist. */
     suspend fun state(entityId: String): JsonObject? {
         val (url, t) = target()
         val r = http.get("$url/api/states/$entityId") { bearerAuth(t) }
+        val text = r.bodyAsText()
         if (r.status.value == 404) return null
         if (!r.status.isSuccess()) throw Failed(r.status.value, "Home Assistant said ${r.status.value}")
-        return json.parseToJsonElement(r.bodyAsText()).jsonObject
+        return json.parseToJsonElement(text).jsonObject
     }
 
     suspend fun publish(topic: String, payload: String, retain: Boolean = false) {
@@ -72,6 +75,7 @@ class HomeAssistantClient(
             contentType(ContentType.Application.Json)
             setBody(body.toString())
         }
+        runCatching { r.bodyAsText() }
         if (!r.status.isSuccess()) throw Failed(r.status.value, "Home Assistant said ${r.status.value}")
     }
 

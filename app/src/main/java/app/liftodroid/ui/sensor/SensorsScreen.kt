@@ -168,10 +168,18 @@ fun SensorsScreen(app: AppContainer, onClose: () -> Unit) {
 
     val p = prefs ?: return
     val h = p.headphone
-    @Suppress("UNUSED_EXPRESSION") tick // re-read the system state below on every tick
-    val btOn = bluetoothOn(context)
-    val permitted = hasBluetoothPermission(context)
-    val paired = if (permitted) app.motion.pairedDevices().map { it.second } else emptyList()
+    val btOn = remember(tick) { bluetoothOn(context) }
+    val permitted = remember(tick) { hasBluetoothPermission(context) }
+    var paired by remember { mutableStateOf<List<PairedDevice>>(emptyList()) }
+    LaunchedEffect(permitted, tick) {
+        paired = if (permitted) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.motion.pairedDevices().map { it.second }
+            }
+        } else {
+            emptyList()
+        }
+    }
     val head = HeadDevices.pick(paired, p.headDeviceAddress)
     val watchLink = when {
         watchState is GarminConnectionState.Connected -> WatchLink.CONNECTED

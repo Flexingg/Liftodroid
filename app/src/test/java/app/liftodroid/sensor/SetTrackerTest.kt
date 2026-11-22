@@ -554,4 +554,26 @@ class SetTrackerTest {
         assertTrue("every rep has a speed: $m", m.all { it.hasSpeed })
         assertTrue("the grinder reads as much slower: $m", m.last().lossPct > 40f)
     }
+
+    @Test fun `high-rate sample ingestion does not query availableSensors on every sample`() {
+        var availCalls = 0
+        var nowMs = 10_000L
+        val countingSource = object : MotionSource {
+            override fun stream() = flow<HeadMotionSample> { }
+            override fun isLocationAllowed(exercise: String) = true
+            override fun hasPermission() = true
+            override fun availableSensors(): List<SensorSourceType> {
+                availCalls++
+                return listOf(SensorSourceType.AIRPODS)
+            }
+        }
+        val tr = SetTracker(countingSource, clock = { nowMs })
+        tr.configure(TrackerConfig(enabled = true))
+        tr.setContext("s1", "Squat", armed = true)
+        repeat(100) { i ->
+            nowMs = 10_000L + i * 20L // 2 seconds total at 50 Hz
+            tr.ingest(HeadMotionSample(timestampMs = nowMs, pitchDeg = 0f, yawDeg = 0f, verticalAccel = 0f))
+        }
+        assertTrue("Expected availableSensors() to be throttled, got $availCalls calls", availCalls <= 3)
+    }
 }

@@ -57,7 +57,16 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
 
     private val ds get() = context.dataStore
 
+    @Volatile private var cachedApiKey: String? = null
+    @Volatile private var apiKeyLoaded: Boolean = false
+    @Volatile private var cachedHaToken: String? = null
+    @Volatile private var haTokenLoaded: Boolean = false
+
     val prefs: Flow<UserPrefs> = ds.data.map {
+        val customGestures = runCatching {
+            val raw = it[CUSTOM_GESTURES_JSON]
+            if (raw.isNullOrBlank()) emptyList() else LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(raw)
+        }.getOrNull().orEmpty()
         UserPrefs(
             hasApiKey = it[API_KEY] != null,
             reduceTransparency = it[REDUCE_TRANSPARENCY] ?: false,
@@ -88,7 +97,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 gestureStrength = app.liftodroid.sensor.engine.GestureStrength.fromKey(it[GESTURE_STRENGTH]),
                 gestureSensitivity = app.liftodroid.sensor.engine.GestureSensitivity.fromKey(it[GESTURE_SENSITIVITY]),
                 logSetOnStopGestureWhenStopped = it[GESTURE_LOG_ON_STOP] ?: true,
-                customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
+                customGestures = customGestures,
                 customStartGestureId = it[GESTURE_CUSTOM_START_ID],
                 customStopGestureId = it[GESTURE_CUSTOM_STOP_ID],
                 repSensitivity = app.liftodroid.sensor.engine.RepSensitivity.fromKey(it[REP_SENSITIVITY]),
@@ -100,7 +109,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
             airpodsLocation = it[AIRPODS_LOCATION] ?: "ears",
             phoneLocation = it[PHONE_LOCATION] ?: "wrist",
-            customGestures = runCatching { LiftoJson.decodeFromString<List<app.liftodroid.sensor.gesture.CustomHeadGesture>>(it[CUSTOM_GESTURES_JSON] ?: "") }.getOrNull().orEmpty(),
+            customGestures = customGestures,
             garminDeviceAddress = it[GARMIN_DEVICE_ADDRESS],
             garminDeviceName = it[GARMIN_DEVICE_NAME],
             headDeviceAddress = it[HEAD_DEVICE_ADDRESS],
@@ -116,10 +125,21 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         )
     }
 
-    suspend fun apiKey(): String? = ds.data.first()[API_KEY]?.let(KeyCipher::decrypt)
+    suspend fun apiKey(): String? {
+        if (apiKeyLoaded) return cachedApiKey
+        val dec = ds.data.first()[API_KEY]?.let(KeyCipher::decrypt)
+        cachedApiKey = dec
+        apiKeyLoaded = true
+        return dec
+    }
 
-    suspend fun setApiKey(key: String?) = ds.edit {
-        if (key.isNullOrBlank()) it.remove(API_KEY) else it[API_KEY] = KeyCipher.encrypt(key.trim())
+    suspend fun setApiKey(key: String?) {
+        val trimmed = key?.trim()?.takeIf { it.isNotBlank() }
+        ds.edit {
+            if (trimmed == null) it.remove(API_KEY) else it[API_KEY] = KeyCipher.encrypt(trimmed)
+        }
+        cachedApiKey = trimmed
+        apiKeyLoaded = true
     }
 
     suspend fun setReduceTransparency(on: Boolean) = ds.edit { it[REDUCE_TRANSPARENCY] = on }
@@ -195,17 +215,30 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         if (json.isNullOrBlank()) emptyMap()
         else runCatching { LiftoJson.decodeFromString<Map<String, app.liftodroid.sensor.engine.ExerciseMotionModel>>(json) }.getOrNull().orEmpty()
 
-    /** Home Assistant's long-lived access token, decrypted. Never logged, never in prefs flows. */
-    suspend fun homeAssistantToken(): String? = ds.data.first()[HA_TOKEN]?.let(KeyCipher::decrypt)
+    /** Home Assistant's long-lived access token, decrypted & cached in memory. Never logged, never in prefs flows. */
+    suspend fun homeAssistantToken(): String? {
+        if (haTokenLoaded) return cachedHaToken
+        val dec = ds.data.first()[HA_TOKEN]?.let(KeyCipher::decrypt)
+        cachedHaToken = dec
+        haTokenLoaded = true
+        return dec
+    }
 
     /** [token] null keeps the saved one; blank removes it. */
-    suspend fun setHomeAssistant(url: String?, token: String?) = ds.edit {
-        val u = url?.trim()?.trimEnd('/')
-        if (u.isNullOrBlank()) it.remove(HA_URL) else it[HA_URL] = u
-        when {
-            token == null -> Unit
-            token.isBlank() -> it.remove(HA_TOKEN)
-            else -> it[HA_TOKEN] = KeyCipher.encrypt(token.trim())
+    suspend fun setHomeAssistant(url: String?, token: String?) {
+        val trimmedToken = token?.trim()
+        ds.edit {
+            val u = url?.trim()?.trimEnd('/')
+            if (u.isNullOrBlank()) it.remove(HA_URL) else it[HA_URL] = u
+            when {
+                trimmedToken == null -> Unit
+                trimmedToken.isBlank() -> it.remove(HA_TOKEN)
+                else -> it[HA_TOKEN] = KeyCipher.encrypt(trimmedToken)
+            }
+        }
+        if (trimmedToken != null) {
+            cachedHaToken = trimmedToken.takeIf { it.isNotBlank() }
+            haTokenLoaded = true
         }
     }
 
@@ -290,26 +323,32 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
 private object KeyCipher {
     private const val ALIAS = "liftodroid_api_key"
     private const val TRANSFORM = "AES/GCM/NoPadding"
+    @Volatile private var cachedKey: SecretKey? = null
 
     private fun key(): SecretKey {
+        cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .build(),
-            )
-        }.generateKey()
+        val k = (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build(),
+                )
+            }.generateKey()
+        cachedKey = k
+        return k
     }
 
+    @Synchronized
     fun encrypt(plain: String): String {
         val c = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
         val out = c.iv + c.doFinal(plain.toByteArray())
         return Base64.encodeToString(out, Base64.NO_WRAP)
     }
 
+    @Synchronized
     fun decrypt(enc: String): String? = runCatching {
         val bytes = Base64.decode(enc, Base64.NO_WRAP)
         val c = Cipher.getInstance(TRANSFORM)

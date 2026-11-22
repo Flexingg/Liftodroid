@@ -241,12 +241,28 @@ class MotionSensorManager(
         }
     }
 
+    @Volatile private var cachedAvailSensors: List<SensorSourceType> = emptyList()
+    @Volatile private var cachedAvailAtMs: Long = 0L
+    @Volatile private var cachedAvailGarminConnected: Boolean = false
+    @Volatile private var cachedAvailPreferredAddr: String? = null
+
     /**
      * Returns all sensor sources that are currently paired/connected and ready to stream.
+     * Cached briefly so hot-path callers never flood the Bluetooth system service with Binder IPCs.
      */
     fun availableSensors(): List<SensorSourceType> {
+        val now = System.currentTimeMillis()
+        val garminUp = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+        val pref = preferredHeadAddress.value
+        if (cachedAvailSensors.isNotEmpty() &&
+            now - cachedAvailAtMs < 3_000L &&
+            garminUp == cachedAvailGarminConnected &&
+            pref == cachedAvailPreferredAddr
+        ) {
+            return cachedAvailSensors
+        }
         val list = mutableListOf<SensorSourceType>()
-        if (garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
+        if (garminUp) {
             list.add(SensorSourceType.BLUETOOTH_LE)
         }
         if (findConnectedAirPods() != null) {
@@ -255,6 +271,10 @@ class MotionSensorManager(
         if (list.isEmpty()) {
             list.add(SensorSourceType.AIRPODS)
         }
+        cachedAvailSensors = list
+        cachedAvailAtMs = now
+        cachedAvailGarminConnected = garminUp
+        cachedAvailPreferredAddr = pref
         return list
     }
 
@@ -353,8 +373,12 @@ class MotionSensorManager(
     }.getOrDefault(emptyList())
 
     /** BluetoothDevice.isConnected() is hidden API, but present on every Android version this app runs on. */
+    private val isConnectedMethod by lazy {
+        runCatching { BluetoothDevice::class.java.getMethod("isConnected") }.getOrNull()
+    }
+
     private fun isConnected(d: BluetoothDevice): Boolean =
-        runCatching { d.javaClass.getMethod("isConnected").invoke(d) as Boolean }.getOrDefault(false)
+        runCatching { (isConnectedMethod?.invoke(d) as? Boolean) ?: false }.getOrDefault(false)
 
     /** The earbuds the head sensor will stream from: see [HeadDevices.pick]. */
     fun headDevice(): Pair<BluetoothDevice, PairedDevice>? {

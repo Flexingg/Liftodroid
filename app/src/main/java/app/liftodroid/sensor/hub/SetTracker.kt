@@ -811,6 +811,20 @@ class SetTracker(
         else -> TrackerStatus.STANDBY
     }
 
+    private var cachedAvail: List<SensorSourceType> = emptyList()
+    private var cachedAvailAtMs: Long = Long.MIN_VALUE
+    private var cachedAvailLink: Link? = null
+
+    private fun currentAvailableSensors(): List<SensorSourceType> {
+        val now = clock()
+        if (cachedAvailAtMs == Long.MIN_VALUE || cachedAvailLink != link || now - cachedAvailAtMs >= 3_000L) {
+            cachedAvail = source.availableSensors()
+            cachedAvailAtMs = now
+            cachedAvailLink = link
+        }
+        return cachedAvail
+    }
+
     private fun publish() {
         val st = status()
         val active = channel ?: pickChannel()
@@ -839,7 +853,7 @@ class SetTracker(
             countingSinceMs = countingSince,
             heartRate = currentHr,
             activeSensor = dom,
-            availableSensors = source.availableSensors(),
+            availableSensors = currentAvailableSensors(),
             dominantSensor = dom,
             airpodsActive = isLive(head),
             garminActive = isLive(wrist),

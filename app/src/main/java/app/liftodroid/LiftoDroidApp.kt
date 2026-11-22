@@ -37,7 +37,7 @@ class AppContainer(context: Context) {
     val barbell = app.liftodroid.data.BarbellCamera(
         homeAssistant,
         kotlinx.coroutines.flow.flow { settings.prefs.collect { emit(it.barbell.copy(enabled = it.barbell.enabled && it.hasHomeAssistantToken) to it.barbellEntity) } },
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
     )
 
     /** Writes the quest's changed days to Liftosaur, in the unit the rest of your history uses. */
