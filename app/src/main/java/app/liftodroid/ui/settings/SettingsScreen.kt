@@ -105,10 +105,13 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         onOpenTrainingData = { trainingDataOpen = true },
         trainingSummary = trainingSummary(motionModels.values),
         onOpenBarbell = { barbellOpen = true },
+        barbellConfigured = prefs?.let { !it.homeAssistantUrl.isNullOrBlank() && it.hasHomeAssistantToken } == true,
+        barbellEnabled = prefs?.barbell?.enabled == true,
+        onBarbellEnabled = { on -> prefs?.let { p -> scope.launch { app.settings.setBarbell(p.barbell.copy(enabled = on)) } } },
         barbellSummary = prefs?.let { p ->
             when {
                 p.homeAssistantUrl.isNullOrBlank() || !p.hasHomeAssistantToken -> "Read the plates with a Home Assistant camera. Not set up."
-                !p.barbell.enabled -> "Connected to Home Assistant, switched off."
+                !p.barbell.enabled -> "Configured · Off"
                 else -> "On · " + (p.barbell.autoApplyConfidence?.let { "applies at ${(it * 100).toInt()}% sure" } ?: "always asks")
             }
         }.orEmpty(),
@@ -177,6 +180,9 @@ fun SettingsContent(
     trainingSummary: String = "",
     onOpenBarbell: () -> Unit = {},
     barbellSummary: String = "",
+    barbellConfigured: Boolean = false,
+    barbellEnabled: Boolean = false,
+    onBarbellEnabled: (Boolean) -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -207,35 +213,41 @@ fun SettingsContent(
             )
         }
 
-        Section("Gym")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Section("Features")
+
+        // Barbell camera: 1-tap switch when configured, tap row to open setup & live check
+        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
             Row(
-                Modifier.fillMaxWidth().flowPressable(onClick = onOpenEquipment).padding(FlowSpace.s16),
+                Modifier.fillMaxWidth().flowPressable(onClick = onOpenBarbell).padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s12),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Plates & equipment", style = Flow.type.bodyLg, color = c.textPrimary)
-                    Text("Bar, plates and racks at your current gym, in the units they're stamped in.", style = Flow.type.caption, color = c.textSecondary)
+                Column(Modifier.weight(1f).padding(end = FlowSpace.s12)) {
+                    Text("Barbell camera", style = Flow.type.bodyLg, color = c.textPrimary)
+                    Text(barbellSummary.ifBlank { "Read the plates with a Home Assistant camera." }, style = Flow.type.caption, color = c.textSecondary)
                 }
-                Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
-            }
-            Row(
-                Modifier.fillMaxWidth().flowPressable(onClick = onOpenNfc).padding(FlowSpace.s16),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("NFC Gym Tags", style = Flow.type.bodyLg, color = c.textPrimary)
-                    Text("Write tags to log sets, adjust rest, or switch profiles with a tap.", style = Flow.type.caption, color = c.textSecondary)
+                if (barbellConfigured) {
+                    Switch(
+                        checked = barbellEnabled,
+                        onCheckedChange = onBarbellEnabled,
+                        colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                    )
+                    Spacer(Modifier.padding(horizontal = 4.dp))
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = c.textTertiary)
             }
         }
 
-        Section("Motion sensors & rep counting")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            SwitchRow("Count reps with motion sensors", "AirPods on your head and a Garmin watch on your wrist count reps, time each one and take start and stop gestures.", headphone.airpodsMotionTracking) {
-                onHeadphone(headphone.copy(airpodsMotionTracking = it))
-            }
+        // Motion sensors & rep counting: 1-tap master switch + foldable details
+        val motionDesc = when {
+            !headphone.airpodsMotionTracking -> "Off · tap to enable AirPods or Garmin rep & gesture tracking"
+            !headphone.gesturesEnabled -> "On · Gestures off · Reps: ${headphone.repSensitivity.label}"
+            else -> "On · Gestures: ${headphone.startGesture.label}/${headphone.stopGesture.label} · Reps: ${headphone.repSensitivity.label}"
+        }
+        FoldableCard(
+            title = "Motion sensors & rep counting",
+            summary = motionDesc,
+            trailingSwitch = headphone.airpodsMotionTracking to { onHeadphone(headphone.copy(airpodsMotionTracking = it)) },
+        ) {
             NavRow(
                 "Sensors",
                 "Gestures: ${headphone.gestureSensor.label} · Reps: ${headphone.countSensor.label}. Connect, choose and test your AirPods and watch.",
@@ -245,23 +257,30 @@ fun SettingsContent(
                 onHeadphone(headphone.copy(autoPopulateDetectedReps = it))
             }
             if (headphone.airpodsMotionTracking) {
-                RepCountingSettings(headphone, onHeadphone)
-                GestureSettings(headphone, onHeadphone)
+                FoldableSubGroup(
+                    title = "Rep counting",
+                    summary = "${headphone.repSensitivity.label} · ${if (headphone.learnFromSets) "Learning on" else "Learning off"}",
+                ) {
+                    RepCountingSettings(headphone, onHeadphone)
+                }
+                FoldableSubGroup(
+                    title = "Head & wrist gestures",
+                    summary = if (headphone.gesturesEnabled) "${headphone.startGesture.label} to start · ${headphone.stopGesture.label} to stop" else "Off (tap Start/Stop on card)",
+                    trailingSwitch = headphone.gesturesEnabled to { onHeadphone(headphone.copy(gesturesEnabled = it)) },
+                ) {
+                    GestureSettings(headphone, onHeadphone)
+                }
             }
             NavRow("Training data", trainingSummary.ifBlank { "What the counter has learned about each lift, and how accurate it has been." }, onOpenTrainingData)
             NavRow("Custom gestures", "Record your own head or wrist gestures and choose what they do.", onOpenGestureStudio)
         }
 
-        Section("Home Assistant")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
-            NavRow("Barbell camera", barbellSummary.ifBlank { "Read the plates with a Home Assistant camera." }, onOpenBarbell)
-        }
-
-        Section("Headphone & AirPods Remote")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
-            SwitchRow("Headphone buttons", "Single click to log set / skip rest; double/triple clicks to adjust rest or undo.", headphone.enabled) {
-                onHeadphone(headphone.copy(enabled = it))
-            }
+        // Headphone buttons & remote: 1-tap master switch + foldable details
+        FoldableCard(
+            title = "Headphone buttons & remote",
+            summary = if (headphone.enabled) "On · Stem & ear detection" else "Off",
+            trailingSwitch = headphone.enabled to { onHeadphone(headphone.copy(enabled = it)) },
+        ) {
             SwitchRow("AirPods stem & LibrePods", "Interprets left vs right squeeze and ear detection via LibrePods.", headphone.librepodsSupport) {
                 onHeadphone(headphone.copy(librepodsSupport = it))
             }
@@ -270,18 +289,23 @@ fun SettingsContent(
             }
         }
 
-        Section("Integrations")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
-            SwitchRow(
-                "Health Connect",
-                "Export strength training sessions, estimated calories burned, and duration.",
-                syncHealthConnect,
-                onSyncHealthConnect,
-            )
+        Section("Workout & gym")
+
+        // Gym: foldable card for Plates & equipment + NFC Gym Tags
+        FoldableCard(
+            title = "Gym & NFC tags",
+            summary = "Plates, bars, racks, and NFC tags",
+        ) {
+            NavRow("Plates & equipment", "Bar, plates and racks at your current gym, in the units they're stamped in.", onOpenEquipment)
+            NavRow("NFC Gym Tags", "Write tags to log sets, adjust rest, or switch profiles with a tap.", onOpenNfc)
         }
 
-        Section("Rest timer")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+        // Rest timer: foldable card
+        val restDesc = "${if (rest.source == RestSource.PROGRAM) "Program's rest" else "Always mine"} · %d:%02d · ${rest.alert.name.lowercase().replaceFirstChar { it.uppercase() }}".format(rest.defaultSec / 60, rest.defaultSec % 60)
+        FoldableCard(
+            title = "Rest timer",
+            summary = restDesc,
+        ) {
             Column(Modifier.padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
                 Segmented(listOf(RestSource.PROGRAM to "Program's rest", RestSource.CUSTOM to "Always mine"), rest.source) { onRest(rest.copy(source = it)) }
                 Text(
@@ -301,27 +325,43 @@ fun SettingsContent(
             }
         }
 
-        Section("Display")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+        // Display & integrations: foldable card
+        val displayParts = listOfNotNull(
+            if (showImages) "Images on" else "Images off",
+            if (reduceTransparency) "Solid glass" else null,
+            if (syncHealthConnect) "Health Connect on" else "Health Connect off",
+        )
+        FoldableCard(
+            title = "Display & integrations",
+            summary = displayParts.joinToString(" · "),
+        ) {
             SwitchRow("Exercise images", "Show a picture next to each exercise in your workout and its history.", showImages, onShowImages)
             SwitchRow("Reduce transparency", "Solid backgrounds instead of frosted glass. Try this if the app feels slow or hard to read.", reduceTransparency, onReduceTransparency)
-        }
-
-        Section("Liftosaur account")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-            Text("Connected with your API key", style = Flow.type.bodyLg, color = c.textPrimary)
-            Text(
-                "Sets you've logged but not yet synced stay on this phone and upload after you reconnect.",
-                style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp),
+            SwitchRow(
+                "Health Connect",
+                "Export strength training sessions, estimated calories burned, and duration.",
+                syncHealthConnect,
+                onSyncHealthConnect,
             )
-            Spacer(Modifier.height(FlowSpace.s12))
-            FlowButton("Disconnect", { confirmDisconnect = true }, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp, color = c.danger)
         }
 
-        Section("About")
-        Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16)) {
-            Text("LiftoDroid ${BuildConfig.VERSION_NAME}", style = Flow.type.bodyLg, color = c.textPrimary)
-            Text("A gym-floor companion for Liftosaur. Programs are built in Liftosaur; progression runs on its servers.", style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+        // Account & about: foldable card
+        FoldableCard(
+            title = "Account & about",
+            summary = "LiftoDroid ${BuildConfig.VERSION_NAME} · Connected to Liftosaur",
+        ) {
+            Column(Modifier.fillMaxWidth().padding(FlowSpace.s16)) {
+                Text("Connected with your API key", style = Flow.type.bodyLg, color = c.textPrimary)
+                Text(
+                    "Sets you've logged but not yet synced stay on this phone and upload after you reconnect.",
+                    style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(FlowSpace.s12))
+                FlowButton("Disconnect", { confirmDisconnect = true }, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, height = FlowTargets.min + 8.dp, color = c.danger)
+                Spacer(Modifier.height(FlowSpace.s12))
+                Text("LiftoDroid ${BuildConfig.VERSION_NAME}", style = Flow.type.bodyLg, color = c.textPrimary)
+                Text("A gym-floor companion for Liftosaur. Programs are built in Liftosaur; progression runs on its servers.", style = Flow.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+            }
         }
     }
 
@@ -334,6 +374,96 @@ fun SettingsContent(
             dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Cancel") } },
             containerColor = c.glassThick, shape = FlowRadius.dialog,
         )
+    }
+}
+
+@Composable
+private fun FoldableCard(
+    title: String,
+    summary: String,
+    defaultExpanded: Boolean = false,
+    trailingSwitch: Pair<Boolean, (Boolean) -> Unit>? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val c = Flow.colors
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(defaultExpanded) }
+    Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .flowPressable(onClick = { expanded = !expanded })
+                .padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s12),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = FlowSpace.s12)) {
+                Text(title, style = Flow.type.bodyLg, color = c.textPrimary)
+                Text(summary, style = Flow.type.caption, color = c.textSecondary)
+            }
+            if (trailingSwitch != null) {
+                Switch(
+                    checked = trailingSwitch.first,
+                    onCheckedChange = trailingSwitch.second,
+                    colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                )
+                Spacer(Modifier.padding(horizontal = 4.dp))
+            }
+            Icon(
+                if (expanded) androidx.compose.material.icons.Icons.Rounded.ExpandLess else androidx.compose.material.icons.Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = c.textTertiary,
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable
+private fun FoldableSubGroup(
+    title: String,
+    summary: String,
+    defaultExpanded: Boolean = false,
+    trailingSwitch: Pair<Boolean, (Boolean) -> Unit>? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val c = Flow.colors
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(defaultExpanded) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FlowSpace.s8, vertical = 4.dp)
+            .clip(FlowRadius.card)
+            .background(c.surfaceRaised.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .flowPressable(onClick = { expanded = !expanded })
+                .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = FlowSpace.s8)) {
+                Text(title, style = Flow.type.bodyLg, color = c.textPrimary)
+                Text(summary, style = Flow.type.caption, color = c.textSecondary)
+            }
+            if (trailingSwitch != null) {
+                Switch(
+                    checked = trailingSwitch.first,
+                    onCheckedChange = trailingSwitch.second,
+                    colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                )
+                Spacer(Modifier.padding(horizontal = 4.dp))
+            }
+            Icon(
+                if (expanded) androidx.compose.material.icons.Icons.Rounded.ExpandLess else androidx.compose.material.icons.Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = c.textTertiary,
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
     }
 }
 

@@ -83,6 +83,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 enabled = it[HEADPHONE_ENABLED] ?: true,
                 librepodsSupport = it[HEADPHONE_LIBREPODS] ?: true,
                 airpodsMotionTracking = it[HEADPHONE_MOTION_TRACKING] ?: false,
+                gesturesEnabled = it[GESTURES_ENABLED] ?: true,
                 autoPopulateDetectedReps = it[HEADPHONE_AUTO_REPS] ?: true,
                 liftingSingle = app.liftodroid.session.HeadphoneAction.fromKey(it[HEADPHONE_LIFTING_SINGLE]),
                 liftingDouble = it[HEADPHONE_LIFTING_DOUBLE]?.let { k -> app.liftodroid.session.HeadphoneAction.fromKey(k) } ?: app.liftodroid.session.HeadphoneAction.UNDO_LAST_SET,
@@ -155,6 +156,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         it[HEADPHONE_ENABLED] = h.enabled
         it[HEADPHONE_LIBREPODS] = h.librepodsSupport
         it[HEADPHONE_MOTION_TRACKING] = h.airpodsMotionTracking
+        it[GESTURES_ENABLED] = h.gesturesEnabled
         it[HEADPHONE_AUTO_REPS] = h.autoPopulateDetectedReps
         it[HEADPHONE_LIFTING_SINGLE] = h.liftingSingle.key
         it[HEADPHONE_LIFTING_DOUBLE] = h.liftingDouble.key
@@ -280,6 +282,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val HEADPHONE_ENABLED = booleanPreferencesKey("headphone_enabled")
         val HEADPHONE_LIBREPODS = booleanPreferencesKey("headphone_librepods")
         val HEADPHONE_MOTION_TRACKING = booleanPreferencesKey("headphone_motion_tracking")
+        val GESTURES_ENABLED = booleanPreferencesKey("gestures_enabled")
         val GESTURE_START = stringPreferencesKey("gesture_start")
         val GESTURE_STOP = stringPreferencesKey("gesture_stop")
         val GESTURE_CUSTOM_START_ID = stringPreferencesKey("gesture_custom_start_id")

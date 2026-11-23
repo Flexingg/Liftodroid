@@ -576,4 +576,16 @@ class SetTrackerTest {
         }
         assertTrue("Expected availableSensors() to be throttled, got $availCalls calls", availCalls <= 3)
     }
+
+    @Test fun `when gesturesEnabled is false, nod and shake do nothing while manual counting still works`() {
+        tracker.configure(TrackerConfig(enabled = true, gesturesEnabled = false, strength = GestureStrength.SINGLE))
+        arm()
+        feed { still(800); nod(15f); still(1200) }
+        assertEquals("nod should be ignored when gesturesEnabled = false", TrackerStatus.ARMED, status)
+        tracker.startCounting()
+        assertEquals(TrackerStatus.COUNTING, status)
+        feed { still(900); squatRep(); squatRep(); still(600); shake(22f, 1f); still(600) }
+        assertEquals("shake should not stop counting when gesturesEnabled = false", TrackerStatus.COUNTING, status)
+        assertEquals(2, reps)
+    }
 }

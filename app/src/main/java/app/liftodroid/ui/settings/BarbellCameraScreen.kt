@@ -177,19 +177,43 @@ fun BarbellCameraContent(ui: BarbellScreenUi, a: BarbellScreenActions) {
             }
         }
 
+        val alreadyConfigured = ui.hasToken && ui.url.isNotBlank()
+        var connectionExpanded by rememberSaveable(alreadyConfigured) { mutableStateOf(!alreadyConfigured) }
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-            Text("Home Assistant", style = Flow.type.headline, color = c.textPrimary)
-            OutlinedTextField(
-                url, { url = it.trim() }, label = { Text("Address") }, placeholder = { Text("http://homeassistant.local:8123") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                token, { token = it.trim() }, label = { Text(if (ui.hasToken) "Access token (saved; type to replace)" else "Long-lived access token") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-            )
-            Text("Make a token in Home Assistant: your profile → Security → Long-lived access tokens. It's stored encrypted.", style = Flow.type.caption, color = c.textSecondary)
-            FlowButton("Save & test", { a.saveConnection(url, token.takeIf { it.isNotBlank() }); token = "" }, Modifier.fillMaxWidth(), height = 48.dp, enabled = url.isNotBlank())
-            ui.test?.let { Text(it, style = Flow.type.label, color = if (ui.testOk) c.success else c.warning) }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Home Assistant", style = Flow.type.headline, color = c.textPrimary)
+                    if (!connectionExpanded && alreadyConfigured) {
+                        Text("Connected · ${ui.url}", style = Flow.type.caption, color = c.textSecondary)
+                    }
+                }
+                if (alreadyConfigured) {
+                    FlowButton(
+                        if (connectionExpanded) "Hide" else "Edit",
+                        { connectionExpanded = !connectionExpanded },
+                        style = FlowButtonStyle.Tonal,
+                        height = 36.dp,
+                    )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = connectionExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                    OutlinedTextField(
+                        url, { url = it.trim() }, label = { Text("Address") }, placeholder = { Text("http://homeassistant.local:8123") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        token, { token = it.trim() }, label = { Text(if (ui.hasToken) "Access token (saved; type to replace)" else "Long-lived access token") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Make a token in Home Assistant: your profile → Security → Long-lived access tokens. It's stored encrypted.", style = Flow.type.caption, color = c.textSecondary)
+                    FlowButton("Save & test", { a.saveConnection(url, token.takeIf { it.isNotBlank() }); token = "" }, Modifier.fillMaxWidth(), height = 48.dp, enabled = url.isNotBlank())
+                    ui.test?.let { Text(it, style = Flow.type.label, color = if (ui.testOk) c.success else c.warning) }
+                }
+            }
         }
 
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {

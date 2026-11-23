@@ -68,6 +68,7 @@ data class HeadphonePrefs(
     val enabled: Boolean = true,
     val librepodsSupport: Boolean = true,
     val airpodsMotionTracking: Boolean = false,
+    val gesturesEnabled: Boolean = true,
     val autoPopulateDetectedReps: Boolean = true,
     val liftingSingle: HeadphoneAction = HeadphoneAction.LOG_SET,
     val liftingDouble: HeadphoneAction = HeadphoneAction.UNDO_LAST_SET,
@@ -102,6 +103,7 @@ data class HeadphonePrefs(
 /** The tracker's settings, from the headphone preferences. */
 fun HeadphonePrefs.toTrackerConfig() = app.liftodroid.sensor.hub.TrackerConfig(
     enabled = airpodsMotionTracking,
+    gesturesEnabled = gesturesEnabled,
     start = startGesture.gesture,
     stop = stopGesture.gesture,
     strength = gestureStrength,
