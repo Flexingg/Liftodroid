@@ -84,6 +84,7 @@ enum class TrackerStatus {
 
 data class TrackerConfig(
     val enabled: Boolean = false,
+    val gesturesEnabled: Boolean = true,
     val start: HeadGesture? = HeadGesture.NOD,
     val stop: HeadGesture? = HeadGesture.SHAKE,
     val strength: GestureStrength = GestureStrength.DOUBLE,
@@ -498,14 +499,14 @@ class SetTracker(
             if (lobe != null && lobe.startMs >= settleUntil) seg.lobes.getOrPut(lane.source) { ArrayList() }.add(lobe)
         }
 
-        val listening = cfg.enabled && (counting || stopped || (armedCtx && supported()))
+        val listening = cfg.enabled && cfg.gesturesEnabled && (counting || stopped || (armedCtx && supported()))
         val gestureLane = cfg.gestureSensor.listensTo(lane.source)
         val detector = if (isWrist) wristGestures else gestures
         val g = if (listening && gestureLane) detector.process(if (isWrist) s.copy(yawDeg = s.rollDeg) else s) else null.also { detector.reset() }
         if (g != null) lastGesture = g
 
         var customTriggered = false
-        if (cfg.enabled && gestureLane) {
+        if (cfg.enabled && cfg.gesturesEnabled && gestureLane) {
             val cg = lane.customGestures.process(s)
             if (cg != null) {
                 val learned = if (cfg.learn) lane.customGestures.lastMatch?.takeIf { it.gesture.id == cg.id }?.let(cg::reinforced) else null

@@ -132,10 +132,12 @@ class WorkoutScreensTest {
                 SettingsContent(images, transparency, UnitPref.AUTO, {}, { images = it }, { transparency = it }, {}, 80.dp)
             }
         }
+        compose.onNodeWithText("Display & integrations").performScrollTo().performClick()
         compose.onNodeWithText("Exercise images").performScrollTo().performClick()
         compose.onNodeWithText("Reduce transparency").performScrollTo().performClick()
         assertEquals(false, images)
         assertEquals(true, transparency)
+        compose.onNodeWithText("Account & about").performScrollTo().performClick()
         compose.onNodeWithText("Disconnect").performScrollTo().performClick()
         compose.onNodeWithText("Disconnect from Liftosaur?").assertIsDisplayed()
     }
@@ -292,12 +294,33 @@ class WorkoutScreensTest {
                 SettingsContent(true, false, UnitPref.AUTO, {}, {}, {}, {}, 80.dp, rest = rest, onRest = { rest = it })
             }
         }
+        compose.onNodeWithText("Rest timer").performScrollTo().performClick()
         compose.onNodeWithText("Always mine").performScrollTo().performClick()
         assertEquals(RestSource.CUSTOM, rest.source)
         compose.onNodeWithText("3:00").performScrollTo().performClick()
         assertEquals(180, rest.defaultSec)
         compose.onNodeWithText("Vibrate").performScrollTo().performClick()
         assertEquals(RestAlert.VIBRATE, rest.alert)
+    }
+
+    @Test fun barbellQuickToggleTurnsCameraOffAndOnWithoutOpeningSubscreen() {
+        var barbellOn = true
+        var opened = false
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                SettingsContent(
+                    true, false, UnitPref.AUTO, {}, {}, {}, {}, 80.dp,
+                    onOpenBarbell = { opened = true },
+                    barbellConfigured = true,
+                    barbellEnabled = barbellOn,
+                    onBarbellEnabled = { barbellOn = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Barbell camera").performScrollTo()
+        compose.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        assertEquals(false, barbellOn)
+        assertEquals(false, opened)
     }
 
     @Test fun withAutoStartOffTheReadyCardOffersStartRest() {

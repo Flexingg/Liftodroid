@@ -56,14 +56,22 @@ class GestureSettingsTest {
         }
     }
 
+    private fun openGestures() {
+        compose.onNodeWithText("Motion sensors & rep counting").performScrollTo().performClick()
+        compose.onNodeWithText("Head & wrist gestures").performScrollTo().performClick()
+    }
+
     @Test fun `the gesture controls only show when AirPods tracking is on`() {
         settings(HeadphonePrefs(airpodsMotionTracking = false))
+        compose.onNodeWithText("Motion sensors & rep counting").performScrollTo().performClick()
+        compose.onAllNodesWithText("Head & wrist gestures").let { assertEquals(0, it.fetchSemanticsNodes().size) }
         compose.onAllNodesWithText("Start counting with").let { assertEquals(0, it.fetchSemanticsNodes().size) }
     }
 
     @Test fun `start and stop are chosen independently`() {
         var saved = HeadphonePrefs(airpodsMotionTracking = true)
         settings(saved) { saved = it }
+        openGestures()
         compose.onNodeWithText("Start counting with").performScrollTo()
         // The first "Shake" is under Start, the second under Stop.
         compose.onAllNodesWithText("Shake")[0].performScrollTo().performClick()
@@ -78,6 +86,7 @@ class GestureSettingsTest {
     @Test fun `how many and how sensitive`() {
         var saved = HeadphonePrefs(airpodsMotionTracking = true)
         settings(saved) { saved = it }
+        openGestures()
         compose.onNodeWithText("Once").performScrollTo().performClick()
         assertEquals(GestureStrength.SINGLE, saved.gestureStrength)
         compose.onNodeWithText("Light").performScrollTo().performClick()
@@ -87,6 +96,7 @@ class GestureSettingsTest {
 
     @Test fun `a nod to stop shows the caution`() {
         settings(HeadphonePrefs(airpodsMotionTracking = true, stopGesture = GestureBinding.NOD))
+        openGestures()
         compose.onNodeWithText("Start counting with").performScrollTo()
         compose.onAllNodesWithText("Shake is the safer way", substring = true).let { assertTrue(it.fetchSemanticsNodes().isNotEmpty()) }
     }

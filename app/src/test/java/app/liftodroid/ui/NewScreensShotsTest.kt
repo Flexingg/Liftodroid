@@ -167,6 +167,8 @@ class NewScreensShotsTest {
                 )
             }
         }
+        compose.onNodeWithText("Motion sensors & rep counting").performScrollTo().performClick()
+        compose.onNodeWithText("Rep counting").performScrollTo().performClick()
         compose.onNodeWithText("Rep sensitivity").performScrollTo()
         compose.onNodeWithText("Learn from the sets I log").assertExists()
         compose.onNodeWithText("3 lifts · 21 sets learned").assertExists()
