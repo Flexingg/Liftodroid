@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import app.liftodroid.domain.RestAlert
 import app.liftodroid.domain.RestPrefs
 import app.liftodroid.domain.RestSource
+import app.liftodroid.domain.Rm1Formula
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.nfc.NfcAction
 import app.liftodroid.session.GestureBinding
@@ -81,17 +82,47 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     var barbellOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val motionModels by app.motion.models.collectAsStateWithLifecycle()
 
+    var syncingTimers by remember { mutableStateOf(false) }
+
     SettingsContent(
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
         unitPref = prefs?.unitPref ?: UnitPref.AUTO,
         onUnitPref = { scope.launch { app.settings.setUnitPref(it) } },
+        rm1Formula = prefs?.rm1Formula ?: Rm1Formula.RTS,
+        onRm1Formula = { scope.launch { app.settings.setRm1Formula(it) } },
         onShowImages = { scope.launch { app.settings.setShowExerciseImages(it) } },
         onReduceTransparency = { scope.launch { app.settings.setReduceTransparency(it) } },
         onDisconnect = { scope.launch { app.settings.setApiKey(null) } },
         bottomInset = bottomInset,
         rest = prefs?.rest ?: RestPrefs(),
         onRest = { scope.launch { app.settings.setRest(it) } },
+        syncingTimers = syncingTimers,
+        onSyncTimers = {
+            if (!syncingTimers) {
+                syncingTimers = true
+                scope.launch {
+                    try {
+                        val synced = app.exerciseData.syncSettingsTimers()
+                        if (synced != null) {
+                            val current = prefs?.rest ?: RestPrefs()
+                            val next = current.copy(
+                                defaultSec = synced.workout ?: current.defaultSec,
+                                warmupDefaultSec = synced.warmup ?: current.warmupDefaultSec,
+                            )
+                            app.settings.setRest(next)
+                            app.toastMessage.value = "Synced rest timers from Liftosaur"
+                        } else {
+                            app.toastMessage.value = "Could not sync timers from Liftosaur"
+                        }
+                    } catch (e: Exception) {
+                        app.toastMessage.value = e.message ?: "Failed to sync timers"
+                    } finally {
+                        syncingTimers = false
+                    }
+                }
+            }
+        },
         headphone = prefs?.headphone ?: HeadphonePrefs(),
         onHeadphone = { h ->
             // Switching AirPods motion tracking on needs Bluetooth permission to reach the AirPods: ask right away.
@@ -185,6 +216,10 @@ fun SettingsContent(
     barbellConfigured: Boolean = false,
     barbellEnabled: Boolean = false,
     onBarbellEnabled: (Boolean) -> Unit = {},
+    rm1Formula: Rm1Formula = Rm1Formula.RTS,
+    onRm1Formula: (Rm1Formula) -> Unit = {},
+    syncingTimers: Boolean = false,
+    onSyncTimers: (() -> Unit)? = null,
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -302,8 +337,47 @@ fun SettingsContent(
             NavRow("NFC Gym Tags", "Write tags to log sets, adjust rest, or switch profiles with a tap.", onOpenNfc)
         }
 
+        // 1RM Formula: foldable card
+        FoldableCard(
+            title = "1RM Formula",
+            summary = "${rm1Formula.label} · ${Rm1Formula.previewText(rm1Formula)}",
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+            ) {
+                Rm1Formula.entries.forEach { formula ->
+                    val selected = formula == rm1Formula
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(FlowRadius.sm))
+                            .background(if (selected) c.accent.copy(alpha = 0.14f) else c.surfaceRaised.copy(alpha = 0.5f))
+                            .border(1.dp, if (selected) c.accent else c.divider, androidx.compose.foundation.shape.RoundedCornerShape(FlowRadius.sm))
+                            .selectable(selected = selected, role = Role.RadioButton, onClick = { onRm1Formula(formula) })
+                            .padding(horizontal = FlowSpace.s12, vertical = FlowSpace.s12),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            colors = androidx.compose.material3.RadioButtonDefaults.colors(
+                                selectedColor = c.accent,
+                                unselectedColor = c.textTertiary,
+                            ),
+                        )
+                        Column(Modifier.weight(1f).padding(start = FlowSpace.s8)) {
+                            Text(formula.label, style = Flow.type.bodyLg, color = c.textPrimary)
+                            Text(formula.description, style = Flow.type.caption, color = c.textSecondary)
+                            Text(Rm1Formula.previewText(formula), style = Flow.type.caption, color = if (selected) c.accent else c.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
+
         // Rest timer: foldable card
-        val restDesc = "${if (rest.source == RestSource.PROGRAM) "Program's rest" else "Always mine"} · %d:%02d · ${rest.alert.name.lowercase().replaceFirstChar { it.uppercase() }}".format(rest.defaultSec / 60, rest.defaultSec % 60)
+        val restDesc = "${if (rest.source == RestSource.PROGRAM) "Program's rest" else "Always mine"} · %d:%02d (warm-up ${rest.warmupDefaultSec}s) · ${rest.alert.name.lowercase().replaceFirstChar { it.uppercase() }}".format(rest.defaultSec / 60, rest.defaultSec % 60)
         FoldableCard(
             title = "Rest timer",
             summary = restDesc,
@@ -316,6 +390,20 @@ fun SettingsContent(
                     style = Flow.type.caption, color = c.textSecondary,
                 )
                 RestLengthPicker(rest.defaultSec) { onRest(rest.copy(defaultSec = it)) }
+                Spacer(Modifier.height(FlowSpace.s4))
+                Text("Warm-up default rest", style = Flow.type.bodyLg, color = c.textPrimary)
+                WarmupRestLengthPicker(rest.warmupDefaultSec) { onRest(rest.copy(warmupDefaultSec = it)) }
+                if (onSyncTimers != null) {
+                    Spacer(Modifier.height(FlowSpace.s4))
+                    FlowButton(
+                        text = if (syncingTimers) "Syncing timers…" else "Sync timers from Liftosaur",
+                        onClick = onSyncTimers,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = FlowButtonStyle.Tonal,
+                        height = FlowTargets.min,
+                        enabled = !syncingTimers,
+                    )
+                }
             }
             SwitchRow("Start rest automatically", "Begin the countdown when you log a set. Off: tap the timer on the set card.", rest.autoStart) { onRest(rest.copy(autoStart = it)) }
             Column(Modifier.padding(horizontal = FlowSpace.s16, vertical = FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
@@ -493,6 +581,29 @@ private fun RestLengthPicker(selected: Int, onSelect: (Int) -> Unit) {
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("%d:%02d".format(sec / 60, sec % 60), style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
+        }
+    }
+}
+
+private val WARMUP_REST_CHOICES = listOf(30, 60, 90, 120, 150)
+
+/** Warm-up rest length choices as pills: 30s … 150s. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WarmupRestLengthPicker(selected: Int, onSelect: (Int) -> Unit) {
+    val c = Flow.colors
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+        WARMUP_REST_CHOICES.forEach { sec ->
+            val on = sec == selected
+            Box(
+                Modifier
+                    .height(FlowTargets.min)
+                    .clip(FlowRadius.pill)
+                    .background(if (on) c.accent else c.accent.copy(alpha = 0.10f))
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(sec) })
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("${sec}s", style = Flow.type.label, color = if (on) c.onAccent else c.textPrimary) }
         }
     }
 }

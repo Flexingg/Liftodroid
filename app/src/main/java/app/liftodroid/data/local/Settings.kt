@@ -46,6 +46,7 @@ data class UserPrefs(
     val hasHomeAssistantToken: Boolean = false,
     val barbell: app.liftodroid.domain.barbell.BarbellSettings = app.liftodroid.domain.barbell.BarbellSettings(),
     val barbellEntity: String = DEFAULT_BARBELL_ENTITY,
+    val rm1Formula: app.liftodroid.domain.Rm1Formula = app.liftodroid.domain.Rm1Formula.RTS,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -75,6 +76,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             rest = app.liftodroid.domain.RestPrefs(
                 source = app.liftodroid.domain.RestSource.entries.firstOrNull { s -> s.key == it[REST_SOURCE] } ?: app.liftodroid.domain.RestSource.PROGRAM,
                 defaultSec = it[REST_DEFAULT] ?: 120,
+                warmupDefaultSec = it[REST_WARMUP_DEFAULT] ?: 90,
                 autoStart = it[REST_AUTOSTART] ?: true,
                 alert = app.liftodroid.domain.RestAlert.entries.firstOrNull { a -> a.key == it[REST_ALERT] } ?: app.liftodroid.domain.RestAlert.SOUND,
                 countdownTicks = it[REST_TICKS] ?: true,
@@ -123,6 +125,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 ttlSec = it[BARBELL_TTL] ?: 180,
             ),
             barbellEntity = it[BARBELL_ENTITY] ?: DEFAULT_BARBELL_ENTITY,
+            rm1Formula = app.liftodroid.domain.Rm1Formula.fromKey(it[RM1_FORMULA]),
         )
     }
 
@@ -144,9 +147,11 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     }
 
     suspend fun setReduceTransparency(on: Boolean) = ds.edit { it[REDUCE_TRANSPARENCY] = on }
+    suspend fun setRm1Formula(formula: app.liftodroid.domain.Rm1Formula) = ds.edit { it[RM1_FORMULA] = formula.key }
     suspend fun setRest(r: app.liftodroid.domain.RestPrefs) = ds.edit {
         it[REST_SOURCE] = r.source.key
         it[REST_DEFAULT] = r.defaultSec
+        it[REST_WARMUP_DEFAULT] = r.warmupDefaultSec
         it[REST_AUTOSTART] = r.autoStart
         it[REST_ALERT] = r.alert.key
         it[REST_TICKS] = r.countdownTicks
@@ -276,9 +281,11 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val SHOW_IMAGES = booleanPreferencesKey("show_exercise_images")
         val REST_SOURCE = stringPreferencesKey("rest_source")
         val REST_DEFAULT = androidx.datastore.preferences.core.intPreferencesKey("rest_default_sec")
+        val REST_WARMUP_DEFAULT = androidx.datastore.preferences.core.intPreferencesKey("rest_warmup_default_sec")
         val REST_AUTOSTART = booleanPreferencesKey("rest_autostart")
         val REST_ALERT = stringPreferencesKey("rest_alert")
         val REST_TICKS = booleanPreferencesKey("rest_ticks")
+        val RM1_FORMULA = stringPreferencesKey("rm1_formula")
         val HEADPHONE_ENABLED = booleanPreferencesKey("headphone_enabled")
         val HEADPHONE_LIBREPODS = booleanPreferencesKey("headphone_librepods")
         val HEADPHONE_MOTION_TRACKING = booleanPreferencesKey("headphone_motion_tracking")

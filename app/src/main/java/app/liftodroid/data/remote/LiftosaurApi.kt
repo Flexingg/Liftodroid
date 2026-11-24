@@ -19,10 +19,12 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /** Everything the API can tell us went wrong, plus the transport failure we treat as "offline". */
 sealed class ApiException(message: String) : Exception(message) {
@@ -77,8 +79,19 @@ class LiftosaurApi(
 
     /** A program and its Liftoscript text. The docs don't say whether it's wrapped as {program: …}, so accept both. */
     suspend fun program(id: String = "current"): ProgramDto {
-        val data = call<kotlinx.serialization.json.JsonObject> { get("programs/$id") }
-        val obj = (data["program"] as? kotlinx.serialization.json.JsonObject) ?: data
+        val data = call<JsonObject> { get { url { appendPathSegments("programs", id) } } }
+        val obj = (data["program"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(ProgramDto.serializer(), obj)
+    }
+
+    suspend fun updateProgram(id: String = "current", req: ProgramUpdate): ProgramDto {
+        val data = call<JsonObject> {
+            put {
+                url { appendPathSegments("programs", id) }
+                setBody(req)
+            }
+        }
+        val obj = (data["program"] as? JsonObject) ?: data
         return LiftoJson.decodeFromJsonElement(ProgramDto.serializer(), obj)
     }
 
@@ -114,6 +127,23 @@ class LiftosaurApi(
         }
 
     suspend fun exerciseData(): List<ExerciseDataDto> = call<ExerciseDataPayload> { get("exercise-data") }.exerciseData
+    suspend fun exerciseData(key: String): ExerciseDataDto {
+        val data = call<JsonObject> { get { url { appendPathSegments("exercise-data", key) } } }
+        val obj = (data["exerciseData"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(ExerciseDataDto.serializer(), obj)
+    }
+
+    suspend fun updateExerciseData(key: String, body: JsonObject): ExerciseDataDto {
+        val data = call<JsonObject> {
+            put {
+                url { appendPathSegments("exercise-data", key) }
+                setBody(body)
+            }
+        }
+        val obj = (data["exerciseData"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(ExerciseDataDto.serializer(), obj)
+    }
+
     suspend fun measurements(): List<MeasurementSummary> = call<MeasurementsOverview> { get("measurements") }.measurements
     suspend fun measurementSeries(key: String, limit: Int = 200, cursor: String? = null): MeasurementSeries =
         call { get("measurements/$key") { parameter("limit", limit); cursor?.let { parameter("cursor", it) } } }
@@ -126,13 +156,79 @@ class LiftosaurApi(
         call<EquipmentPayload> { get("gyms/$gymId/equipment") }.equipment
 
     /** Replace one equipment's setup. The response's shape isn't documented beyond the equipment itself, so accept both. */
-    suspend fun updateEquipment(gymId: String, id: String, setup: kotlinx.serialization.json.JsonObject): EquipmentDto {
-        val data = call<kotlinx.serialization.json.JsonObject> { put("gyms/$gymId/equipment/$id") { setBody(EquipmentUpdate(setup)) } }
-        val obj = (data["equipment"] as? kotlinx.serialization.json.JsonObject) ?: data
+    suspend fun updateEquipment(gymId: String, id: String, setup: JsonObject): EquipmentDto {
+        val data = call<JsonObject> { put("gyms/$gymId/equipment/$id") { setBody(EquipmentUpdate(setup)) } }
+        val obj = (data["equipment"] as? JsonObject) ?: data
         return runCatching { LiftoJson.decodeFromJsonElement(EquipmentDto.serializer(), obj) }.getOrElse { EquipmentDto(id = id, setup = setup) }
     }
 
     suspend fun settings(): SettingsDto? = call<SettingsPayload> { get("settings") }.settings
+
+    // ---- friends
+    suspend fun friends(): List<FriendDto> = call<FriendsPayload> { get("friends") }.friends
+
+    suspend fun friendHistory(
+        userId: String,
+        limit: Int = 50,
+        cursor: String? = null,
+        startDate: String? = null,
+    ): FriendHistoryPage = call {
+        get {
+            url { appendPathSegments("friends", userId, "history") }
+            parameter("limit", limit)
+            cursor?.let { parameter("cursor", it) }
+            startDate?.let { parameter("startDate", it) }
+        }
+    }
+
+    suspend fun friendPrograms(userId: String): List<FriendProgramSummaryDto> =
+        call<FriendProgramsPayload> { get { url { appendPathSegments("friends", userId, "programs") } } }.programs
+
+    suspend fun friendProgram(userId: String, programId: String): FriendProgramDto {
+        val data = call<JsonObject> { get { url { appendPathSegments("friends", userId, "programs", programId) } } }
+        val obj = (data["program"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(FriendProgramDto.serializer(), obj)
+    }
+
+    suspend fun updateFriendProgram(userId: String, programId: String, req: FriendProgramUpdate): FriendProgramUpdatedDto =
+        call {
+            put {
+                url { appendPathSegments("friends", userId, "programs", programId) }
+                setBody(req)
+            }
+        }
+
+    // ---- dashboards
+    suspend fun dashboards(): List<DashboardSummaryDto> = call<DashboardsPayload> { get("dashboards") }.dashboards
+
+    suspend fun dashboard(id: String = "current"): DashboardDto {
+        val data = call<JsonObject> { get { url { appendPathSegments("dashboards", id) } } }
+        val obj = (data["dashboard"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(DashboardDto.serializer(), obj)
+    }
+
+    suspend fun createDashboard(req: DashboardCreate): DashboardDto {
+        val data = call<JsonObject> { post("dashboards") { setBody(req) } }
+        val obj = (data["dashboard"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(DashboardDto.serializer(), obj)
+    }
+
+    suspend fun updateDashboard(id: String, req: DashboardUpdate): DashboardDto {
+        val data = call<JsonObject> {
+            put {
+                url { appendPathSegments("dashboards", id) }
+                setBody(req)
+            }
+        }
+        val obj = (data["dashboard"] as? JsonObject) ?: data
+        return LiftoJson.decodeFromJsonElement(DashboardDto.serializer(), obj)
+    }
+
+    suspend fun deleteDashboard(id: String): DashboardDeletedDto =
+        call { delete { url { appendPathSegments("dashboards", id) } } }
+
+    suspend fun previewDashboard(text: String): DashboardPreviewDto =
+        call { post("dashboard-preview") { setBody(DashboardPreviewRequest(text)) } }
 
     private suspend inline fun <reified T> call(block: HttpClient.() -> HttpResponse): T {
         val response = try {

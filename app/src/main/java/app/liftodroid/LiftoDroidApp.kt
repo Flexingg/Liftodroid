@@ -27,6 +27,9 @@ class AppContainer(context: Context) {
     val adhoc = app.liftodroid.data.AdhocRepository(api, db.cacheDao(), scheduler)
     val insights = InsightsRepository(api, db.cacheDao())
     val quest = app.liftodroid.data.QuestRepository(api, db.cacheDao(), scheduler)
+    val exerciseData = app.liftodroid.data.ExerciseDataRepository(api, db.cacheDao())
+    val friends = app.liftodroid.data.FriendsRepository(api, db.cacheDao())
+    val dashboards = app.liftodroid.data.DashboardsRepository(api, db.cacheDao())
 
     /** Home Assistant (only for the barbell camera; nothing calls it unless it's set up in Settings). */
     val homeAssistant = app.liftodroid.data.remote.HomeAssistantClient(

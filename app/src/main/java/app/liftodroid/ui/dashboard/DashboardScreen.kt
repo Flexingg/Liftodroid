@@ -92,7 +92,7 @@ data class DashboardUi(
             (next.dayData?.week != scheduled.dayData?.week || next.dayData?.dayInWeek != scheduled.dayData?.dayInWeek)
 }
 
-class DashboardViewModel(private val app: AppContainer) : ViewModel() {
+class DashboardViewModel(val app: AppContainer) : ViewModel() {
     val unitPref = app.settings.prefs.map { it.unitPref }.distinctUntilChanged()
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, UnitPref.AUTO)
     val ui = MutableStateFlow(DashboardUi(next = null))
@@ -156,11 +156,25 @@ class DashboardViewModel(private val app: AppContainer) : ViewModel() {
 fun DashboardScreen(vm: DashboardViewModel, onStarted: () -> Unit, bottomInset: androidx.compose.ui.unit.Dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val pref by vm.unitPref.collectAsStateWithLifecycle()
+    var programWeightsSheet by remember { mutableStateOf(false) }
+
     DashboardContent(
         ui, onStart = { vm.start(onStarted) }, onSwitchGym = vm::switchGym, bottomInset = bottomInset, unitPref = pref,
         onOpenDays = { vm.loadDays() }, onPickDay = { vm.pickDay(it) }, onBackToScheduled = vm::backToScheduled,
         onQuick = { vm.startQuick() }, onDismissAdhoc = { vm.dismissAdhoc(it) },
+        onOpenProgramWeights = { programWeightsSheet = true },
     )
+
+    if (programWeightsSheet) {
+        app.liftodroid.ui.program.ProgramWeightsSheet(
+            app = vm.app,
+            onDismiss = { programWeightsSheet = false },
+            onUpdated = {
+                programWeightsSheet = false
+                vm.refresh()
+            },
+        )
+    }
 }
 
 /** Stateless Up Next, so it can be rendered (and drawn) in tests without a ViewModel. */
@@ -173,6 +187,7 @@ fun DashboardContent(
     onBackToScheduled: () -> Unit = {},
     onQuick: () -> Unit = {},
     onDismissAdhoc: (Long) -> Unit = {},
+    onOpenProgramWeights: () -> Unit = {},
 ) {
     val c = Flow.colors
     var gymSheet by remember { mutableStateOf(false) }
@@ -225,8 +240,13 @@ fun DashboardContent(
                         Text(listOfNotNull(d.week?.let { "Week $it" }, d.dayInWeek?.let { "Day $it" }).joinToString(" · "), style = Flow.type.label, color = c.textSecondary)
                     }
                     Spacer(Modifier.height(FlowSpace.s12))
-                    Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8), verticalAlignment = Alignment.CenterVertically) {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+                        verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+                    ) {
                         FlowButton("Change day", { daySheet = true; onOpenDays() }, style = FlowButtonStyle.Tonal, height = 44.dp)
+                        FlowButton("Weights & 1RMs", onOpenProgramWeights, style = FlowButtonStyle.Tonal, height = 44.dp)
                         if (ui.isCustomDay) FlowButton("Use scheduled", onBackToScheduled, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.warning)
                     }
                     if (ui.isCustomDay) {
@@ -344,7 +364,7 @@ private fun prTargets(next: WorkoutDto, records: List<HistoryRecord>?, unit: Wei
         val top = PrTargets.topSet(e.sets.filterNot { it.isWarmup }, { s -> Weight.parse(s.weight)?.let { PlateCalculator.convert(it, unit, null) } }, { it.reps })
             ?: return@map null
         val progress = ProgressAnalytics.historyFor(recs, e.name, e.equipment, historyUnit).progress
-        PrTargets.target(progress, top.first, top.second) { PlateCalculator.step(it, null, rounding, up = true) }
+        PrTargets.target(progress, top.first, top.second, nextUp = { PlateCalculator.step(it, null, rounding, up = true) })
     }
 }
 

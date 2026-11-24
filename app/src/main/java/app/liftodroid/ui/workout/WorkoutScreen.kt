@@ -109,12 +109,15 @@ class WorkoutActions(
     val onEdit: (setId: String) -> Unit = {},
     /** The AirPods tracker's buttons (start, stop, redo, retry, allow Bluetooth). */
     val tracker: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+    /** Open the program-weight scaler sheet for a weight deviation on an exercise. */
+    val onUpdateProgramWeight: (WeightDeviation) -> Unit = {},
 )
 
 @Composable
 fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val sheet by vm.historySheet.collectAsStateWithLifecycle()
+    val programWeightSheet by vm.programWeightSheet.collectAsStateWithLifecycle()
     val tracker = vm.tracker.collectAsStateWithLifecycle()
     val barbell = vm.barbell.collectAsStateWithLifecycle()
     var sensorsOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
@@ -131,13 +134,37 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
                 onToggleSensor = vm::trackerToggleSensor,
                 onFixSensors = { sensorsOpen = true },
             ),
+            onUpdateProgramWeight = vm::openUpdateProgramWeight,
         ),
         bottomInset,
         tracker = tracker,
         barbell = barbell,
         barbellActions = BarbellActions(vm::barbellUse, vm::barbellKeep, vm::barbellReadNow),
     )
-    sheet?.let { ExerciseHistorySheet(it, vm::closeHistory) }
+    sheet?.let { s ->
+        val exKey = vm.exerciseKeyFor(s.ref)
+        val exData = vm.exerciseDataFor(s.ref)
+        ExerciseHistorySheet(
+            state = s,
+            exerciseData = exData,
+            rm1Formula = ui.rm1Formula,
+            onSaveRm1 = { rm1 -> vm.saveExerciseRm1(exKey, rm1) },
+            onSaveWarmups = { warmups -> vm.saveExerciseWarmups(exKey, warmups) },
+            onDismiss = vm::closeHistory,
+        )
+    }
+    programWeightSheet?.let { st ->
+        app.liftodroid.ui.program.UpdateProgramWeightSheet(
+            exerciseName = st.deviation.exerciseName,
+            originalWeight = st.deviation.originalWeight,
+            completedWeight = st.deviation.completedWeight,
+            slots = st.slots,
+            saving = st.saving,
+            error = st.error ?: if (st.loading) "Loading program weights…" else null,
+            onDismiss = vm::closeUpdateProgramWeight,
+            onApply = vm::applyProgramWeightUpdates,
+        )
+    }
     if (sensorsOpen) app.liftodroid.ui.sensor.SensorsScreen(vm.app, onClose = { sensorsOpen = false; vm.trackerRetry() })
 }
 
@@ -210,8 +237,22 @@ fun WorkoutContent(
                 // The exercise you're on is open by default; tapping any row overrides that either way.
                 val open = userOpen[key] ?: (isCurrent || inCurrentSuperset)
                 val extras = ui.extraWarmups.filter { it.entryIndex == sets.first().entryIndex }
-                val prTarget = remember(sets, ui.prProgress, ui.profiles) { prTargetFor(sets, ui) }
-                ExerciseCard(sets, extras, currentSetId, open, { userOpen[key] = !open }, actions.onFocus, actions.onUndo, actions.onOpenHistory, prTarget, actions.onEdit) { kind ->
+                val prTarget = remember(sets, ui.prProgress, ui.profiles, ui.rm1Formula) { prTargetFor(sets, ui) }
+                val deviation = ui.weightDeviations[sets.first().entryId]
+                ExerciseCard(
+                    sets = sets,
+                    extraWarmups = extras,
+                    currentSetId = currentSetId,
+                    open = open,
+                    onToggle = { userOpen[key] = !open },
+                    onFocus = actions.onFocus,
+                    onUndo = actions.onUndo,
+                    onOpenHistory = actions.onOpenHistory,
+                    prTarget = prTarget,
+                    weightDeviation = deviation,
+                    onUpdateProgramWeight = actions.onUpdateProgramWeight,
+                    onEdit = actions.onEdit,
+                ) { kind ->
                     actions.onAdd(sets.first().entryIndex, kind)
                 }
             }
@@ -239,13 +280,14 @@ fun WorkoutContent(
                 profile = (flow as? SetFlowState.Logging)?.target?.equipment?.let { ui.profiles[it] },
                 onEvent = { e -> if (e == SetFlowEvent.RequestFinish) confirmFinish = true else actions.onEvent(e) },
                 manualRest = !ui.rest.autoStart,
-                isRecord = { t, w, reps -> w != null && ui.prProgress[t.entryIndex]?.let { PrTargets.isPr(it, w, reps) } == true },
+                isRecord = { t, w, reps -> w != null && ui.prProgress[t.entryIndex]?.let { PrTargets.isPr(it, w, reps, ui.rm1Formula) } == true },
                 collapsed = cardFolded,
                 onCollapsedChange = { cardFolded = it },
                 tracker = tracker,
                 trackerActions = actions.tracker,
                 barbell = barbell,
                 barbellActions = barbellActions,
+                rm1Formula = ui.rm1Formula,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     // Measured BEFORE the padding below, so the height includes the room that lifts the card above the
@@ -336,6 +378,8 @@ private fun ExerciseCard(
     onUndo: (SetTarget) -> Unit,
     onOpenHistory: (ExerciseRef) -> Unit,
     prTarget: PrTarget?,
+    weightDeviation: WeightDeviation?,
+    onUpdateProgramWeight: (WeightDeviation) -> Unit,
     onEdit: (String) -> Unit,
     onAdd: (AddKind) -> Unit,
 ) {
@@ -429,6 +473,26 @@ private fun ExerciseCard(
             }
             PlateTable(sets, currentSetId)
             if (!allDone) prTarget?.let { PrTargetLine(it, Modifier.padding(top = FlowSpace.s12)) }
+            if (weightDeviation != null) {
+                Spacer(Modifier.height(FlowSpace.s12))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(FlowRadius.pill)
+                        .background(c.accent.copy(alpha = 0.12f))
+                        .flowPressable(small = true) { onUpdateProgramWeight(weightDeviation) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Lifted ${weightDeviation.completedWeight.display()} instead of ${weightDeviation.originalWeight.display()} · Update program…",
+                        style = Flow.type.label,
+                        color = c.accent,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Spacer(Modifier.height(FlowSpace.s12))
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
                 FlowButton("+ Set", { onAdd(AddKind.SET) }, Modifier.semantics { contentDescription = "Add a set to ${first.exerciseName}" }, style = FlowButtonStyle.Tonal, height = 44.dp)
@@ -483,7 +547,13 @@ private fun prTargetFor(sets: List<SetTarget>, ui: WorkoutUi): PrTarget? {
     val (weight, reps) = PrTargets.topSet(sets.filterNot { it.isWarmup }, { it.weight }, { it.reps }) ?: return null
     val profile = sets.first().equipment?.let { ui.profiles[it] }
     val rounding = if (weight.unit == WeightUnit.KG) 2.5 else 5.0
-    return PrTargets.target(progress, weight, reps) { PlateCalculator.step(it, profile, rounding, up = true) }
+    return PrTargets.target(
+        progress = progress,
+        weight = weight,
+        reps = reps,
+        nextUp = { PlateCalculator.step(it, profile, rounding, up = true) },
+        formula = ui.rm1Formula,
+    )
 }
 
 @Composable
