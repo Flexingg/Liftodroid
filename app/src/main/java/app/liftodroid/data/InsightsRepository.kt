@@ -50,6 +50,25 @@ class InsightsRepository(
             api.measurementSeries("weight").values
         }.orEmpty().mapNotNull { v -> Weight.parse(v.value)?.let { v.timestamp to it } }.sortedBy { it.first }
 
+    /** The current (or specified) program and its Liftoscript text, cached for offline use. */
+    suspend fun program(programId: String? = null, forceRefresh: Boolean = false): app.liftodroid.data.remote.ProgramDto? {
+        val id = programId ?: "current"
+        val key = "program_$id"
+        if (!forceRefresh) {
+            cache.get(key)?.json?.takeIf { it.isNotEmpty() }?.let {
+                runCatching { LiftoJson.decodeFromString(app.liftodroid.data.remote.ProgramDto.serializer(), it) }.getOrNull()
+            }?.let { return it }
+        }
+        return cached(key, app.liftodroid.data.remote.ProgramDto.serializer()) { api.program(id) }
+    }
+
+    suspend fun cacheProgram(program: app.liftodroid.data.remote.ProgramDto, programId: String? = null) {
+        val id = programId ?: program.id ?: "current"
+        val encoded = LiftoJson.encodeToString(app.liftodroid.data.remote.ProgramDto.serializer(), program)
+        cache.put(CacheEntity("program_$id", encoded, now()))
+        cache.put(CacheEntity("program_current", encoded, now()))
+    }
+
     /** The days of a program, from its Liftoscript headings. Cached, so the day picker works offline once seen. */
     suspend fun programDays(programId: String?): List<app.liftodroid.domain.ProgramDay> =
         cached("program_${programId ?: "current"}", app.liftodroid.data.remote.ProgramDto.serializer()) { api.program(programId ?: "current") }

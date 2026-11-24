@@ -77,7 +77,13 @@ object Trends {
     }
 
     /** Best weight for every rep count from 1 to [maxReps] on one lift (matched by history label). */
-    fun repTable(records: List<HistoryRecord>, label: String, unit: WeightUnit, maxReps: Int = 12): List<RepRow> {
+    fun repTable(
+        records: List<HistoryRecord>,
+        label: String,
+        unit: WeightUnit,
+        maxReps: Int = 12,
+        formula: Rm1Formula = Rm1Formula.EPLEY,
+    ): List<RepRow> {
         val best = HashMap<Int, Pair<Double, Instant>>()
         var bestE1rm = 0.0
         for (r in records.filter { it.date != null }.sortedBy { it.date }) {
@@ -85,14 +91,14 @@ object Trends {
                 val w = s.weight?.to(unit)?.value ?: continue
                 if (w <= 0 || s.reps <= 0) continue
                 if (w > (best[s.reps]?.first ?: -1.0)) best[s.reps] = w to r.date!!
-                s.e1rm?.to(unit)?.value?.let { if (it > bestE1rm) bestE1rm = it }
+                s.e1rm(formula)?.to(unit)?.value?.let { if (it > bestE1rm) bestE1rm = it }
             }
         }
         return (1..maxReps).map { reps ->
             val b = best[reps]
             RepRow(
                 reps, b?.let { Weight(it.first, unit) }, b?.second,
-                bestE1rm.takeIf { it > 0 }?.let { Weight(if (reps == 1) it else it / (1 + reps / 30.0), unit) },
+                bestE1rm.takeIf { it > 0 }?.let { Weight(Rm1Formula.estimateWeightFor(it, reps, 10.0, formula), unit) },
             )
         }
     }

@@ -48,13 +48,16 @@ data class LoggedSet(
 ) {
     val totalReps: Int get() = reps + (repsLeft ?: 0)
 
-    /** Epley estimate; a single is its own 1RM. Sets above 12 reps are too noisy to count. */
-    val e1rm: Weight?
-        get() {
-            val w = weight ?: return null
-            if (reps <= 0 || reps > 12 || w.value <= 0) return null
-            return if (reps == 1) w else Weight(w.value * (1 + reps / 30.0), w.unit)
-        }
+    /** Estimated 1RM using the given Liftosaur formula (RPE defaults to 10 when unlogged). Sets above 12 reps are excluded as noise. */
+    fun e1rm(formula: Rm1Formula): Weight? {
+        val w = weight ?: return null
+        if (reps <= 0 || reps > 12 || w.value <= 0) return null
+        val est = Rm1Formula.estimate1Rm(w.value, reps, rpe ?: 10.0, formula) ?: return null
+        return Weight(est, w.unit)
+    }
+
+    /** Epley estimate; kept for backwards compatibility with existing callers/tests. */
+    val e1rm: Weight? get() = e1rm(Rm1Formula.EPLEY)
 }
 
 object Liftohistory {

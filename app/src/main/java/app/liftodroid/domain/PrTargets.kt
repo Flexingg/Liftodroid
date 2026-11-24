@@ -27,12 +27,17 @@ object PrTargets {
     private const val MAX_WEIGHT_STEPS = 40
 
     /** Same rules as [Records.timeline]: only rep counts you've done before count as rep records. */
-    fun isPr(progress: ExerciseProgress, weight: Weight, reps: Int): Boolean {
+    fun isPr(
+        progress: ExerciseProgress,
+        weight: Weight,
+        reps: Int,
+        formula: Rm1Formula = Rm1Formula.EPLEY,
+    ): Boolean {
         if (reps <= 0 || weight.value <= 0) return false
         val w = weight.to(progress.unit)
         val repBest = progress.repPrs[reps]
         if (repBest != null && w.value > repBest.to(progress.unit).value + EPS) return true
-        val e1rm = LoggedSet(reps = reps, weight = w).e1rm?.value ?: return false
+        val e1rm = LoggedSet(reps = reps, weight = w).e1rm(formula)?.value ?: return false
         val best = progress.bestE1rm?.value ?: return false
         return e1rm > best + EPS
     }
@@ -41,20 +46,33 @@ object PrTargets {
      * [nextUp] gives the next loadable weight above its argument (the steppers' rule, so suggestions are weights the
      * gym can actually load). Null when there's nothing to beat yet: the first time on a lift is a baseline.
      */
-    fun target(progress: ExerciseProgress?, weight: Weight, reps: Int, nextUp: (Weight) -> Weight): PrTarget? {
+    fun target(
+        progress: ExerciseProgress?,
+        weight: Weight,
+        reps: Int,
+        nextUp: (Weight) -> Weight,
+    ): PrTarget? = target(progress, weight, reps, Rm1Formula.EPLEY, nextUp)
+
+    fun target(
+        progress: ExerciseProgress?,
+        weight: Weight,
+        reps: Int,
+        formula: Rm1Formula,
+        nextUp: (Weight) -> Weight,
+    ): PrTarget? {
         if (progress == null || reps <= 0 || weight.value <= 0) return null
         if (progress.e1rm.isEmpty() && progress.repPrs.isEmpty()) return null
-        val moreReps = (reps + 1..reps + MAX_EXTRA_REPS).firstOrNull { isPr(progress, weight, it) }
+        val moreReps = (reps + 1..reps + MAX_EXTRA_REPS).firstOrNull { isPr(progress, weight, it, formula) }
         var moreWeight: Weight? = null
         var probe = weight
         for (i in 0 until MAX_WEIGHT_STEPS) {
             val next = nextUp(probe)
             if (next.value <= probe.value + EPS) break
             probe = next
-            if (isPr(progress, probe, reps)) { moreWeight = probe; break }
+            if (isPr(progress, probe, reps, formula)) { moreWeight = probe; break }
         }
         return PrTarget(
-            weight, reps, isPr(progress, weight, reps), moreReps, moreWeight,
+            weight, reps, isPr(progress, weight, reps, formula), moreReps, moreWeight,
             progress.bestE1rm?.let { Weight(it.value, progress.unit) },
             progress.repPrs[reps],
         )

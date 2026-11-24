@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import app.liftodroid.domain.LoadingProfile
 import app.liftodroid.domain.PlateCalculator
 import app.liftodroid.domain.PlateCount
+import app.liftodroid.domain.Rm1Formula
 import app.liftodroid.domain.Weight
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
@@ -174,6 +175,7 @@ fun ActiveSetFlowCard(
     /** The barbell camera's view of this set's bar (Home Assistant), if it's set up. */
     barbell: androidx.compose.runtime.State<app.liftodroid.data.BarbellUi>? = null,
     barbellActions: BarbellActions = BarbellActions(),
+    rm1Formula: Rm1Formula = Rm1Formula.RTS,
 ) {
     val c = Flow.colors
     val motion = Flow.motion
@@ -214,11 +216,13 @@ fun ActiveSetFlowCard(
                         is SetFlowState.Ready -> ReadyContent(
                             s.target, shared, onEvent, manualRest, record = !s.target.isWarmup && isRecord(s.target, s.target.weight, s.target.reps ?: 0),
                             tracker = tracker, trackerActions = trackerActions, barbell = barbell, barbellActions = barbellActions,
+                            rm1Formula = rm1Formula,
                         )
                         is SetFlowState.Logging -> LoggingContent(
                             s.target, s.draft, profile, shared, onEvent, s.adding, editing = s.editing,
                             record = s.adding != AddKind.WARMUP && !s.target.isWarmup && isRecord(s.target, s.draft.weight, s.draft.reps),
                             tracker = tracker,
+                            rm1Formula = rm1Formula,
                         )
                         is SetFlowState.Holding -> HoldingContent(s, onEvent)
                         is SetFlowState.Resting -> RestingContent(s, shared, onEvent)
@@ -341,6 +345,7 @@ private fun ReadyContent(
     trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
     barbell: androidx.compose.runtime.State<app.liftodroid.data.BarbellUi>? = null,
     barbellActions: BarbellActions = BarbellActions(),
+    rm1Formula: Rm1Formula = Rm1Formula.RTS,
 ) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
@@ -360,6 +365,9 @@ private fun ReadyContent(
                 modifier = Modifier.shared("reps:${t.setId}", shared),
             )
             t.targetRpe?.let { Text("@ RPE ${Weight.formatNumber(it)}", style = Flow.type.label, color = c.textSecondary) }
+            if (!t.isWarmup && !t.isTimed) {
+                LiveE1rmPill(weight = t.weight, reps = t.reps, rpe = t.targetRpe, rm1Formula = rm1Formula)
+            }
         }
     }
     if (t.rewritePending) PendingRewriteNote()
@@ -418,6 +426,7 @@ private fun LoggingContent(
     t: SetTarget, d: SetDraft, profile: LoadingProfile?, shared: SharedScope, onEvent: (SetFlowEvent) -> Unit,
     adding: AddKind? = null, record: Boolean = false, editing: Boolean = false,
     tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
+    rm1Formula: Rm1Formula = Rm1Formula.RTS,
 ) {
     val c = Flow.colors
     SetHeader(t, shared, onEvent, record)
@@ -510,6 +519,15 @@ private fun LoggingContent(
         Spacer(Modifier.height(FlowSpace.s16))
         RpePicker(d.rpe) { onEvent(SetFlowEvent.Rpe(it)) }
     }
+    if (adding != AddKind.WARMUP && !t.isWarmup && !t.isTimed) {
+        LiveE1rmPill(
+            weight = d.weight,
+            reps = d.reps,
+            rpe = d.rpe,
+            rm1Formula = rm1Formula,
+            modifier = Modifier.padding(top = FlowSpace.s12),
+        )
+    }
     Spacer(Modifier.height(FlowSpace.s20))
     Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
         FlowIconButton(Icons.Rounded.Close, "Cancel", onClick = { onEvent(SetFlowEvent.CancelLogging) }, size = FlowTargets.primary)
@@ -524,6 +542,32 @@ private fun LoggingContent(
             Modifier.weight(1f),
             icon = if (isTrackingCorrection) Icons.Rounded.AutoFixHigh else Icons.Rounded.Check,
             enabled = !(t.logRpe && d.rpe == null),
+        )
+    }
+}
+
+@Composable
+private fun LiveE1rmPill(
+    weight: Weight?,
+    reps: Int?,
+    rpe: Double?,
+    rm1Formula: Rm1Formula,
+    modifier: Modifier = Modifier,
+) {
+    if (weight == null || weight.value <= 0.0 || reps == null || reps !in 1..12) return
+    val est = Rm1Formula.estimate1Rm(weight.value, reps, rpe ?: 10.0, rm1Formula) ?: return
+    val c = Flow.colors
+    Box(
+        modifier
+            .padding(top = 4.dp)
+            .clip(FlowRadius.pill)
+            .background(c.surfaceRaised.copy(alpha = 0.85f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            "e1RM ~${Weight.formatNumber1(est)} ${weight.unit.suffix}",
+            style = Flow.type.caption,
+            color = c.textSecondary,
         )
     }
 }

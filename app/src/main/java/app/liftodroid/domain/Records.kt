@@ -30,7 +30,11 @@ object Records {
      * Replays history oldest-first and reports every time a record was beaten, newest first. The first time an
      * exercise appears only sets the baseline; a "record" means beating something you'd already done.
      */
-    fun timeline(records: List<HistoryRecord>, unit: WeightUnit): List<RecordEvent> {
+    fun timeline(
+        records: List<HistoryRecord>,
+        unit: WeightUnit,
+        formula: Rm1Formula = Rm1Formula.EPLEY,
+    ): List<RecordEvent> {
         val bestE1rm = HashMap<String, Double>()
         val repBests = HashMap<String, MutableMap<Int, Double>>()
         val events = mutableListOf<RecordEvent>()
@@ -39,7 +43,7 @@ object Records {
                 if (e.sets.isEmpty()) continue
                 val key = e.label
                 val seenBefore = key in bestE1rm || key in repBests
-                val sessionBest = e.sets.mapNotNull { s -> s.e1rm?.to(unit)?.let { it to s.reps } }.maxByOrNull { it.first.value }
+                val sessionBest = e.sets.mapNotNull { s -> s.e1rm(formula)?.to(unit)?.let { it to s.reps } }.maxByOrNull { it.first.value }
                 if (sessionBest != null) {
                     val prev = bestE1rm[key]
                     if (prev != null && sessionBest.first.value > prev + 1e-6) {
@@ -63,12 +67,16 @@ object Records {
     }
 
     /** Current best estimated 1RM per exercise, most-trained first. */
-    fun currentBests(records: List<HistoryRecord>, unit: WeightUnit): List<ExerciseBest> =
+    fun currentBests(
+        records: List<HistoryRecord>,
+        unit: WeightUnit,
+        formula: Rm1Formula = Rm1Formula.EPLEY,
+    ): List<ExerciseBest> =
         records.filter { it.date != null }
             .flatMap { r -> r.exercises.filter { it.sets.isNotEmpty() }.map { r to it } }
             .groupBy { (_, e) -> e.label }
             .mapNotNull { (_, list) ->
-                val best = list.flatMap { (r, e) -> e.sets.mapNotNull { s -> s.e1rm?.to(unit)?.let { it to r.date!! } } }.maxByOrNull { it.first.value }
+                val best = list.flatMap { (r, e) -> e.sets.mapNotNull { s -> s.e1rm(formula)?.to(unit)?.let { it to r.date!! } } }.maxByOrNull { it.first.value }
                     ?: return@mapNotNull null
                 val e = list.first().second
                 ExerciseBest(e.name, e.equipment, best.first, best.second, list.map { it.first.id }.distinct().size)
