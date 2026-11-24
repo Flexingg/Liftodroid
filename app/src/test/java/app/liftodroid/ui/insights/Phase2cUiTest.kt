@@ -157,6 +157,8 @@ class Phase2cUiTest {
                 )
             }
         }
+        compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+            .performScrollToNode(androidx.compose.ui.test.hasText("Estimated 1RM & Max Weight"))
         compose.onNodeWithText("Estimated 1RM & Max Weight").assertExists()
         compose.onNodeWithText("Max Weight").assertExists()
     }
