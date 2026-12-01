@@ -8,8 +8,10 @@ plate math, a lock-screen rest timer, offline queueing, and progress charts.
 > **Report what the lifter did; the server decides what it means.** LiftoDroid never runs
 > progression. It sends completed sets to the Liftosaur REST API, and `POST /workout/finish` does the rest.
 
-The UI is an original interpretation of the **Living Flow** design language (frosted-glass chrome,
-light as state signal, spring-driven morphing), tuned for harsh lighting and sweaty thumbs.
+The UI is **Material 3 Expressive**, matched to the watch app: your wallpaper's dynamic colors (Liftosaur purple
+on older phones), state as color (the set card is your theme's color while lifting, teal while resting, gold on a
+record), big rounded tonal containers, buttons that squish and morph shape when pressed, bouncy springs, and a
+floating nav bar whose selected tab springs open. Tuned for harsh lighting and sweaty thumbs (72–88dp targets).
 
 <p>
   <img src="docs/screens/1-ready-dark.png" width="24%" alt="Ready to lift">
@@ -24,8 +26,7 @@ light as state signal, spring-driven morphing), tuned for harsh lighting and swe
 </p>
 
 *The Active Set & Rest Flow Card in Ready, Logging, Rest, and PR states, rendered from the real
-composable by `SetFlowCardScreenshotTest` (Robolectric + Roborazzi). The renders use the opaque
-reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
+composable by `SetFlowCardScreenshotTest` (Robolectric + Roborazzi), with Robolectric's default dynamic palette.*
 
 ## Design specification
 
@@ -43,8 +44,8 @@ reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
 |---|---|
 | Active Set & Rest Flow Card (Compose) | `app/src/main/java/app/liftodroid/ui/workout/ActiveSetFlowCard.kt` |
 | Card state model (pure, unit-tested) | `app/src/main/java/app/liftodroid/ui/workout/SetFlow.kt` |
-| Living Flow tokens and theme | `app/src/main/java/app/liftodroid/ui/theme/` |
-| Glass, press, buttons, island, charts | `app/src/main/java/app/liftodroid/ui/components/`, `ui/shell/` |
+| Theme (Material 3 Expressive) and Flow tokens | `app/src/main/java/app/liftodroid/ui/theme/` |
+| Tonal surfaces, morphing buttons, button groups, nav, charts | `app/src/main/java/app/liftodroid/ui/components/`, `ui/shell/` |
 | API models and client | `app/src/main/java/app/liftodroid/data/remote/` |
 | Workout repository (start · set · sets drain · finish) | `app/src/main/java/app/liftodroid/data/WorkoutRepository.kt` |
 | Room offline store | `app/src/main/java/app/liftodroid/data/local/` |

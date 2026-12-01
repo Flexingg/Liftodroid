@@ -1,19 +1,24 @@
 package app.liftodroid.ui.shell
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,56 +29,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.liftodroid.ui.components.Glass
 import app.liftodroid.ui.components.flowPressable
-import app.liftodroid.ui.components.glass
 import app.liftodroid.ui.theme.Flow
-import app.liftodroid.ui.theme.FlowRadius
 
 data class IslandTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
 /**
- * Floating glass pill nav. The lighter inner indicator springs between tabs and STRETCHES in the
- * direction of travel (its leading edge runs ahead on a stiffer spring than its trailing edge), and
- * a horizontal swipe across the bar switches tabs with a detent tick per tab crossed.
+ * Material 3 Expressive floating navigation: a tonal pill floating over the content. The selected tab springs open
+ * into a primary-colored capsule with its label; the others are icons that squish when pressed. A horizontal swipe
+ * across the bar switches tabs with a tick per tab crossed.
  */
 @Composable
 fun FloatingIsland(tabs: List<IslandTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val c = Flow.colors
+    val s = MaterialTheme.colorScheme
     val motion = Flow.motion
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     var widthPx by remember { mutableIntStateOf(0) }
-    val tabW = with(density) { (widthPx / tabs.size).toDp() }
-
-    // Two edges on different springs = the stretch-then-settle morph from the spec.
-    val movingRight = remember { mutableFloatStateOf(0f) }
-    val lead by animateDpAsState(tabW * (selected + 1), if (movingRight.floatValue >= 0) motion.press() else motion.morph(), label = "lead")
-    val trail by animateDpAsState(tabW * selected, if (movingRight.floatValue >= 0) motion.morph() else motion.press(), label = "trail")
-
     var dragAcc by remember { mutableFloatStateOf(0f) }
     fun select(i: Int) {
         if (i == selected || i !in tabs.indices) return
-        movingRight.floatValue = (i - selected).toFloat()
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
         onSelect(i)
     }
-
-    Box(
+    Row(
         modifier
-            .height(64.dp)
-            .glass(FlowRadius.pill, Glass.Thin)
+            .height(68.dp)
+            .shadow(6.dp, RoundedCornerShape(50), ambientColor = androidx.compose.ui.graphics.Color.Black, spotColor = androidx.compose.ui.graphics.Color.Black)
+            .clip(RoundedCornerShape(50))
+            .background(s.surfaceContainerHigh)
+            .padding(6.dp)
             .onSizeChanged { widthPx = it.width }
             .pointerInput(selected, widthPx) {
                 detectHorizontalDragGestures(onDragEnd = { dragAcc = 0f }) { _, dx ->
@@ -84,30 +80,29 @@ fun FloatingIsland(tabs: List<IslandTab>, selected: Int, onSelect: (Int) -> Unit
                 }
             }
             .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .offset(x = trail + 4.dp)
-                .padding(vertical = 6.dp)
-                .width((lead - trail - 8.dp).coerceAtLeast(0.dp))
-                .fillMaxHeight()
-                .clip(FlowRadius.pill)
-                .background(c.accent.copy(alpha = if (c.isDark) 0.28f else 0.16f)),
-        )
-        Row(Modifier.fillMaxWidth().fillMaxHeight()) {
-            tabs.forEachIndexed { i, t ->
-                val on = i == selected
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .semantics { role = Role.Tab; this.selected = on }
-                        .flowPressable(small = true) { select(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                ) {
-                    Icon(if (on) t.selectedIcon else t.icon, null, tint = if (on) c.accent else c.textPrimary)
-                    Text(t.label, style = Flow.type.caption, color = if (on) c.accent else c.textSecondary)
+        tabs.forEachIndexed { i, t ->
+            val on = i == selected
+            val weight by animateFloatAsState(if (on) 2.4f else 1f, motion.release(), label = "tabWeight")
+            val bg by animateColorAsState(if (on) s.primary else s.surfaceContainerHigh, motion.gentle(), label = "tabBg")
+            val fg by animateColorAsState(if (on) s.onPrimary else s.onSurfaceVariant, motion.gentle(), label = "tabFg")
+            Box(
+                Modifier
+                    .weight(weight)
+                    .fillMaxHeight()
+                    .semantics { role = Role.Tab; this.selected = on; contentDescription = t.label }
+                    .flowPressable(small = true) { select(i) }
+                    .clip(RoundedCornerShape(50))
+                    .background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (on) t.selectedIcon else t.icon, null, tint = fg)
+                    AnimatedVisibility(on, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                        Text(t.label, style = Flow.type.label, color = fg, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+                    }
                 }
             }
         }

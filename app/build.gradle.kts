@@ -68,6 +68,8 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        // Material 3 Expressive (MaterialExpressiveTheme, MotionScheme.expressive, button groups, LoadingIndicator).
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
     }
 }
 
@@ -95,7 +97,6 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
-    implementation(libs.haze)
     implementation(libs.coil.compose)
 
 

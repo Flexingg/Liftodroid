@@ -33,6 +33,7 @@ import app.liftodroid.domain.Weight
 import app.liftodroid.domain.describe
 import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.flowCard
+import app.liftodroid.ui.components.toneCard
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
@@ -72,15 +73,18 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
                 style = Flow.type.label, color = c.textSecondary,
             )
 
+            // Every stat its own color, like the watch's summary tiles.
+            val ms = androidx.compose.material3.MaterialTheme.colorScheme
+            val t = Flow.tones
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-                Stat("Time", if (summary.edited) "—" else "${summary.durationMin} min", Modifier.weight(1f))
-                Stat("Sets", summary.totalSets.toString(), Modifier.weight(1f))
-                Stat("Volume", volumeLabel(summary.volume, summary.unit.suffix), Modifier.weight(1f))
+                Stat("Time", if (summary.edited) "—" else "${summary.durationMin} min", Modifier.weight(1f), ms.primaryContainer, ms.onPrimaryContainer)
+                Stat("Sets", summary.totalSets.toString(), Modifier.weight(1f), ms.secondaryContainer, ms.onSecondaryContainer)
+                Stat("Volume", volumeLabel(summary.volume, summary.unit.suffix), Modifier.weight(1f), ms.tertiaryContainer, ms.onTertiaryContainer)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
-                Stat("Reps", summary.totalReps.toString(), Modifier.weight(1f))
-                Stat("Records", summary.prs.size.toString(), Modifier.weight(1f), highlight = summary.prs.isNotEmpty())
-                Stat("Exercises", summary.exercises.size.toString(), Modifier.weight(1f))
+                Stat("Reps", summary.totalReps.toString(), Modifier.weight(1f), t.rest.container, t.rest.content)
+                Stat("Records", summary.prs.size.toString(), Modifier.weight(1f), t.record.container, t.record.content)
+                Stat("Exercises", summary.exercises.size.toString(), Modifier.weight(1f), t.done.container, t.done.content)
             }
 
             if (summary.prs.isNotEmpty()) {
@@ -144,35 +148,35 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
 }
 
 @Composable
-private fun Stat(label: String, value: String, modifier: Modifier, highlight: Boolean = false) {
-    val c = Flow.colors
-    Column(modifier.flowCard(FlowRadius.card, glow = if (highlight) c.record else Color.Unspecified).padding(FlowSpace.s12)) {
-        Text(label.uppercase(), style = Flow.type.caption, color = c.textSecondary, maxLines = 1)
-        Text(value, style = Flow.type.titleMd, color = if (highlight) c.record else c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun Stat(label: String, value: String, modifier: Modifier, container: Color, content: Color) {
+    Column(modifier.toneCard(FlowRadius.card, container).padding(FlowSpace.s12)) {
+        Text(label.uppercase(), style = Flow.type.caption, color = content.copy(alpha = 0.8f), maxLines = 1)
+        Text(value, style = Flow.type.titleMd, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun PrRow(pr: PrEvent) {
     val c = Flow.colors
+    val rt = Flow.tones.record
     Row(
-        Modifier.fillMaxWidth().flowCard(FlowRadius.card, glow = c.record).padding(FlowSpace.s16),
+        Modifier.fillMaxWidth().toneCard(FlowRadius.card, rt.container).padding(FlowSpace.s16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.EmojiEvents, null, tint = c.record)
+        Icon(Icons.Rounded.EmojiEvents, null, tint = rt.accent)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(pr.exercise, style = Flow.type.bodyLg, color = c.textPrimary)
+            Text(pr.exercise, style = Flow.type.bodyLg, color = rt.content)
             Text(
                 when (pr.kind) {
                     PrEvent.Kind.E1RM -> "Estimated 1RM ${Weight.formatNumber1(pr.value.value)} ${pr.value.unit.suffix}"
                     PrEvent.Kind.REPS -> "${pr.reps} reps at ${pr.value.display()}"
                 },
-                style = Flow.type.label, color = c.record,
+                style = Flow.type.label, color = rt.content.copy(alpha = 0.85f),
             )
         }
         pr.previous?.let { prev ->
-            Text("+${Weight.formatNumber1(pr.value.value - prev.to(pr.value.unit).value)} ${pr.value.unit.suffix}", style = Flow.type.label, color = c.textSecondary)
+            Text("+${Weight.formatNumber1(pr.value.value - prev.to(pr.value.unit).value)} ${pr.value.unit.suffix}", style = Flow.type.label, color = rt.content)
         }
     }
 }

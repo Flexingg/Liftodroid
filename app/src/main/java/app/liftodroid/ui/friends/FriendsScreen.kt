@@ -87,8 +87,6 @@ import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
-import app.liftodroid.ui.theme.LocalHazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -406,7 +404,7 @@ fun FriendsContent(app: AppContainer, bottomPad: Dp, modifier: Modifier = Modifi
         modifier = modifier.fillMaxSize().background(c.bgBase),
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().haze(LocalHazeState.current),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FlowSpace.screenMargin,
                 end = FlowSpace.screenMargin,

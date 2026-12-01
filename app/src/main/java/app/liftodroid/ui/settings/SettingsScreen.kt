@@ -1,5 +1,9 @@
 package app.liftodroid.ui.settings
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.layout.size
+
 import androidx.compose.animation.animateColorAsState
 import app.liftodroid.ui.components.flowPressable
 import androidx.compose.material3.Icon
@@ -266,7 +270,7 @@ fun SettingsContent(
                     Switch(
                         checked = barbellEnabled,
                         onCheckedChange = onBarbellEnabled,
-                        colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                        thumbContent = if (barbellEnabled) ({ Icon(Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize)) }) else null,
                     )
                     Spacer(Modifier.padding(horizontal = 4.dp))
                 }
@@ -477,7 +481,10 @@ private fun FoldableCard(
 ) {
     val c = Flow.colors
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(defaultExpanded) }
-    Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
+    val ms = androidx.compose.material3.MaterialTheme.colorScheme
+    // Open cards take the secondary container color, so what you're editing stands out.
+    val bg by androidx.compose.animation.animateColorAsState(if (expanded) ms.secondaryContainer else ms.surfaceContainer, Flow.motion.gentle(), label = "fold")
+    Column(Modifier.fillMaxWidth().clip(FlowRadius.card).background(bg).animateContentSize(Flow.motion.morph())) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -493,7 +500,7 @@ private fun FoldableCard(
                 Switch(
                     checked = trailingSwitch.first,
                     onCheckedChange = trailingSwitch.second,
-                    colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                    thumbContent = if (trailingSwitch.first) ({ Icon(Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize)) }) else null,
                 )
                 Spacer(Modifier.padding(horizontal = 4.dp))
             }
@@ -541,7 +548,7 @@ private fun FoldableSubGroup(
                 Switch(
                     checked = trailingSwitch.first,
                     onCheckedChange = trailingSwitch.second,
-                    colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                    thumbContent = if (trailingSwitch.first) ({ Icon(Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize)) }) else null,
                 )
                 Spacer(Modifier.padding(horizontal = 4.dp))
             }
@@ -646,7 +653,7 @@ private fun RepCountingSettings(h: HeadphonePrefs, onHeadphone: (HeadphonePrefs)
 
 @Composable
 private fun Section(title: String) {
-    Text(title.uppercase(), style = Flow.type.caption, color = Flow.colors.textSecondary, modifier = Modifier.padding(top = FlowSpace.s8, start = 4.dp))
+    Text(title, style = Flow.type.label, color = androidx.compose.material3.MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = FlowSpace.s12, start = 8.dp))
 }
 
 /**

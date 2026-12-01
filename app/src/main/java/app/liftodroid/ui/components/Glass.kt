@@ -8,23 +8,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.unit.dp
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowBlur
 import app.liftodroid.ui.theme.GlassLevel
-import app.liftodroid.ui.theme.LocalGlassEnabled
-import app.liftodroid.ui.theme.LocalHazeState
-import dev.chrisbanes.haze.HazeProgressive
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
 
+/** Surface emphasis. (The name is historical: these are tonal Material containers now, not blurred glass.) */
 enum class Glass { Thin, Regular, Thick }
 
 @Composable
@@ -35,77 +28,49 @@ fun Glass.level(): GlassLevel = when (this) {
 }
 
 /**
- * Frosted glass + contour glow. Blur comes from Haze over whatever was marked `Modifier.haze(...)`
- * beneath; where blur is unavailable or reduce-transparency is on, the fill is already opaque
- * (see FlowColors.opaque) and only the 1px contour remains, as a divider.
- *
- * [glow] = light-as-signal: tints the contour with a state colour (accent / rest / record) plus a
- * soft outer halo. Animated, so state changes read as light shifting, not a hard swap.
+ * Floating chrome surface: a high-emphasis tonal container (Material 3 Expressive has no blur, it has color).
+ * [glow] = state as color: the container is tinted toward it and gets a 2dp edge in it (accent / rest / record),
+ * animated, so a state change reads as the surface changing color.
  */
+@Suppress("UNUSED_PARAMETER")
 fun Modifier.glass(
     shape: Shape,
     level: Glass = Glass.Regular,
     glow: Color = Color.Unspecified,
-    /** Haze progressive blur (AGSL shader, API 33+). Unverified on device and unused for now. */
     progressiveTop: Boolean = false,
 ): Modifier = composed {
-    val c = Flow.colors
-    val lvl = level.level()
-    val glowColor by animateColorAsState(if (glow.isSpecified) glow else Color.Transparent, Flow.motion.gentle(), label = "glow")
-    val contour = if (glow.isSpecified) {
-        Brush.verticalGradient(listOf(glowColor.copy(alpha = 0.6f), glowColor.copy(alpha = 0.25f)))
-    } else {
-        Brush.verticalGradient(listOf(c.contourTop, c.contourBottom))
-    }
-    val glassOn = LocalGlassEnabled.current
-    val haze = LocalHazeState.current
-
-    this
-        .drawBehind {
-            if (glowColor.alpha > 0f) {
-                // Outer halo, ~12dp: a radial falloff drawn under the surface.
-                drawRoundRectGlow(glowColor.copy(alpha = glowColor.alpha * if (c.isDark) 0.18f else 0.25f))
-            }
-        }
-        .shadow(if (c.isDark) 0.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.08f))
-        .clip(shape)
-        .then(
-            if (glassOn) {
-                Modifier.hazeChild(haze, HazeStyle(backgroundColor = c.bgBase, tint = HazeTint(lvl.fill), blurRadius = lvl.blur, noiseFactor = 0f)) {
-                    if (progressiveTop) progressive = HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
-                }
-            } else {
-                Modifier.background(lvl.fill)
-            },
-        )
-        .border(1.dp, contour, shape)
+    val base = level.level().fill
+    tonal(shape, base, glow)
 }
 
-/** Calm, near-opaque content card: content stays readable, chrome is what floats. */
+/** Content card: a tonal container. [glow] tints it toward a state color and outlines it, as above. */
 fun Modifier.flowCard(shape: Shape, glow: Color = Color.Unspecified): Modifier = composed {
-    val c = Flow.colors
-    val glowColor by animateColorAsState(if (glow.isSpecified) glow else Color.Transparent, Flow.motion.gentle(), label = "cardGlow")
-    this
-        .drawBehind { if (glowColor.alpha > 0f) drawRoundRectGlow(glowColor.copy(alpha = 0.22f)) }
-        .clip(shape)
-        .background(if (c.isDark) c.surfaceRaised else c.surfaceSolid)
-        .border(
-            if (glowColor.alpha > 0f) 1.5.dp else 1.dp,
-            if (glowColor.alpha > 0f) Brush.verticalGradient(listOf(glowColor.copy(alpha = 0.7f), glowColor.copy(alpha = 0.3f)))
-            else Brush.verticalGradient(listOf(c.contourTop, c.contourBottom)),
-            shape,
-        )
+    tonal(shape, Flow.colors.surfaceSolid, glow)
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRoundRectGlow(color: Color) {
-    val spread = 12.dp.toPx()
-    for (i in 3 downTo 1) {
-        val inset = -spread * i / 3f
-        drawRoundRect(
-            color = color.copy(alpha = color.alpha / (i + 1)),
-            topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(28.dp.toPx() + spread * i / 3f),
-        )
-    }
+@Composable
+private fun Modifier.tonal(shape: Shape, base: Color, glow: Color): Modifier {
+    val motion = Flow.motion
+    val glowColor by animateColorAsState(if (glow.isSpecified) glow else Color.Transparent, motion.gentle(), label = "glow")
+    val fill by animateColorAsState(
+        if (glow.isSpecified) glow.copy(alpha = if (Flow.colors.isDark) 0.16f else 0.12f).compositeOver(base) else base,
+        motion.gentle(), label = "fill",
+    )
+    return this
+        .clip(shape)
+        .background(fill)
+        .then(if (glowColor.alpha > 0f) Modifier.border(2.dp, glowColor, shape) else Modifier)
+}
+
+/** A solid tonal container in [color] (primaryContainer, tertiaryContainer, a state tone…): the colorful cards. */
+fun Modifier.toneCard(shape: Shape, color: Color): Modifier = this.clip(shape).background(color)
+
+/**
+ * One row of a Material 3 Expressive grouped list: rows sit 2dp apart, the group's outer corners are large and
+ * the inner ones small, so a list reads as one rounded block made of pieces.
+ */
+fun Modifier.groupedRow(index: Int, count: Int, color: Color, outer: androidx.compose.ui.unit.Dp = 24.dp, inner: androidx.compose.ui.unit.Dp = 6.dp): Modifier {
+    val top = if (index == 0) outer else inner
+    val bottom = if (index == count - 1) outer else inner
+    return this.clip(androidx.compose.foundation.shape.RoundedCornerShape(top, top, bottom, bottom)).background(color)
 }

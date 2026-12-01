@@ -30,11 +30,9 @@ import app.liftodroid.ui.shell.FloatingIsland
 import app.liftodroid.ui.shell.IslandTab
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowTheme
-import app.liftodroid.ui.theme.LocalHazeState
 import app.liftodroid.ui.workout.ActiveSetFlowCard
 import app.liftodroid.ui.workout.SetFlowState
 import app.liftodroid.ui.workout.SetTarget
-import dev.chrisbanes.haze.haze
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,10 +40,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * Draws every glass component with blur ON over a Modifier.haze source, laid out the way the real
- * screens do it. Haze throws from draw() on misuse, and compose tests only draw when a capture asks.
- */
+/** Draws the floating chrome over scrolling content, laid out the way the real screens do it. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -63,7 +58,7 @@ class GlassDrawTest {
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = false) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    LazyColumn(Modifier.fillMaxSize().haze(LocalHazeState.current)) {
+                    LazyColumn(Modifier.fillMaxSize()) {
                         items((1..30).toList()) { Text("Row $it", color = Color.White, modifier = Modifier.padding(16.dp)) }
                     }
                     FloatingIsland(
@@ -74,20 +69,5 @@ class GlassDrawTest {
             }
         }
         compose.drawFrame()
-    }
-
-    /** Negative control: proves these tests really draw. This is the exact mistake that crashed v1.0.0. */
-    @Test fun glassInsideItsOwnHazeSourceThrowsOnDraw() {
-        val thrown = runCatching {
-            compose.setContent {
-                FlowTheme(dark = true, reduceTransparency = false) {
-                    Box(Modifier.fillMaxSize().haze(LocalHazeState.current)) {
-                        Box(Modifier.size(100.dp).glass(FlowRadius.pill, Glass.Thin))
-                    }
-                }
-            }
-            compose.drawFrame()
-        }.exceptionOrNull()
-        org.junit.Assert.assertTrue("expected Haze to reject this layout, got $thrown", generateSequence(thrown) { it.cause }.any { it is IllegalArgumentException && it.message!!.contains("descendants of each other") })
     }
 }
