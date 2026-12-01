@@ -50,7 +50,8 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
     val upNext by vm.upNext.collectAsStateWithLifecycle()
     val days by vm.days.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
-    val health by vm.health.collectAsStateWithLifecycle()
+    // Not read here: a heart-rate reading must only redraw the chips that show it, not the whole tree.
+    val healthState = vm.health.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val finishing by vm.finishing.collectAsStateWithLifecycle()
     val finishedRemote by vm.finishedRemote.collectAsStateWithLifecycle()
@@ -100,7 +101,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                         s != null -> SummaryScreen(s, liftosaurSaved = finishedRemote?.startTime == s.startTime, onDone = vm::dismissSummary)
                         live != null && w != null -> WorkoutPager(
                             ui = w,
-                            health = health,
+                            health = { healthState.value },
                             sync = sync,
                             ambient = ambient,
                             jumpToSet = jumpToSet,
@@ -118,6 +119,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             onDiscard = { nav.navigate(Routes.DISCARD) },
                             onSettings = { nav.navigate(Routes.SETTINGS) },
                             onRetrySync = vm::retrySync,
+                            onPrimary = { vm.primaryAction { nav.navigate(Routes.FINISH) } },
                         )
                         live != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(32.dp)) }
                         else -> UpNextScreen(

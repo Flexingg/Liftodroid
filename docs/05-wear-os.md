@@ -67,6 +67,23 @@ gesture, Pixel Watch 3 and newer, `Modifier.oneHandedGesture`):
 
 Discard is the one action deliberately **not** on the gesture.
 
+During a workout the double pinch always means "the set card's action" (log the set, skip rest, stop the hold, or
+finish), wherever you are. The card's button holds the gesture while it's on screen; a catch-all on the whole pager
+covers every other moment (mid-swipe, while the card morphs, on the side pages) and swipes back to the set card.
+Without it Wear OS falls back to scrolling the pager. While the card morphs, only the incoming card may answer, so
+a pinch can never log the next set by accident.
+
+### Staying fast
+
+* Nothing ticks at the top of the tree. The workout state is recomputed off the main thread, only when the workout,
+  the card's inputs, settings or the rest deadline change. Countdowns tick inside the few composables that draw
+  them (the rest ring redraws at 5 Hz without recomposing; numerals recompose once a second).
+* Heart rate is read inside the chips that show it, so a new reading redraws a chip, not the screen.
+* The foreground service builds its notification off the main thread and re-posts it only when what it shows
+  changes.
+* Releases ship the watch as an optimized (R8, non-debuggable) build: a debuggable Compose app is several times
+  slower, which a watch feels.
+
 ### Pages during a workout
 
 ```

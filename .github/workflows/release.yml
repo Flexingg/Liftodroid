@@ -58,9 +58,11 @@ jobs:
             cp app/build/outputs/apk/release/app-release.apk "LiftoDroid-$VERSION_NAME.apk"
             cp wear/build/outputs/apk/release/wear-release.apk "LiftoDroid-Wear-$VERSION_NAME.apk"
           else
-            ./gradlew :app:assembleDebug :wear:assembleDebug $ARGS
+            # The watch always ships as an optimized release build (R8, not debuggable): a debuggable Compose app is
+            # several times slower, which a watch feels. :wear's release build is signed with the same fixed key.
+            ./gradlew :app:assembleDebug :wear:assembleRelease $ARGS
             cp app/build/outputs/apk/debug/app-debug.apk "LiftoDroid-$VERSION_NAME.apk"
-            cp wear/build/outputs/apk/debug/wear-debug.apk "LiftoDroid-Wear-$VERSION_NAME.apk"
+            cp wear/build/outputs/apk/release/wear-release.apk "LiftoDroid-Wear-$VERSION_NAME.apk"
           fi
 
       - name: Publish release

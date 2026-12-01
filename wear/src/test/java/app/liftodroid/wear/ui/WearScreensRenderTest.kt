@@ -81,14 +81,16 @@ class WearScreensRenderTest {
         val targets = SetFlow.targets(w, unit = unit)
         val flow = SetFlow.resolve(w, emptySet(), restEndsAt, 180, phase, focusSet, false, now, unit)
         val t = targets.firstOrNull { it.setId == (focusSet ?: (phase as? LocalPhase.Logging)?.setId) } ?: SetFlow.executionOrder(targets).firstOrNull { it.completed == null } ?: targets.last()
-        return WorkoutUi(a, flow, targets, SetFlow.executionOrder(targets), unit, (phase as? LocalPhase.Logging)?.draft ?: SetDraft.from(t), focus, now)
+        return WorkoutUi(a, flow, targets, SetFlow.executionOrder(targets), unit, (phase as? LocalPhase.Logging)?.draft ?: SetDraft.from(t), focus)
     }
 
     private val noActions = SetPageActions({}, {}, {}, {}, {}, {}, {})
     private val health = LiveHealth(tracking = true, heartRate = 128, kcal = 212.0)
 
     private fun render(name: String, content: @Composable () -> Unit) {
-        compose.setContent { LiftoWearTheme { AppScaffold { content() } } }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalNow provides { now }) { LiftoWearTheme { AppScaffold { content() } } }
+        }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         save(name)
@@ -114,7 +116,7 @@ class WearScreensRenderTest {
     }
 
     @Test fun setCard() {
-        render("1_set") { SetPage(ui(), 128, active = true, ambient = false, actions = noActions) }
+        render("1_set") { SetPage(ui(), { 128 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("Squat").assertExists()
         compose.onNodeWithText("Set 2 of 3").assertExists()
         compose.onNodeWithText("225").assertExists()
@@ -122,44 +124,44 @@ class WearScreensRenderTest {
     }
 
     @Test fun setCardWeightSelected() {
-        render("2_set_weight") { SetPage(ui(focus = Field.Weight), 128, active = true, ambient = false, actions = noActions) }
+        render("2_set_weight") { SetPage(ui(focus = Field.Weight), { 128 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("lb").assertExists()
     }
 
     @Test fun setCardWithRpe() {
         val w = workout.copy(entries = workout.entries.mapIndexed { i, e -> if (i == 0) e.copy(sets = e.sets.map { it.copy(completed = CompletedSet(5, weight = "225lb")) }) else e })
-        render("3_set_rpe") { SetPage(ui(w), 131, active = true, ambient = false, actions = noActions) }
+        render("3_set_rpe") { SetPage(ui(w), { 131 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("Bench Press").assertExists()
         compose.onNodeWithText("RPE").assertExists()
     }
 
     @Test fun rest() {
-        render("4_rest") { SetPage(ui(restEndsAt = now + 107_000), 142, active = true, ambient = false, actions = noActions) }
+        render("4_rest") { SetPage(ui(restEndsAt = now + 107_000), { 142 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("REST").assertExists()
         compose.onNodeWithText("1:47").assertExists()
     }
 
     @Test fun restAmbient() {
-        render("5_rest_ambient") { SetPage(ui(restEndsAt = now + 107_000), 142, active = true, ambient = true, actions = noActions) }
+        render("5_rest_ambient") { SetPage(ui(restEndsAt = now + 107_000), { 142 }, active = true, ambient = true, actions = noActions) }
         compose.onNodeWithText("REST").assertExists()
     }
 
     @Test fun hold() {
         val w = workout.copy(entries = workout.entries.map { e -> e.copy(sets = e.sets.map { if (it.setTimer == null) it.copy(completed = CompletedSet(it.reps, weight = it.weight)) else it }) })
-        render("6_hold") { SetPage(ui(w, phase = LocalPhase.Holding("pa", now - 41_000)), 118, active = true, ambient = false, actions = noActions) }
+        render("6_hold") { SetPage(ui(w, phase = LocalPhase.Holding("pa", now - 41_000)), { 118 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("Plank").assertExists()
         compose.onNodeWithText("0:41").assertExists()
     }
 
     @Test fun complete() {
         val w = workout.copy(entries = workout.entries.map { e -> e.copy(sets = e.sets.map { it.copy(completed = CompletedSet(it.reps, weight = it.weight, setTimer = it.setTimer)) }) })
-        render("7_complete") { SetPage(ui(w), 110, active = true, ambient = false, actions = noActions) }
+        render("7_complete") { SetPage(ui(w), { 110 }, active = true, ambient = false, actions = noActions) }
         compose.onNodeWithText("Finish").assertExists()
     }
 
     @Test fun pager() {
         render("8_pager_controls") {
-            WorkoutPager(ui(), health, DrainResult.Done, false, 0, noActions, {}, {}, {}, {}, {})
+            WorkoutPager(ui(), { health }, DrainResult.Done, false, 0, noActions, {}, {}, {}, {}, {}, {})
         }
         compose.onNodeWithText("Done").assertExists()
     }

@@ -23,7 +23,14 @@ import app.liftodroid.wear.data.WearPrefs
 import app.liftodroid.wear.session.FinishedSummary
 import app.liftodroid.wear.session.LiveHealth
 import app.liftodroid.wear.session.WorkoutController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +38,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
@@ -64,7 +70,6 @@ data class WorkoutUi(
     /** What Done will log for the set on the card (prefilled from the target: "as prescribed" is zero edits). */
     val draft: SetDraft?,
     val focus: Field,
-    val now: Long,
 ) {
     /** The set the card is about: the one to do, being edited, or held. */
     val target: SetTarget? get() = when (val f = flow) {
@@ -108,13 +113,11 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     private val focusSetId = MutableStateFlow<String?>(null)
     private val drafts = MutableStateFlow<Map<String, SetDraft>>(emptyMap())
     private val focusField = MutableStateFlow<Field?>(null)
-    private val clock = MutableStateFlow(System.currentTimeMillis())
 
     /** Validating a typed API key. */
     val keyCheck = MutableStateFlow<String?>(null)
 
     init {
-        viewModelScope.launch { while (isActive) { clock.value = System.currentTimeMillis(); delay(250) } }
         viewModelScope.launch {
             if (c.settings.apiKey() == null) {
                 PhoneBridge.pullConfig(app)
@@ -133,8 +136,23 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     private val inputs = combine(phase, focusSetId, drafts, focusField) { p, f, d, ff -> Inputs(p, f, d, ff) }
     private data class Inputs(val phase: LocalPhase, val focusSetId: String?, val drafts: Map<String, SetDraft>, val field: Field?)
 
-    val workout: StateFlow<WorkoutUi?> = combine(active, inputs, prefs, clock) { a, i, p, now ->
+    /**
+     * Emits once now and once more the moment the current rest runs out, so the card flips from rest to the next set
+     * without anything ticking. (Countdowns tick inside the few composables that draw them, nowhere else.)
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val restBoundary = active.map { it?.restEndsAtMs ?: 0L }.distinctUntilChanged().flatMapLatest { endsAt ->
+        flow {
+            emit(Unit)
+            val wait = endsAt - System.currentTimeMillis()
+            if (wait > 0) { delay(wait + 50); emit(Unit) }
+        }
+    }
+
+    /** Recomputed only when the workout, the card's inputs, settings or the rest state change; never on a timer. */
+    val workout: StateFlow<WorkoutUi?> = combine(active, inputs, prefs, restBoundary) { a, i, p, _ ->
         if (a == null || p == null) return@combine null
+        val now = System.currentTimeMillis()
         val unit = p.unitPref.resolve(SetFlow.observedUnit(a.workout))
         val targets = SetFlow.targets(a.workout, a.pendingRewriteSetIds, unit)
         val flow = SetFlow.resolve(a.workout, a.pendingRewriteSetIds, a.restEndsAtMs, a.restTotalSec, i.phase, i.focusSetId, false, now, unit)
@@ -145,10 +163,24 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
             else -> null
         }
         val draft = target?.let { t -> (flow as? SetFlowState.Logging)?.draft ?: i.drafts[t.setId] ?: SetDraft.from(t) }
-        val ui = WorkoutUi(a, flow, targets, SetFlow.executionOrder(targets), unit, draft, Field.Reps, now)
+        val ui = WorkoutUi(a, flow, targets, SetFlow.executionOrder(targets), unit, draft, Field.Reps)
         val fields = target?.let(ui::fields).orEmpty()
         ui.copy(focus = i.field?.takeIf { it in fields } ?: fields.firstOrNull { it == Field.Reps } ?: fields.firstOrNull() ?: Field.Reps)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The double pinch from anywhere in the workout: whatever the set card's main action is right now. */
+    fun primaryAction(onFinish: () -> Unit) {
+        when (workout.value?.flow) {
+            is SetFlowState.Ready, is SetFlowState.Logging -> logCurrent()
+            is SetFlowState.Holding -> stopHold()
+            is SetFlowState.Resting -> skipRest()
+            SetFlowState.Complete -> onFinish()
+            null -> Unit
+        }
+    }
 
     // ------------------------------------------------------------------ up next
 
@@ -212,6 +244,8 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     /** Done / Log / Update: log the card's set exactly as shown. */
     fun logCurrent() = viewModelScope.launch {
         val ui = workout.value ?: return@launch
+        // Only a card showing a set can log one (a stale tap or pinch during the rest morph must not log the next set).
+        if (ui.flow !is SetFlowState.Ready && ui.flow !is SetFlowState.Logging) return@launch
         val t = ui.target ?: return@launch
         val p = prefs.value ?: return@launch
         if (ui.flow is SetFlowState.Ready && t.isTimed) {

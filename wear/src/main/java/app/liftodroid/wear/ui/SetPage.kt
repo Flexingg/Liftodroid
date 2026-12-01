@@ -27,6 +27,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -65,7 +68,7 @@ class SetPageActions(
  * hold, and "all done", with the main action always at the bottom edge and on the double pinch.
  */
 @Composable
-fun SetPage(ui: WorkoutUi, heartRate: Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
+fun SetPage(ui: WorkoutUi, heartRate: () -> Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
     AnimatedContent(
         targetState = ui.flow,
         contentKey = { it.phaseKey },
@@ -75,6 +78,8 @@ fun SetPage(ui: WorkoutUi, heartRate: Int?, active: Boolean, ambient: Boolean, a
         },
         label = "setCard",
     ) { flow ->
+        // While the card morphs, the outgoing card is still composed: only the incoming one may hold the gesture.
+        val active = active && flow.phaseKey == ui.flow.phaseKey
         when (flow) {
             is SetFlowState.Ready, is SetFlowState.Logging -> {
                 val t = ui.target ?: return@AnimatedContent
@@ -88,7 +93,7 @@ fun SetPage(ui: WorkoutUi, heartRate: Int?, active: Boolean, ambient: Boolean, a
 }
 
 @Composable
-private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: Int?, active: Boolean, actions: SetPageActions) {
+private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> Int?, active: Boolean, actions: SetPageActions) {
     val logging = ui.flow as? SetFlowState.Logging
     val adding = logging?.adding != null
     val fields = ui.fields(t)
@@ -186,13 +191,15 @@ private fun InfoLine(t: SetTarget, d: SetDraft) {
 }
 
 @Composable
-private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
+private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: () -> Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
     val totalMs = (r.totalSec * 1000L).coerceAtLeast(1)
-    val left = (r.endsAtMs - ui.now).coerceAtLeast(0)
+    // 5 Hz for the ring (read only while drawing it), and the numerals recompose once a second.
+    val clock = rememberTicker(if (ambient) 60_000L else 200L)
+    val secondsLeft by remember(r.endsAtMs) { derivedStateOf { ((r.endsAtMs - clock.value).coerceAtLeast(0) + 999) / 1000 } }
     Box(Modifier.fillMaxSize().crownSteps(active, threshold = 90f) { actions.onAdjustRest(it * 15) }) {
         if (!ambient) {
             CircularProgressIndicator(
-                progress = { left.toFloat() / totalMs },
+                progress = { (r.endsAtMs - clock.value).coerceAtLeast(0).toFloat() / totalMs },
                 modifier = Modifier.fillMaxSize().padding(3.dp),
                 startAngle = ArcStart, endAngle = ArcEnd, strokeWidth = 9.dp,
                 colors = ProgressIndicatorDefaults.colors(indicatorColor = LiftoTones.Rest.accent, trackColor = LiftoTones.Rest.container),
@@ -213,7 +220,7 @@ private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: Int?, ac
                     FilledTonalIconButton(onClick = { actions.onAdjustRest(-15) }, modifier = Modifier.size(IconButtonDefaults.ExtraSmallButtonSize)) {
                         Icon(Icons.Rounded.Remove, contentDescription = "15 seconds less")
                     }
-                    Text(Fmt.clock(left), style = MaterialTheme.typography.numeralMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(Fmt.clock(secondsLeft * 1000), style = MaterialTheme.typography.numeralMedium, color = MaterialTheme.colorScheme.onSurface)
                     FilledTonalIconButton(onClick = { actions.onAdjustRest(15) }, modifier = Modifier.size(IconButtonDefaults.ExtraSmallButtonSize)) {
                         Icon(Icons.Rounded.Add, contentDescription = "15 seconds more")
                     }
@@ -240,24 +247,25 @@ private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: Int?, ac
 }
 
 @Composable
-private fun HoldCard(ui: WorkoutUi, h: SetFlowState.Holding, heartRate: Int?, active: Boolean, actions: SetPageActions) {
+private fun HoldCard(ui: WorkoutUi, h: SetFlowState.Holding, heartRate: () -> Int?, active: Boolean, actions: SetPageActions) {
     val t = h.target
-    val held = (ui.now - h.startedAtMs).coerceAtLeast(0)
     val targetMs = ((t.holdSec ?: 0) * 1000L).coerceAtLeast(1)
+    val clock = rememberTicker(200L)
+    val heldSec by remember(h.startedAtMs) { derivedStateOf { (clock.value - h.startedAtMs).coerceAtLeast(0) / 1000 } }
     Box(Modifier.fillMaxSize()) {
         CircularProgressIndicator(
-            progress = { (held.toFloat() / targetMs).coerceAtMost(1f) },
+            progress = { ((clock.value - h.startedAtMs).coerceAtLeast(0).toFloat() / targetMs).coerceAtMost(1f) },
             modifier = Modifier.fillMaxSize().padding(3.dp),
             startAngle = ArcStart, endAngle = ArcEnd, strokeWidth = 9.dp,
             colors = ProgressIndicatorDefaults.colors(
-                indicatorColor = if (held >= targetMs) LiftoTones.Done.accent else MaterialTheme.colorScheme.primary,
+                indicatorColor = if (heldSec * 1000 >= targetMs) LiftoTones.Done.accent else MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ),
         )
         Column(Modifier.fillMaxWidth().padding(top = 34.dp, start = 22.dp, end = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (t.isUnilateral) Pill(if (h.leftSideDoneSec == null) "Right side" else "Left side", LiftoTones.lift())
             CenterText(t.exerciseName, MaterialTheme.typography.titleSmall, maxLines = 1)
-            Text(Fmt.clock(held), style = MaterialTheme.typography.numeralLarge)
+            Text(Fmt.clock(heldSec * 1000), style = MaterialTheme.typography.numeralLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("of ${Fmt.clock(targetMs)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HeartRate(heartRate)
@@ -279,9 +287,9 @@ private fun CompleteCard(ui: WorkoutUi, active: Boolean, actions: SetPageActions
         Column(Modifier.fillMaxWidth().padding(top = 36.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconBadge(Icons.Rounded.EmojiEvents, LiftoTones.Record, size = 44.dp)
             CenterText("Every set done", MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
-            Text(
-                "${ui.loggedSets} sets · ${Fmt.elapsed(ui.now - ui.active.workout.startTime)}",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ElapsedText(
+                ui.active.workout.startTime, MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, prefix = "${ui.loggedSets} sets · ",
             )
         }
         PinchEdgeButton(onClick = actions.onFinish, pinchLabel = "Finish workout", pinchActive = active, modifier = Modifier.align(Alignment.BottomCenter)) {
