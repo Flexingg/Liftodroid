@@ -24,7 +24,10 @@ import app.liftodroid.wear.R
 import app.liftodroid.wear.container
 import app.liftodroid.wear.data.WearPrefs
 import app.liftodroid.wear.ui.targetLine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -50,9 +53,11 @@ class WorkoutService : LifecycleService() {
         startInForeground(build(null, null))
         val c = container
         lifecycleScope.launch {
+            // Off the main thread: building the notification walks the whole workout, and the UI needs those frames.
             combine(c.workouts.active, c.settings.prefs) { a, p -> a to p }
                 .distinctUntilChanged()
-                .collect { (a, p) -> onState(a, p) }
+                .flowOn(Dispatchers.Default)
+                .collect { (a, p) -> withContext(Dispatchers.Default) { onState(a, p) } }
         }
     }
 
@@ -69,12 +74,24 @@ class WorkoutService : LifecycleService() {
             started = true
             if (p.healthTracking && !c.tracker.live.value.tracking) c.tracker.start(a.workout.startTime)
         }
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, build(a, p))
+        notifyIfChanged(a, p)
         if (a.restEndsAtMs != restFor) {
             restFor = a.restEndsAtMs
             restJob?.cancel()
             if (a.restEndsAtMs > System.currentTimeMillis()) restJob = lifecycleScope.launch { countdown(a.restEndsAtMs, p.restHaptics) }
         }
+    }
+
+    private var lastShown: Any? = null
+
+    /** Re-post the notification / Ongoing Activity only when what it shows changed, not on every write. */
+    private fun notifyIfChanged(a: ActiveWorkout, p: WearPrefs) {
+        val next = SetFlow.executionOrder(SetFlow.targets(a.workout, a.pendingRewriteSetIds, p.unitPref.resolve(SetFlow.observedUnit(a.workout))))
+            .firstOrNull { it.completed == null }
+        val key = listOf(a.workout.dayName, next?.setId, next?.let(::targetLine), a.restEndsAtMs.takeIf { it > System.currentTimeMillis() })
+        if (key == lastShown) return
+        lastShown = key
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, build(a, p))
     }
 
     private suspend fun countdown(endsAt: Long, haptics: Boolean) {
@@ -93,9 +110,7 @@ class WorkoutService : LifecycleService() {
             if (haptics) container.restAlarm.restOver()
             wakeScreen(pm)
             // The rest deadline passed: refresh the chip so it says what's next instead of a frozen timer.
-            container.workouts.active.first()?.let { a ->
-                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, build(a, container.settings.prefs.first()))
-            }
+            container.workouts.active.first()?.let { a -> notifyIfChanged(a, container.settings.prefs.first()) }
         } finally {
             if (lock.isHeld) lock.release()
         }

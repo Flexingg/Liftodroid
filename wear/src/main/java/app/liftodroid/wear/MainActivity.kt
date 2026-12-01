@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        vm.refreshUpNext()
+        // Mid-workout the outbox and Room are the truth; a server round-trip on every wrist raise just costs frames.
+        if (vm.active.value == null) vm.refreshUpNext()
     }
 }

@@ -81,8 +81,9 @@ fun ValueBox(
 }
 
 @Composable
-fun HeartRate(bpm: Int?, modifier: Modifier = Modifier) {
-    if (bpm == null) return
+fun HeartRate(heartRate: () -> Int?, modifier: Modifier = Modifier) {
+    // Read here, so a new reading (every second or so) redraws this chip and nothing around it.
+    val bpm = heartRate() ?: return
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Icon(Icons.Rounded.Favorite, contentDescription = "Heart rate", tint = LiftoTones.Heart.accent, modifier = Modifier.size(12.dp))
         Text("$bpm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)

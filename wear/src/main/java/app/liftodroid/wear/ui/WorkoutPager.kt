@@ -25,6 +25,14 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGestureAction
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGesturePriority
+import androidx.wear.compose.material3.onehandedgesture.oneHandedGesture
+import androidx.wear.compose.material3.onehandedgesture.rememberOneHandedGestureConfiguration
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +73,7 @@ const val PAGE_EXERCISES = 2
 @Composable
 fun WorkoutPager(
     ui: WorkoutUi,
-    health: LiveHealth,
+    health: () -> LiveHealth,
     sync: DrainResult,
     ambient: Boolean,
     jumpToSet: Int,
@@ -75,17 +83,37 @@ fun WorkoutPager(
     onDiscard: () -> Unit,
     onSettings: () -> Unit,
     onRetrySync: () -> Unit,
+    onPrimary: () -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = PAGE_SET) { 3 }
+    val scope = rememberCoroutineScope()
+    val primary by rememberUpdatedState(onPrimary)
+    // Catch-all for the double pinch. The set card's button holds it (Clickable) whenever it's on screen; this
+    // covers every other moment (mid-swipe, mid-morph, the side pages), which would otherwise fall through to the
+    // system default of scrolling the pager. It does the set card's action and brings the card back.
+    val catchAll = rememberOneHandedGestureConfiguration(
+        action = OneHandedGestureAction.Primary,
+        priority = OneHandedGesturePriority.Scrollable,
+    )
     // Coming back from the exercise list (a set was picked) or any change of set: show the set card.
     LaunchedEffect(jumpToSet) { if (jumpToSet > 0) pager.animateScrollToPage(PAGE_SET) }
     LaunchedEffect(ambient) { if (ambient) pager.scrollToPage(PAGE_SET) }
-    HorizontalPagerScaffold(pagerState = pager) {
+    HorizontalPagerScaffold(
+        pagerState = pager,
+        modifier = if (ambient) Modifier else Modifier.oneHandedGesture(
+            gestureConfiguration = catchAll,
+            onGestureLabel = "Next set",
+            onGesture = {
+                primary()
+                if (pager.currentPage != PAGE_SET) scope.launch { pager.animateScrollToPage(PAGE_SET) }
+            },
+        ),
+    ) {
         HorizontalPager(state = pager, userScrollEnabled = !ambient) { page ->
             val current = pager.currentPage == page && !pager.isScrollInProgress
             when (page) {
                 PAGE_CONTROLS -> ControlsPage(ui, health, sync, current, onFinish, onDiscard, onSettings, onRetrySync)
-                PAGE_SET -> SetPage(ui, health.heartRate, current, ambient, actions)
+                PAGE_SET -> SetPage(ui, { health().heartRate }, current, ambient, actions)
                 else -> ExercisesPage(ui, onOpenExercise)
             }
         }
@@ -95,7 +123,7 @@ fun WorkoutPager(
 @Composable
 private fun ControlsPage(
     ui: WorkoutUi,
-    health: LiveHealth,
+    health: () -> LiveHealth,
     sync: DrainResult,
     current: Boolean,
     onFinish: () -> Unit,
@@ -110,15 +138,15 @@ private fun ControlsPage(
             item {
                 ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(Fmt.elapsed(ui.now - ui.active.workout.startTime), style = MaterialTheme.typography.numeralSmall)
+                        ElapsedText(ui.active.workout.startTime, MaterialTheme.typography.numeralSmall)
                         Text("${ui.loggedSets} of ${ui.targets.size} sets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().transformedHeight(this, spec), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatTile(Icons.Rounded.Favorite, health.heartRate?.toString() ?: "--", health.note ?: "bpm", LiftoTones.Heart, Modifier.weight(1f))
-                    StatTile(Icons.Rounded.LocalFireDepartment, health.kcal?.toInt()?.toString() ?: "--", "kcal", LiftoTones.Warmup, Modifier.weight(1f))
+                    StatTile(Icons.Rounded.Favorite, { health().heartRate?.toString() ?: "--" }, { health().note ?: "bpm" }, LiftoTones.Heart, Modifier.weight(1f))
+                    StatTile(Icons.Rounded.LocalFireDepartment, { health().kcal?.toInt()?.toString() ?: "--" }, { "kcal" }, LiftoTones.Warmup, Modifier.weight(1f))
                 }
             }
             item {
@@ -160,14 +188,14 @@ private fun ControlsPage(
 }
 
 @Composable
-private fun StatTile(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String, tone: Tone, modifier: Modifier) {
+private fun StatTile(icon: androidx.compose.ui.graphics.vector.ImageVector, value: () -> String, label: () -> String, tone: Tone, modifier: Modifier) {
     Column(
         modifier.clip(RoundedCornerShape(22.dp)).background(tone.container).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, contentDescription = null, tint = tone.accent, modifier = Modifier.size(16.dp))
-        Text(value, style = MaterialTheme.typography.titleLarge, color = tone.content)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = tone.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value(), style = MaterialTheme.typography.titleLarge, color = tone.content)
+        Text(label(), style = MaterialTheme.typography.labelSmall, color = tone.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
