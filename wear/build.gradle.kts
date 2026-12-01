@@ -84,6 +84,11 @@ dependencies {
     implementation(libs.wear.lifecycle.service)
 
     implementation(libs.wear.core)
+    implementation(libs.wear.tiles)
+    implementation(libs.wear.protolayout)
+    implementation(libs.wear.protolayout.material3)
+    implementation(libs.wear.protolayout.expression)
+    implementation(libs.wear.complications.data.source.ktx)
     implementation(libs.wear.ongoing)
     implementation(libs.wear.input)
     implementation(libs.health.services)

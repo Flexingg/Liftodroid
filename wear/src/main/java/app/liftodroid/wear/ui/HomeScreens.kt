@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -192,15 +193,22 @@ fun DayPickerScreen(days: List<ProgramDay>?, onPick: (ProgramDay?) -> Unit) {
 
 /** Confirm before finishing: says what happens to sets that weren't logged. Double pinch confirms. */
 @Composable
-fun FinishConfirmScreen(ui: WorkoutUi?, busy: Boolean, onConfirm: () -> Unit) {
+fun FinishConfirmScreen(ui: WorkoutUi?, busy: Boolean, note: String = "", onAddNote: () -> Unit = {}, onConfirm: () -> Unit) {
     val skipped = ui?.let { it.targets.size - it.loggedSets } ?: 0
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(top = 36.dp, start = 26.dp, end = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            IconBadge(Icons.Rounded.Flag, LiftoTones.lift(), size = 40.dp)
-            CenterText("Finish workout?", MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+        Column(Modifier.fillMaxWidth().padding(top = 30.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            CenterText("Finish workout?", MaterialTheme.typography.titleMedium)
             CenterText(
-                if (skipped > 0) "$skipped unlogged sets will be skipped. Liftosaur runs your progression." else "Liftosaur runs your progression.",
-                MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
+                if (skipped > 0) "$skipped unlogged sets will be skipped." else "Liftosaur runs your progression.",
+                MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+            )
+            // A note for Liftosaur ("felt strong, left knee"): dictate it or type it.
+            androidx.wear.compose.material3.FilledTonalButton(
+                onClick = onAddNote,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                icon = { Icon(Icons.Rounded.Mic, null) },
+                label = { Text(if (note.isBlank()) "Add a note" else "Edit note", maxLines = 1) },
+                secondaryLabel = note.takeIf { it.isNotBlank() }?.let { n -> { Text("“$n”", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
             )
         }
         PinchEdgeButton(onClick = onConfirm, pinchLabel = "Finish workout", enabled = !busy, modifier = Modifier.align(Alignment.BottomCenter)) {
@@ -338,6 +346,8 @@ fun SettingsScreen(
     onHealth: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     version: String,
+    onRepCounting: (Boolean) -> Unit = {},
+    onBatterySaver: (Boolean) -> Unit = {},
 ) {
     val list = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -368,6 +378,18 @@ fun SettingsScreen(
                     checked = p.healthTracking, onCheckedChange = onHealth, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Rounded.HealthAndSafety, null) },
                     label = { Text("Heart rate & Health Connect") },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = p.repCounting, onCheckedChange = onRepCounting, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                    label = { Text("Rep counting") }, secondaryLabel = { Text("Counts reps & bar speed from your wrist") },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = p.batterySaver, onCheckedChange = onBatterySaver, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                    label = { Text("Battery saver") }, secondaryLabel = { Text("Batched sensors, calmer screen") },
                 )
             }
             item {

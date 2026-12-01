@@ -58,20 +58,21 @@ class WorkoutController(
         _summary.value = null
         val live = repo.start(preview)
         ensureService()
-        if (settings.prefs.first().healthTracking) tracker.start(live.startTime)
+        val p = settings.prefs.first()
+        if (p.healthTracking) tracker.start(live.startTime, p.batterySaver)
     }
 
     fun ensureService() {
         runCatching { ContextCompat.startForegroundService(context, Intent(context, WorkoutService::class.java)) }
     }
 
-    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?) {
+    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?, measured: SetSpan? = null) {
         if (target.setId == SetFlow.NEW_SET_ID) {
             val id = repo.appendSet(target.entryId, completed, restSec)
-            timeline.record(active.workout.startTime, target.copy(setId = id), completed)
+            timeline.record(active.workout.startTime, target.copy(setId = id), completed, measured = measured)
         } else {
             repo.logSet(target.setId, target.entryId, completed, restSec.takeIf { target.completed == null })
-            timeline.record(active.workout.startTime, target, completed)
+            timeline.record(active.workout.startTime, target, completed, measured = measured)
         }
     }
 
@@ -80,13 +81,13 @@ class WorkoutController(
         timeline.remove(active.workout.startTime, target.setId)
     }
 
-    suspend fun finish(active: ActiveWorkout, unit: WeightUnit) {
+    suspend fun finish(active: ActiveWorkout, unit: WeightUnit, notes: String? = null) {
         if (_finishing.value) return
         _finishing.value = true
         try {
             val w = active.workout
             val end = now()
-            repo.finish(notes = "Logged on Wear OS")
+            repo.finish(notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "Logged on Wear OS").joinToString("\n"))
             val totals = tracker.end()
             val healthOn = settings.prefs.first().healthTracking
             val done = SetFlow.targets(w, unit = unit).filter { it.completed != null }
@@ -102,7 +103,7 @@ class WorkoutController(
                         startTime = w.startTime,
                         endTime = end,
                         title = title,
-                        notes = "LiftoDroid · Liftosaur",
+                        notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid · Liftosaur").joinToString("\n"),
                         sets = timeline.sets(w.startTime),
                         heartRate = totals.samples,
                         totalKcal = totals.kcal,

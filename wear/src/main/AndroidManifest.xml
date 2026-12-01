@@ -60,6 +60,33 @@
                 android:value="Strength-training session started by the user: rest countdown with haptic alerts and an ongoing activity, used only when heart-rate permissions were declined." />
         </service>
 
+        <!-- Tile: Up next and Start; during a workout, the set you're on or when rest ends. -->
+        <service
+            android:name=".surface.LiftoTileService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_stat_liftodroid"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/ic_launcher_foreground" />
+        </service>
+
+        <!-- Watch-face complication: live rest countdown, current set, or the next day. -->
+        <service
+            android:name=".surface.LiftoComplicationService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_stat_liftodroid"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="SHORT_TEXT" />
+            <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="0" />
+        </service>
+
         <!-- The phone app publishes the Liftosaur API key and settings here. -->
         <service
             android:name=".data.PhoneConfigListenerService"

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
@@ -84,6 +85,7 @@ fun WorkoutPager(
     onSettings: () -> Unit,
     onRetrySync: () -> Unit,
     onPrimary: () -> Unit,
+    reps: () -> app.liftodroid.wear.session.RepUi = { app.liftodroid.wear.session.RepUi() },
 ) {
     val pager = rememberPagerState(initialPage = PAGE_SET) { 3 }
     val scope = rememberCoroutineScope()
@@ -113,7 +115,7 @@ fun WorkoutPager(
             val current = pager.currentPage == page && !pager.isScrollInProgress
             when (page) {
                 PAGE_CONTROLS -> ControlsPage(ui, health, sync, current, onFinish, onDiscard, onSettings, onRetrySync)
-                PAGE_SET -> SetPage(ui, { health().heartRate }, current, ambient, actions)
+                PAGE_SET -> SetPage(ui, { health().heartRate }, current, ambient, actions, reps)
                 else -> ExercisesPage(ui, onOpenExercise)
             }
         }
@@ -284,6 +286,7 @@ fun ExerciseScreen(
     onPick: (SetTarget) -> Unit,
     onUndo: (SetTarget) -> Unit,
     onAdd: (Boolean) -> Unit,
+    onHistory: () -> Unit = {},
 ) {
     val sets = ui.targets.filter { it.entryIndex == entryIndex }
     if (sets.isEmpty()) return
@@ -296,6 +299,12 @@ fun ExerciseScreen(
                 ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
                     Text(sets.first().exerciseName, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            item {
+                FilledTonalButton(
+                    onClick = onHistory, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Rounded.History, null) }, label = { Text("History & bests") },
+                )
             }
             items(sets, key = { it.setId }) { t ->
                 val logged = t.completed != null

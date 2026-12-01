@@ -30,6 +30,13 @@ data class WearPrefs(
     val healthTracking: Boolean = true,
     /** Keep the screen on while a set is ready (off = normal timeout; the rest buzz still fires). */
     val keepScreenOn: Boolean = false,
+    /** Count reps and measure bar speed with the watch's motion sensors during each set. */
+    val repCounting: Boolean = true,
+    /**
+     * Battery saver: heart rate in 5-second batches, motion sensors at 25 Hz batched (counts lag ~1 s), no per-rep
+     * buzz, slower on-screen countdowns, and the screen isn't turned on when rest ends (you still feel the buzz).
+     */
+    val batterySaver: Boolean = false,
 ) {
     val rest: RestPrefs get() = RestPrefs(autoStart = autoRest, countdownTicks = restHaptics)
 }
@@ -49,6 +56,8 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
             restHaptics = p[REST_HAPTICS] ?: true,
             healthTracking = p[HEALTH] ?: true,
             keepScreenOn = p[SCREEN_ON] ?: false,
+            repCounting = p[REP_COUNTING] ?: true,
+            batterySaver = p[SAVER] ?: false,
         )
     }
 
@@ -78,6 +87,8 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
     suspend fun setRestHaptics(on: Boolean) = set(REST_HAPTICS, on)
     suspend fun setHealthTracking(on: Boolean) = set(HEALTH, on)
     suspend fun setKeepScreenOn(on: Boolean) = set(SCREEN_ON, on)
+    suspend fun setRepCounting(on: Boolean) = set(REP_COUNTING, on)
+    suspend fun setBatterySaver(on: Boolean) = set(SAVER, on)
 
     private suspend fun <T> set(key: Preferences.Key<T>, v: T) { ds.edit { it[key] = v } }
 
@@ -90,5 +101,7 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
         val REST_HAPTICS = booleanPreferencesKey("rest_haptics")
         val HEALTH = booleanPreferencesKey("health_tracking")
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val REP_COUNTING = booleanPreferencesKey("rep_counting")
+        val SAVER = booleanPreferencesKey("battery_saver")
     }
 }

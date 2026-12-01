@@ -33,9 +33,11 @@ private object Routes {
     const val EXERCISE = "exercise/{idx}"
     const val FINISH = "finish"
     const val DISCARD = "discard"
+    const val HISTORY = "history/{idx}"
 }
 
 private const val KEY_INPUT = "api_key"
+private const val NOTE_INPUT = "note"
 
 /**
  * One root that always shows the right thing (setup → up next → workout → summary), plus short side trips that
@@ -56,6 +58,19 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
     val finishing by vm.finishing.collectAsStateWithLifecycle()
     val finishedRemote by vm.finishedRemote.collectAsStateWithLifecycle()
     val keyCheck by vm.keyCheck.collectAsStateWithLifecycle()
+    val note by vm.notes.collectAsStateWithLifecycle()
+    val repsState = vm.reps.collectAsStateWithLifecycle()
+    val historyRecords by vm.historyRecords.collectAsStateWithLifecycle()
+    val noteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        r.data?.let { android.app.RemoteInput.getResultsFromIntent(it) }?.getCharSequence(NOTE_INPUT)?.toString()?.let(vm::setNotes)
+    }
+    fun askNote() {
+        // The system input picker: dictate, type, or pick a reply.
+        val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+        RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(android.app.RemoteInput.Builder(NOTE_INPUT).setLabel("Workout note").build()))
+        runCatching { noteLauncher.launch(intent) }
+    }
     var jumpToSet by remember { mutableIntStateOf(0) }
 
     val keyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -80,6 +95,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
     }
 
     LiftoWearTheme {
+        androidx.compose.runtime.CompositionLocalProvider(LocalBatterySaver provides (prefs?.batterySaver == true)) {
         AppScaffold {
             SwipeDismissableNavHost(navController = nav, startDestination = Routes.ROOT) {
                 composable(Routes.ROOT) {
@@ -113,6 +129,8 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                                 onSkipRest = { vm.skipRest() },
                                 onAdjustRest = { vm.adjustRest(it) },
                                 onFinish = { nav.navigate(Routes.FINISH) },
+                                onHistory = { t -> nav.navigate("history/${t.entryIndex}") },
+                                lastTime = { t -> historyRecords?.let { lastTimeLine(vm.historyFor(t, w.unit)) } },
                             ),
                             onOpenExercise = { nav.navigate("exercise/$it") },
                             onFinish = { nav.navigate(Routes.FINISH) },
@@ -120,6 +138,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             onSettings = { nav.navigate(Routes.SETTINGS) },
                             onRetrySync = vm::retrySync,
                             onPrimary = { vm.primaryAction { nav.navigate(Routes.FINISH) } },
+                            reps = { repsState.value },
                         )
                         live != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(32.dp)) }
                         else -> UpNextScreen(
@@ -141,6 +160,8 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             p, vm::setUnits, vm::setAutoRest, vm::setRestHaptics, vm::setHealthTracking,
                             onSignOut = { vm.signOut(); nav.popBackStack(Routes.ROOT, inclusive = false) },
                             version = BuildConfig.VERSION_NAME,
+                            onRepCounting = vm::setRepCounting,
+                            onBatterySaver = vm::setBatterySaver,
                         )
                     }
                 }
@@ -152,11 +173,20 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             onPick = { t -> vm.openSet(t); jumpToSet++; nav.popBackStack() },
                             onUndo = { t -> vm.undo(t) },
                             onAdd = { warm -> vm.addSet(idx, warm); jumpToSet++; nav.popBackStack() },
+                            onHistory = { nav.navigate("history/$idx") },
                         )
                     }
                 }
+                composable(Routes.HISTORY) { entry ->
+                    val idx = entry.arguments?.getString("idx")?.toIntOrNull() ?: 0
+                    workout?.let { w ->
+                        w.targets.firstOrNull { it.entryIndex == idx }?.let { t ->
+                            ExerciseHistoryScreen(t.exerciseName, historyRecords?.let { vm.historyFor(t, w.unit) }, loading = historyRecords == null)
+                        }
+                    }
+                }
                 composable(Routes.FINISH) {
-                    FinishConfirmScreen(workout, finishing) {
+                    FinishConfirmScreen(workout, finishing, note = note, onAddNote = ::askNote) {
                         vm.finish()
                         nav.popBackStack(Routes.ROOT, inclusive = false)
                     }
@@ -168,6 +198,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                     }
                 }
             }
+        }
         }
     }
 }

@@ -28,6 +28,7 @@ import app.liftodroid.domain.ProgramDay
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.domain.Weight
 import app.liftodroid.domain.WeightUnit
+import app.liftodroid.domain.historyFor
 import app.liftodroid.ui.workout.LocalPhase
 import app.liftodroid.ui.workout.SetDraft
 import app.liftodroid.ui.workout.SetFlow
@@ -211,5 +212,34 @@ class WearScreensRenderTest {
     @Test fun settings() {
         render("17_settings") { SettingsScreen(WearPrefs(hasApiKey = true, keySource = "phone"), {}, {}, {}, {}, {}, "1.0.0") }
         compose.onNodeWithText("Settings").assertExists()
+        saveScrolledToEnd("17b_settings_end")
+        compose.onNodeWithText("Battery saver").assertExists()
+    }
+
+    @Test fun setCardCountingReps() {
+        val reps = app.liftodroid.wear.session.RepUi(tracking = true, setId = "ab", count = 4, speeds = listOf(0.52f, 0.50f, 0.44f, 0.39f), lossPct = 25)
+        render("18_set_counting") { SetPage(ui(), { 131 }, active = true, ambient = false, actions = noActions, reps = { reps }) }
+        compose.onNodeWithText("0.39 m/s −25%").assertExists()
+    }
+
+    @Test fun restWithLastTime() {
+        val actions = SetPageActions({}, {}, {}, {}, {}, {}, {}, lastTime = { "Last time 220 lb × 5, 5, 5" })
+        render("19_rest_last_time") { SetPage(ui(restEndsAt = now + 95_000), { 140 }, active = true, ambient = false, actions = actions) }
+        compose.onNodeWithText("Last time 220 lb × 5, 5, 5").assertExists()
+    }
+
+    @Test fun history() {
+        val recs = listOf(
+            app.liftodroid.domain.Liftohistory.parse(1, "2026-11-28T10:00:00Z / program: \"GZCLP\" / dayName: \"Day 2\" / week: 1 / dayInWeek: 2 / exercises: {\n  Squat, Barbell / 3x5 220lb\n}"),
+            app.liftodroid.domain.Liftohistory.parse(2, "2026-11-21T10:00:00Z / program: \"GZCLP\" / dayName: \"Day 2\" / week: 1 / dayInWeek: 2 / exercises: {\n  Squat, Barbell / 3x5 215lb\n}"),
+        )
+        val h = with(app.liftodroid.domain.ProgressAnalytics) { historyFor(recs, "Squat", "barbell", WeightUnit.LB) }
+        render("20_history") { ExerciseHistoryScreen("Squat", h.takeUnless { it.isEmpty }, loading = false) }
+        compose.onNodeWithText("Squat").assertExists()
+    }
+
+    @Test fun finishWithNote() {
+        render("21_finish_note") { FinishConfirmScreen(ui(), busy = false, note = "Felt strong, left knee ok", onAddNote = {}) {} }
+        compose.onNodeWithText("Edit note").assertExists()
     }
 }

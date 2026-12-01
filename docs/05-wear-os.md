@@ -131,9 +131,32 @@ lets them talk over the Data Layer.
 
 To try the double pinch without a hand: `adb shell cmd IWearGestureService gesture DoublePinch` (the screen must be on).
 
-## Next: rep counting and bar speed from the wrist
+## Rep counting and bar speed from the wrist
 
-Phase 2 adds the watch's own accelerometer and gyroscope (`SensorManager`, 50–100 Hz, batched) to the set card:
-count reps live and measure concentric velocity per rep, reusing the phone's `RepMath` / `MotionModel`, which already
-count from a wrist (Garmin) signal and learn from the reps you log. The set card gets the live count on the Done button
-("Log 4 reps"), and Health Connect segments get measured, not estimated, start and end times.
+While a set is on the card the watch runs the phone app's rep engine (moved to `:core`) on its own sensors:
+
+* The accelerometer is rotated into the world frame (rotation vector) for **vertical acceleration** → a band-limited
+  speed signal (`CountingFilter`) and its concentric pushes (`ConcentricLobes`); the rotation vector also gives
+  **forearm pitch and roll** (`AngleFilter`). Each signal is reduced to turning points (`SwingTracker`) and counted
+  by `RepMath`.
+* The count fills the reps box (until you change it yourself), a bar per rep shows its speed going green → amber →
+  red as the set slows, with the last rep's m/s and the loss from your fastest rep. A tick per rep.
+* Whatever you log is the lesson: `RepLearner` learns per lift which signal counts best and how big your reps are,
+  so curls settle on the wrist's pitch and presses on vertical speed. Models are stored per exercise on the watch.
+* Health Connect gets **measured** set times (first rep to last rep) instead of the estimate.
+* Sensors run only while a set is on the card, never during rest; a partial wake lock (max 4 minutes) keeps them
+  running when your wrist drops and the screen goes off. Settings → Rep counting turns it off.
+
+It's an estimate from the wrist: compare reps with each other (velocity loss) rather than trusting the absolute m/s.
+
+## Also on the watch
+
+* **Notes**: "Add a note" on the finish screen opens the system input (dictate, type or pick); it's sent with the
+  finish and lands in Liftosaur and Health Connect.
+* **History at a glance**: tap the exercise name on the set card (or "History & bests" in the exercise list): best
+  estimated 1RM, rep bests and the last sessions. The rest screen shows "Last time 220 lb × 5, 5, 5" under what's
+  next. History is pulled over LTE (two pages of `GET /history`), parsed with the phone's parser and cached.
+* **Tile**: today's day with a Start button; during a workout, the set you're on or when rest ends.
+* **Complication**: a live rest countdown (the watch face counts it down itself), the current set, or the next day.
+* **Battery saver** (Settings): heart rate in 5 s batches, motion sensors at 25 Hz batched, no per-rep tick, a 1 Hz
+  rest ring, and the screen isn't turned on when rest ends (you still feel the buzz).
