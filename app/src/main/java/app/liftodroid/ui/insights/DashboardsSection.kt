@@ -2,6 +2,14 @@
 
 package app.liftodroid.ui.insights
 
+import app.liftodroid.data.remote.DashboardPreviewWidget
+import app.liftodroid.domain.liftograph.LgData
+import app.liftodroid.domain.liftograph.LgDoc
+import app.liftodroid.domain.liftograph.LgPoint
+import app.liftodroid.domain.liftograph.LgWidget
+import app.liftodroid.domain.liftograph.Liftograph
+import app.liftodroid.domain.liftograph.LiftographEval
+import app.liftodroid.data.remote.MeasurementValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,7 +66,6 @@ import app.liftodroid.data.remote.DashboardDto
 import app.liftodroid.data.remote.DashboardPreviewDto
 import app.liftodroid.data.remote.DashboardPreviewMuscleGroup
 import app.liftodroid.data.remote.DashboardPreviewSeries
-import app.liftodroid.data.remote.DashboardPreviewWidget
 import app.liftodroid.data.remote.DashboardSummaryDto
 import app.liftodroid.domain.HistoryRecord
 import app.liftodroid.domain.ProgressAnalytics
@@ -84,6 +91,10 @@ data class DashboardsUiState(
     val activeDashboard: DashboardDto? = null,
     val preview: DashboardPreviewDto? = null,
     val error: String? = null,
+    /** The dashboard's Liftograph text, parsed: what LiftoDroid lays out and evaluates itself. */
+    val doc: LgDoc? = null,
+    /** Raw measurement series the dashboard reads (stats keys, plus bodyweight for scripts). */
+    val measures: Map<String, List<MeasurementValue>> = emptyMap(),
 )
 
 internal enum class EditorMode { Create, Edit }
@@ -165,6 +176,7 @@ internal class DashboardsController(
                     preview = preview,
                     error = null,
                 )
+                enrich(forceRefresh)
             } catch (e: ApiException) {
                 state = state.copy(loading = false, error = e.message ?: "Failed to load dashboards.")
             } catch (e: Exception) {
@@ -180,7 +192,8 @@ internal class DashboardsController(
             try {
                 val dash = app.dashboards.get(id, forceRefresh = false)
                 val preview = dash?.let { app.dashboards.preview(it.id, it.text, forceRefresh = false) }
-                state = state.copy(loading = false, activeDashboard = dash, preview = preview)
+                state = state.copy(loading = false, activeDashboard = dash, preview = preview, doc = null, measures = emptyMap())
+                enrich(false)
             } catch (e: Exception) {
                 state = state.copy(loading = false, error = e.message ?: "Could not load dashboard.")
             }
@@ -200,10 +213,27 @@ internal class DashboardsController(
                 val dash = app.dashboards.get(id, forceRefresh = true)
                 val preview = dash?.let { app.dashboards.preview(it.id, it.text, forceRefresh = true) }
                 state = state.copy(loading = false, dashboards = list, activeDashboard = dash, preview = preview)
+                enrich(true)
             } catch (e: Exception) {
                 state = state.copy(loading = false, error = e.message ?: "Refresh failed.")
             }
         }
+    }
+
+    /** Parse the active dashboard and load the measurement series it uses; the charts are evaluated on the phone. */
+    private suspend fun enrich(force: Boolean) {
+        val dash = state.activeDashboard ?: return
+        val doc = runCatching { Liftograph.parse(dash.text) }.getOrNull() ?: return
+        val keys = doc.blocks.flatMap { it.items }.flatMap { w ->
+            when (w) {
+                is LgWidget.Graph -> w.series
+                is LgWidget.Value -> listOf(w.series)
+                else -> emptyList()
+            }
+        }.flatMap { s -> listOfNotNull(s.source?.takeIf { it.kind == "stats" }?.args?.firstOrNull(), "weight".takeIf { s.script != null }) }.toSet()
+        state = state.copy(doc = doc)
+        val measures = keys.associateWith { k -> runCatching { app.insights.measurement(k) }.getOrDefault(emptyList()) }
+        state = state.copy(measures = measures)
     }
 
     fun openCreate() {
@@ -232,6 +262,7 @@ internal class DashboardsController(
                 val list = app.dashboards.list(forceRefresh = true)
                 val preview = app.dashboards.preview(saved.id, saved.text, forceRefresh = true)
                 state = state.copy(loading = false, dashboards = list, activeDashboard = saved, preview = preview)
+                enrich(true)
             } catch (e: Exception) {
                 state = state.copy(loading = false, error = e.message)
             }
@@ -292,14 +323,23 @@ internal fun LazyListScope.dashboardsSectionItems(
                 EmptyDashboardCard(onEdit = if (state.activeDashboard != null) controller::openEdit else null)
             }
         }
-        items(preview.widgets.withIndex().toList(), key = { (idx, w) -> "widget-$idx-${w.kind}-${w.name.orEmpty()}" }) { (_, widget) ->
-            DashboardWidgetCard(
-                widget = widget,
-                history = history,
-                unit = unit,
-                formula = formula,
-                onOpenWorkout = onOpenWorkout,
-            )
+        val doc = state.doc
+        if (doc != null) {
+            items(doc.blocks.withIndex().toList(), key = { (idx, _) -> "block-${state.selectedId}-$idx" }) { (_, block) ->
+                val data = rememberLgData(history, state.measures, unit, formula)
+                val match = remember(doc, preview) { matchPreview(doc, preview) }
+                LgBlockView(block, { w -> match[w] }, data, history)
+            }
+        } else {
+            items(preview.widgets.withIndex().toList(), key = { (idx, w) -> "widget-$idx-${w.kind}-${w.name.orEmpty()}" }) { (_, widget) ->
+                DashboardWidgetCard(
+                    widget = widget,
+                    history = history,
+                    unit = unit,
+                    formula = formula,
+                    onOpenWorkout = onOpenWorkout,
+                )
+            }
         }
     } else if (!state.loading && state.error == null) {
         item(key = "dashboards-empty") {
@@ -368,6 +408,13 @@ private fun DashboardsBodyContent(
         EmptyDashboardCard(onEdit = null)
         return
     }
+    val doc = state.doc
+    if (doc != null) {
+        val data = rememberLgData(history, state.measures, unit, formula)
+        val match = remember(doc, preview) { matchPreview(doc, preview) }
+        doc.blocks.forEach { block -> LgBlockView(block, { w -> match[w] }, data, history) }
+        return
+    }
     preview.widgets.forEach { widget ->
         DashboardWidgetCard(
             widget = widget,
@@ -377,6 +424,47 @@ private fun DashboardsBodyContent(
             onOpenWorkout = onOpenWorkout,
         )
     }
+}
+
+/** History and measurements as the Liftograph evaluator wants them (local time zone, display units). */
+@Composable
+internal fun rememberLgData(
+    history: List<HistoryRecord>,
+    measures: Map<String, List<MeasurementValue>>,
+    unit: WeightUnit,
+    formula: Rm1Formula,
+): LgData = remember(history, measures, unit, formula) {
+    val stats = measures.mapValues { (key, vs) ->
+        vs.mapNotNull { v ->
+            LiftographEval.measurementValue(key, v.value, unit)
+                ?.let { LgPoint(java.time.Instant.ofEpochMilli(v.timestamp), it) }
+        }.sortedBy { it.t }
+    }
+    LgData(
+        history = history, stats = stats, unit = unit, formula = formula,
+        firstDayOfWeek = java.time.temporal.WeekFields.of(java.util.Locale.getDefault()).firstDayOfWeek,
+    )
+}
+
+/** Pairs each parsed widget with the server's preview of it (same order, same kind), for fallback numbers. */
+internal fun matchPreview(doc: LgDoc, preview: DashboardPreviewDto): Map<LgWidget, DashboardPreviewWidget> {
+    fun kind(w: LgWidget) = when (w) {
+        is LgWidget.Text -> "text"
+        is LgWidget.Graph -> "graph"
+        is LgWidget.Value -> "value"
+        is LgWidget.Muscles -> "muscles"
+        is LgWidget.Calendar -> "calendar"
+        is LgWidget.Unknown -> "?"
+    }
+    val out = HashMap<LgWidget, DashboardPreviewWidget>()
+    var j = 0
+    doc.blocks.flatMap { it.items }.forEach { w ->
+        val k = kind(w)
+        val at = (j until preview.widgets.size).firstOrNull { preview.widgets[it].kind.equals(k, ignoreCase = true) } ?: return@forEach
+        out[w] = preview.widgets[at]
+        j = at + 1
+    }
+    return out
 }
 
 @Composable

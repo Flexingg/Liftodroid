@@ -51,6 +51,16 @@ composable by `SetFlowCardScreenshotTest` (Robolectric + Roborazzi), with Robole
 | Room offline store | `app/src/main/java/app/liftodroid/data/local/` |
 | Rest-timer foreground service and haptics | `app/src/main/java/app/liftodroid/session/` |
 
+## Dashboards
+
+Your Liftosaur dashboards (Progress → Dashboards) are drawn like the Liftosaur app draws them: Markdown headings and
+captions, value tiles with their change and trend line, real charts (bars, lines and dots, a right axis, legend,
+1M–All ranges, the latest values) and the training calendar. Liftosaur's API only returns summaries, so LiftoDroid
+parses the Liftograph text and evaluates every series on the phone from your history and measurements, in your time
+zone (`core/.../domain/liftograph`). Anything it can't evaluate falls back to the server's numbers.
+
+<p><img src="docs/screens/dashboard-recovery.png" width="30%" alt="A Liftosaur dashboard in LiftoDroid"></p>
+
 ## On your watch
 
 **LiftoDroid for Wear OS** (`:wear`) runs a whole Liftosaur workout from the watch, with no phone needed (LTE or

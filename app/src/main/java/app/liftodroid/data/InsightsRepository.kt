@@ -50,6 +50,20 @@ class InsightsRepository(
             api.measurementSeries("weight").values
         }.orEmpty().mapNotNull { v -> Weight.parse(v.value)?.let { v.timestamp to it } }.sortedBy { it.first }
 
+    /** A measurement series (`weight`, `sleep`, `protein`…), oldest first, up to [maxPages] × 200 values. For dashboards. */
+    suspend fun measurement(key: String, maxPages: Int = 5): List<MeasurementValue> =
+        cached("measure_full_$key", ListSerializer(MeasurementValue.serializer())) {
+            val out = mutableListOf<MeasurementValue>()
+            var cursor: String? = null
+            repeat(maxPages) {
+                val page = api.measurementSeries(key, limit = 200, cursor = cursor)
+                out += page.values
+                cursor = (page.nextCursor as? JsonPrimitive)?.contentOrNull
+                if (!page.hasMore || cursor == null) return@cached out
+            }
+            out
+        }.orEmpty().sortedBy { it.timestamp }
+
     /** The current (or specified) program and its Liftoscript text, cached for offline use. */
     suspend fun program(programId: String? = null, forceRefresh: Boolean = false): app.liftodroid.data.remote.ProgramDto? {
         val id = programId ?: "current"
