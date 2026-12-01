@@ -114,6 +114,14 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     private val drafts = MutableStateFlow<Map<String, SetDraft>>(emptyMap())
     private val focusField = MutableStateFlow<Field?>(null)
 
+    /** Live rep count and bar speed for the set on the card. */
+    val reps: StateFlow<app.liftodroid.wear.session.RepUi> = c.reps.ui
+    /** Set ids whose reps were changed by hand: the counted reps no longer overwrite them. */
+    private val repsEdited = MutableStateFlow<Set<String>>(emptySet())
+    /** Workout notes, typed or dictated, sent with the finish. */
+    val notes = MutableStateFlow("")
+    val historyRecords = c.history.records
+
     /** Validating a typed API key. */
     val keyCheck = MutableStateFlow<String?>(null)
 
@@ -133,8 +141,14 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val inputs = combine(phase, focusSetId, drafts, focusField) { p, f, d, ff -> Inputs(p, f, d, ff) }
-    private data class Inputs(val phase: LocalPhase, val focusSetId: String?, val drafts: Map<String, SetDraft>, val field: Field?)
+    private val counted = c.reps.ui.map { it.setId to it.count }.distinctUntilChanged()
+    private val inputs = combine(phase, focusSetId, drafts, focusField, combine(counted, repsEdited) { a, b -> a to b }) { p, f, d, ff, cr ->
+        Inputs(p, f, d, ff, cr.first, cr.second)
+    }
+    private data class Inputs(
+        val phase: LocalPhase, val focusSetId: String?, val drafts: Map<String, SetDraft>, val field: Field?,
+        val counted: Pair<String?, Int>, val edited: Set<String>,
+    )
 
     /**
      * Emits once now and once more the moment the current rest runs out, so the card flips from rest to the next set
@@ -162,7 +176,11 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
             is SetFlowState.Holding -> flow.target
             else -> null
         }
-        val draft = target?.let { t -> (flow as? SetFlowState.Logging)?.draft ?: i.drafts[t.setId] ?: SetDraft.from(t) }
+        val draft = target?.let { t ->
+            val base = (flow as? SetFlowState.Logging)?.draft ?: i.drafts[t.setId] ?: SetDraft.from(t)
+            // Reps the wrist counted fill the card, until you change them yourself.
+            if (flow is SetFlowState.Ready && i.counted.first == t.setId && t.setId !in i.edited) base.withDetectedReps(i.counted.second) else base
+        }
         val ui = WorkoutUi(a, flow, targets, SetFlow.executionOrder(targets), unit, draft, Field.Reps)
         val fields = target?.let(ui::fields).orEmpty()
         ui.copy(focus = i.field?.takeIf { it in fields } ?: fields.firstOrNull { it == Field.Reps } ?: fields.firstOrNull() ?: Field.Reps)
@@ -186,12 +204,14 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshUpNext() = viewModelScope.launch {
         if (c.settings.apiKey() == null) return@launch
+        launch { c.history.refresh() }
         _upNext.update { it.copy(loading = true, error = null) }
         c.workouts.reconcileWithServer()
         val chosen = _upNext.value.chosenDay
         try {
             val preview = if (chosen != null) c.api.next(null, chosen.week, chosen.dayInWeek) else c.workouts.next()
             _upNext.update { it.copy(loading = false, preview = preview, offline = false) }
+            app.liftodroid.wear.surface.WearSurfaces.refresh(getApplication())
         } catch (e: ApiException.Http) {
             _upNext.update { it.copy(loading = false, error = if (e.isAuth) "Key rejected. Premium needed?" else e.code) }
         } catch (e: ApiException.Offline) {
@@ -211,6 +231,7 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     fun start(onStarted: () -> Unit) = viewModelScope.launch {
         val preview = _upNext.value.preview ?: c.workouts.cachedNext() ?: return@launch
         controller.start(preview)
+        launch { c.history.refresh() }
         _upNext.update { it.copy(chosenDay = null) }
         onStarted()
     }
@@ -230,7 +251,7 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
                 val step = if (w.unit == WeightUnit.KG) 2.5 else 5.0
                 d.copy(weight = Weight(max(0.0, w.value + delta * step), w.unit))
             }
-            Field.Reps -> d.copy(reps = (d.reps + delta).coerceIn(0, 999))
+            Field.Reps -> d.copy(reps = (d.reps + delta).coerceIn(0, 999)).also { repsEdited.update { e -> e + t.setId } }
             Field.RepsLeft -> d.copy(repsLeft = ((d.repsLeft ?: d.reps) + delta).coerceIn(0, 999))
             Field.Rpe -> d.copy(rpe = ((d.rpe ?: t.targetRpe ?: 8.0) + delta * 0.5).coerceIn(1.0, 10.0))
             is Field.Var -> d.copy(userVars = d.userVars + (f.name to ((d.userVars[f.name] ?: 0.0) + delta)))
@@ -254,7 +275,11 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
         }
         val draft = ui.draft ?: SetDraft.from(t)
         val rest = p.rest.autoRestFor(t.restSec, t.isWarmup)
-        controller.log(ui.active, t, draft.toCompleted(), rest)
+        c.reps.end()
+        val measured = c.reps.result(t.setId)?.second
+        controller.log(ui.active, t, draft.toCompleted(), rest, measured)
+        // Whatever was logged is what the counter learns from (a corrected count is the best lesson).
+        if (ui.flow is SetFlowState.Ready) c.reps.learn(t.setId, draft.reps)
         c.restAlarm.confirm()
         resetCard(t.setId)
     }
@@ -325,7 +350,8 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finish() = viewModelScope.launch {
         val ui = workout.value ?: return@launch
-        controller.finish(ui.active, ui.unit)
+        controller.finish(ui.active, ui.unit, notes.value)
+        notes.value = ""
         c.restAlarm.celebrate()
     }
 
@@ -355,7 +381,28 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     fun setRestHaptics(on: Boolean) = viewModelScope.launch { c.settings.setRestHaptics(on) }
     fun setHealthTracking(on: Boolean) = viewModelScope.launch { c.settings.setHealthTracking(on) }
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { c.settings.setKeepScreenOn(on) }
+    fun setRepCounting(on: Boolean) = viewModelScope.launch { c.settings.setRepCounting(on) }
+    fun setBatterySaver(on: Boolean) = viewModelScope.launch { c.settings.setBatterySaver(on) }
+    fun setNotes(text: String) { notes.value = text }
+
+    /** Your history on a lift (newest first), in the unit the workout shows. Null until history has loaded. */
+    fun historyFor(t: SetTarget, unit: WeightUnit) = c.history.historyFor(t.exerciseName, t.equipment, unit)
 
     suspend fun hasKey() = c.settings.apiKey() != null
     suspend fun firstPrefs() = c.settings.prefs.first()
+
+    // Last on purpose: it reads [workout], which must be initialized first.
+    init {
+        c.reps.onRep = { if (prefs.value?.batterySaver != true) c.restAlarm.tick() }
+        viewModelScope.launch {
+            // Sensors run only while a (non-timed) set is on the card: never during rest, editing or after the workout.
+            combine(workout, prefs) { ui, p ->
+                val t = (ui?.flow as? SetFlowState.Ready)?.target?.takeIf { !it.isTimed && p?.repCounting == true }
+                t?.let { Triple(it.exerciseName, it.setId, p?.batterySaver == true) }
+            }.distinctUntilChanged().collect { want ->
+                if (want == null) c.reps.end() else c.reps.begin(want.first, want.second, want.third)
+            }
+        }
+    }
+
 }

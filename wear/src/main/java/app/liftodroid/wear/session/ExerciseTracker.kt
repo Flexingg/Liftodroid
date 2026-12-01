@@ -107,7 +107,7 @@ class ExerciseTracker(
     }
 
     /** Starts (or, after a process restart, re-attaches to) the exercise for the workout that began at [start]. */
-    suspend fun start(start: Long): Boolean = lock.withLock {
+    suspend fun start(start: Long, batterySaver: Boolean = false): Boolean = lock.withLock {
         workoutStart = start
         if (samples.isEmpty()) samples += loadSamples(start)
         if (!hasSensorPermission()) {
@@ -123,13 +123,15 @@ class ExerciseTracker(
                     ?: return@runCatching false
                 val supported = caps.getExerciseTypeCapabilities(type).supportedDataTypes
                 val wanted = setOf(DataType.HEART_RATE_BPM, DataType.CALORIES_TOTAL).filter { it in supported }.toSet()
-                client.startExerciseAsync(
-                    ExerciseConfig.builder(type)
-                        .setDataTypes(wanted)
-                        .setIsAutoPauseAndResumeEnabled(false)
-                        .setIsGpsEnabled(false)
-                        .build(),
-                ).await()
+                val builder = ExerciseConfig.builder(type)
+                    .setDataTypes(wanted)
+                    .setIsAutoPauseAndResumeEnabled(false)
+                    .setIsGpsEnabled(false)
+                // Battery saver: heart rate delivered in 5 s batches (fewer wakeups; the readings themselves are unchanged).
+                if (batterySaver && androidx.health.services.client.data.BatchingMode.HEART_RATE_5_SECONDS in caps.supportedBatchingModeOverrides) {
+                    builder.setBatchingModeOverrides(setOf(androidx.health.services.client.data.BatchingMode.HEART_RATE_5_SECONDS))
+                }
+                client.startExerciseAsync(builder.build()).await()
             }
             _live.value = _live.value.copy(tracking = true, note = _live.value.heartRate?.let { null } ?: "Acquiring…")
             true

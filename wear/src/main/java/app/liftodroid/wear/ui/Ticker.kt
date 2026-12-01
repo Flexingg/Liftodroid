@@ -12,6 +12,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
+/** Battery saver is on: countdowns tick slower, decorative motion is skipped. */
+val LocalBatterySaver = staticCompositionLocalOf { false }
+
 /** Wall clock for countdowns. Tests swap in a fixed one. */
 val LocalNow = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
 

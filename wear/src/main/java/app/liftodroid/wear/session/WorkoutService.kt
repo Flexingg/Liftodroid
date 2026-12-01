@@ -66,19 +66,20 @@ class WorkoutService : LifecycleService() {
         if (a == null || a.finishing) {
             // The controller ends Health Services as part of finishing; we just leave.
             restJob?.cancel()
+            app.liftodroid.wear.surface.WearSurfaces.refresh(applicationContext)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
         if (!started) {
             started = true
-            if (p.healthTracking && !c.tracker.live.value.tracking) c.tracker.start(a.workout.startTime)
+            if (p.healthTracking && !c.tracker.live.value.tracking) c.tracker.start(a.workout.startTime, p.batterySaver)
         }
         notifyIfChanged(a, p)
         if (a.restEndsAtMs != restFor) {
             restFor = a.restEndsAtMs
             restJob?.cancel()
-            if (a.restEndsAtMs > System.currentTimeMillis()) restJob = lifecycleScope.launch { countdown(a.restEndsAtMs, p.restHaptics) }
+            if (a.restEndsAtMs > System.currentTimeMillis()) restJob = lifecycleScope.launch { countdown(a.restEndsAtMs, p.restHaptics, wake = !p.batterySaver) }
         }
     }
 
@@ -92,9 +93,10 @@ class WorkoutService : LifecycleService() {
         if (key == lastShown) return
         lastShown = key
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, build(a, p))
+        app.liftodroid.wear.surface.WearSurfaces.refresh(applicationContext)
     }
 
-    private suspend fun countdown(endsAt: Long, haptics: Boolean) {
+    private suspend fun countdown(endsAt: Long, haptics: Boolean, wake: Boolean) {
         val pm = getSystemService(PowerManager::class.java)
         val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "liftodroid:rest")
         lock.acquire((endsAt - System.currentTimeMillis()).coerceAtLeast(0) + 5_000)
@@ -108,7 +110,7 @@ class WorkoutService : LifecycleService() {
             val wait = endsAt - System.currentTimeMillis()
             if (wait > 0) delay(wait)
             if (haptics) container.restAlarm.restOver()
-            wakeScreen(pm)
+            if (wake) wakeScreen(pm)
             // The rest deadline passed: refresh the chip so it says what's next instead of a frozen timer.
             container.workouts.active.first()?.let { a -> notifyIfChanged(a, container.settings.prefs.first()) }
         } finally {

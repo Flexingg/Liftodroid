@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import app.liftodroid.wear.session.RepUi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +63,10 @@ class SetPageActions(
     val onSkipRest: () -> Unit,
     val onAdjustRest: (Int) -> Unit,
     val onFinish: () -> Unit,
+    /** Open this lift's history (tap the exercise name). */
+    val onHistory: (SetTarget) -> Unit = {},
+    /** "Last time 225 lb × 5, 5, 5", if history has it. */
+    val lastTime: (SetTarget) -> String? = { null },
 )
 
 /**
@@ -68,7 +74,14 @@ class SetPageActions(
  * hold, and "all done", with the main action always at the bottom edge and on the double pinch.
  */
 @Composable
-fun SetPage(ui: WorkoutUi, heartRate: () -> Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
+fun SetPage(
+    ui: WorkoutUi,
+    heartRate: () -> Int?,
+    active: Boolean,
+    ambient: Boolean,
+    actions: SetPageActions,
+    reps: () -> RepUi = { RepUi() },
+) {
     AnimatedContent(
         targetState = ui.flow,
         contentKey = { it.phaseKey },
@@ -83,7 +96,7 @@ fun SetPage(ui: WorkoutUi, heartRate: () -> Int?, active: Boolean, ambient: Bool
         when (flow) {
             is SetFlowState.Ready, is SetFlowState.Logging -> {
                 val t = ui.target ?: return@AnimatedContent
-                SetCard(ui, t, ui.draft ?: SetDraft.from(t), heartRate, active, actions)
+                SetCard(ui, t, ui.draft ?: SetDraft.from(t), heartRate, active, actions, reps)
             }
             is SetFlowState.Holding -> HoldCard(ui, flow, heartRate, active, actions)
             is SetFlowState.Resting -> RestCard(ui, flow, heartRate, active, ambient, actions)
@@ -93,7 +106,7 @@ fun SetPage(ui: WorkoutUi, heartRate: () -> Int?, active: Boolean, ambient: Bool
 }
 
 @Composable
-private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> Int?, active: Boolean, actions: SetPageActions) {
+private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> Int?, active: Boolean, actions: SetPageActions, reps: () -> RepUi) {
     val logging = ui.flow as? SetFlowState.Logging
     val adding = logging?.adding != null
     val fields = ui.fields(t)
@@ -114,7 +127,10 @@ private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> I
                 if (t.isAmrap) Pill("AMRAP", LiftoTones.Record)
                 HeartRate(heartRate)
             }
-            CenterText(t.exerciseName, MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+            CenterText(
+                t.exerciseName, MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 4.dp).clickable(onClickLabel = "History", role = androidx.compose.ui.semantics.Role.Button) { actions.onHistory(t) },
+            )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 val showWeight = Field.Weight in fields
@@ -154,7 +170,7 @@ private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> I
                     }
                 }
             }
-            if (extras.isEmpty()) InfoLine(t, d)
+            RepOrInfo(t, d, showInfo = extras.isEmpty(), reps = reps)
         }
         PinchEdgeButton(
             onClick = actions.onDone,
@@ -172,6 +188,52 @@ private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> I
             Icon(icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.SmallIconSize))
             Text(text, modifier = Modifier.padding(start = 4.dp))
         }
+    }
+}
+
+/**
+ * While the wrist is counting: one bar per rep (height = its concentric speed, green → amber → red as the set slows)
+ * and the last rep's speed and loss. Before the first rep: the plates line. Reads [reps] itself, so a counted rep
+ * redraws this strip, not the card.
+ */
+@Composable
+private fun RepOrInfo(t: SetTarget, d: SetDraft, showInfo: Boolean, reps: () -> RepUi) {
+    val r = reps()
+    if (r.setId != t.setId || r.count == 0) {
+        if (showInfo) InfoLine(t, d)
+        return
+    }
+    val best = r.best
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+        if (best != null) {
+            androidx.compose.foundation.Canvas(Modifier.size(width = (r.speeds.size.coerceAtMost(12) * 6).dp, height = 16.dp)) {
+                val shown = r.speeds.takeLast(12)
+                val w = size.width / shown.size
+                shown.forEachIndexed { i, v ->
+                    val frac = (v / best).coerceIn(0.1f, 1f)
+                    val loss = 1f - frac
+                    val color = when {
+                        loss < 0.10f -> LiftoTones.Done.accent
+                        loss < 0.25f -> LiftoTones.Warmup.accent
+                        else -> LiftoTones.Heart.accent
+                    }
+                    drawRoundRect(
+                        color, topLeft = androidx.compose.ui.geometry.Offset(i * w + w * 0.15f, size.height * (1 - frac)),
+                        size = androidx.compose.ui.geometry.Size(w * 0.7f, size.height * frac),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.3f),
+                    )
+                }
+            }
+        }
+        val last = r.speeds.lastOrNull()?.takeIf { it > 0f }
+        Text(
+            // The count itself is already in the reps box; this line is how fast the last rep moved, and the loss.
+            listOfNotNull(
+                last?.let { "%.2f m/s".format(java.util.Locale.US, it) } ?: "${r.count} counted",
+                r.lossPct?.takeIf { it > 0 }?.let { "−$it%" },
+            ).joinToString(" "),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+        )
     }
 }
 
@@ -194,7 +256,7 @@ private fun InfoLine(t: SetTarget, d: SetDraft) {
 private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: () -> Int?, active: Boolean, ambient: Boolean, actions: SetPageActions) {
     val totalMs = (r.totalSec * 1000L).coerceAtLeast(1)
     // 5 Hz for the ring (read only while drawing it), and the numerals recompose once a second.
-    val clock = rememberTicker(if (ambient) 60_000L else 200L)
+    val clock = rememberTicker(if (ambient) 60_000L else if (LocalBatterySaver.current) 1_000L else 200L)
     val secondsLeft by remember(r.endsAtMs) { derivedStateOf { ((r.endsAtMs - clock.value).coerceAtLeast(0) + 999) / 1000 } }
     Box(Modifier.fillMaxSize().crownSteps(active, threshold = 90f) { actions.onAdjustRest(it * 15) }) {
         if (!ambient) {
@@ -229,6 +291,7 @@ private fun RestCard(ui: WorkoutUi, r: SetFlowState.Resting, heartRate: () -> In
             r.next?.let { n ->
                 CenterText("Next · ${n.exerciseName}", MaterialTheme.typography.labelMedium, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 Text(targetLine(n), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                actions.lastTime(n)?.let { CenterText(it, MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }
         }
         if (!ambient) {

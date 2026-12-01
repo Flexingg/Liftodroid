@@ -19,17 +19,22 @@ class SetTimeline(private val cache: CacheDao, private val now: () -> Long = Sys
     @Serializable
     data class Entry(val setId: String, val set: HealthSet)
 
-    suspend fun record(workoutStart: Long, target: SetTarget, completed: CompletedSet, at: Long = now()) {
+    /** [measured] = the set's edges as the motion sensors saw them; otherwise the start is estimated. */
+    suspend fun record(workoutStart: Long, target: SetTarget, completed: CompletedSet, at: Long = now(), measured: SetSpan? = null) {
         val list = entries(workoutStart).toMutableList()
         val existing = list.indexOfFirst { it.setId == target.setId }
         val boundary = list.filter { it.setId != target.setId && it.set.end <= at }.maxOfOrNull { it.set.end } ?: workoutStart
-        val start = if (existing >= 0) list[existing].set.start else maxOf(boundary, at - estimateMs(completed))
+        val start = when {
+            existing >= 0 -> list[existing].set.start
+            measured != null -> maxOf(boundary, measured.startMs)
+            else -> maxOf(boundary, at - estimateMs(completed))
+        }
         val set = HealthSet(
             exercise = target.exerciseName,
             exerciseId = target.exerciseKey.substringBefore('_'),
             equipment = target.equipment,
             start = start,
-            end = if (existing >= 0) list[existing].set.end else at,
+            end = if (existing >= 0) list[existing].set.end else measured?.endMs?.coerceIn(start + 1_000, at) ?: at,
             reps = completed.reps,
             weight = completed.weight,
             isWarmup = target.isWarmup,

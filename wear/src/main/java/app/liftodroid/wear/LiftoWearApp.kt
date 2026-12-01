@@ -40,6 +40,8 @@ class WearContainer(context: Context) {
     val healthConnect = HealthConnectWriter(context)
     val exporter = HealthExporter(context, healthConnect, db.cacheDao())
     val restAlarm = RestAlarm(context)
+    val history = app.liftodroid.wear.data.HistoryRepo(api, db.cacheDao())
+    val reps = app.liftodroid.wear.session.WristRepTracker(context, db.cacheDao(), appScope)
 }
 
 class LiftoWearApp : Application() {
