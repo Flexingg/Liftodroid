@@ -110,4 +110,27 @@ class WristRepTrackerTest {
         tr.learn("s4", 5)
         assertTrue(cache.rows.value.keys.any { it.startsWith("wear_motion_curl") })
     }
+
+    @Test
+    fun `start delay - reps while getting set are not counted`() {
+        val tr = tracker()
+        // Samples start at t = 1,000,000; one still second, then a rep every 2.8 s. Counting starts after rep 2.
+        tr.reset("Bench Press", "s6", countFrom = 1_000_000L + 1_000 + 2 * 2_800 + 200, manual = true)
+        assertEquals(RepPhase.ARMING, tr.ui.value.phase)
+        tr.lift(5)
+        assertEquals(RepPhase.COUNTING, tr.ui.value.phase)
+        assertEquals(3, tr.ui.value.count)
+    }
+
+    @Test
+    fun `stop trim - the last seconds are dropped`() {
+        val tr = tracker()
+        tr.reset("Bench Press", "s7", manual = true)
+        val end = tr.lift(5)
+        // 1.5 s standing still after the set, plus most of the last rep: cut 0.7 s into rep 5.
+        tr.stop(trimMs = 1_500 + 2_800 - 700, at = end)
+        assertEquals(RepPhase.STOPPED, tr.ui.value.phase)
+        assertEquals(4, tr.ui.value.count)
+        assertEquals(4, tr.result("s7")!!.first)
+    }
 }

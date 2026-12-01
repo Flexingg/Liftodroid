@@ -63,6 +63,8 @@ class SetPageActions(
     val onSkipRest: () -> Unit,
     val onAdjustRest: (Int) -> Unit,
     val onFinish: () -> Unit,
+    /** What the double pinch does on the set card (start/stop mode starts and stops counting before logging). */
+    val onPinch: (() -> Unit)? = null,
     /** Open this lift's history (tap the exercise name). */
     val onHistory: (SetTarget) -> Unit = {},
     /** "Last time 225 lb × 5, 5, 5", if history has it. */
@@ -172,9 +174,11 @@ private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> I
             }
             RepOrInfo(t, d, showInfo = extras.isEmpty(), reps = reps)
         }
+        val startStop = LocalStartStopPinch.current && !t.isTimed && logging == null
         PinchEdgeButton(
             onClick = actions.onDone,
-            pinchLabel = if (t.isTimed && logging == null) "Start hold" else "Log set",
+            onPinch = if (startStop) actions.onPinch else null,
+            pinchLabel = if (t.isTimed && logging == null) "Start hold" else if (startStop) "Start or stop the set" else "Log set",
             pinchActive = active,
             buttonSize = EdgeButtonSize.Medium,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -199,7 +203,23 @@ private fun SetCard(ui: WorkoutUi, t: SetTarget, d: SetDraft, heartRate: () -> I
 @Composable
 private fun RepOrInfo(t: SetTarget, d: SetDraft, showInfo: Boolean, reps: () -> RepUi) {
     val r = reps()
-    if (r.setId != t.setId || r.count == 0) {
+    val startStop = LocalStartStopPinch.current && !t.isTimed
+    val mine = r.setId == t.setId
+    // Start/stop mode: say what the next pinch does, so the set runs without looking.
+    if (startStop && (!mine || r.count == 0)) {
+        val text = when {
+            !mine || (!r.tracking && r.phase != app.liftodroid.wear.session.RepPhase.STOPPED) -> "Pinch to start counting"
+            r.phase == app.liftodroid.wear.session.RepPhase.ARMING -> {
+                val now by rememberTicker(250)
+                "Get set… ${((r.countsFromMs - now).coerceAtLeast(0) + 999) / 1000}"
+            }
+            r.tracking -> "Counting · pinch to stop"
+            else -> "No reps seen · pinch to log"
+        }
+        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+        return
+    }
+    if (!mine || r.count == 0) {
         if (showInfo) InfoLine(t, d)
         return
     }
@@ -231,6 +251,7 @@ private fun RepOrInfo(t: SetTarget, d: SetDraft, showInfo: Boolean, reps: () -> 
             listOfNotNull(
                 last?.let { "%.2f m/s".format(java.util.Locale.US, it) } ?: "${r.count} counted",
                 r.lossPct?.takeIf { it > 0 }?.let { "−$it%" },
+                if (startStop && r.phase == app.liftodroid.wear.session.RepPhase.STOPPED) "· pinch to log" else null,
             ).joinToString(" "),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
         )

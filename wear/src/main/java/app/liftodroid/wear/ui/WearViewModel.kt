@@ -20,6 +20,8 @@ import app.liftodroid.ui.workout.SetTarget
 import app.liftodroid.wear.container
 import app.liftodroid.wear.data.PhoneBridge
 import app.liftodroid.wear.data.WearPrefs
+import app.liftodroid.wear.data.PinchMode
+import app.liftodroid.wear.session.RepPhase
 import app.liftodroid.wear.session.FinishedSummary
 import app.liftodroid.wear.session.LiveHealth
 import app.liftodroid.wear.session.WorkoutController
@@ -191,7 +193,14 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The double pinch from anywhere in the workout: whatever the set card's main action is right now. */
     fun primaryAction(onFinish: () -> Unit) {
-        when (workout.value?.flow) {
+        val p = prefs.value
+        val ui = workout.value
+        val ready = (ui?.flow as? SetFlowState.Ready)?.target
+        if (p?.pinchMode == PinchMode.START_STOP && p.repCounting && ready != null && !ready.isTimed) {
+            startStopPinch(ready, p)
+            return
+        }
+        when (ui?.flow) {
             is SetFlowState.Ready, is SetFlowState.Logging -> logCurrent()
             is SetFlowState.Holding -> stopHold()
             is SetFlowState.Resting -> skipRest()
@@ -307,6 +316,23 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelHold() { phase.value = LocalPhase.Idle }
 
+    /** Start/stop mode: pinch 1 arms counting (after the start delay), pinch 2 stops it (trimmed), pinch 3 logs. */
+    private fun startStopPinch(t: SetTarget, p: WearPrefs) {
+        val r = c.reps.ui.value
+        val mine = r.setId == t.setId
+        when {
+            !mine || (!r.tracking && r.phase != RepPhase.STOPPED) -> {
+                c.reps.begin(t.exerciseName, t.setId, p.batterySaver, startDelayMs = p.startDelaySec * 1000L, manual = true)
+                c.restAlarm.confirm()
+            }
+            r.tracking -> {
+                c.reps.stop(trimMs = p.stopTrimSec * 1000L)
+                c.restAlarm.restOver()
+            }
+            else -> logCurrent()
+        }
+    }
+
     private fun resetCard(setId: String) {
         phase.value = LocalPhase.Idle
         focusSetId.value = null
@@ -383,6 +409,9 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { c.settings.setKeepScreenOn(on) }
     fun setRepCounting(on: Boolean) = viewModelScope.launch { c.settings.setRepCounting(on) }
     fun setBatterySaver(on: Boolean) = viewModelScope.launch { c.settings.setBatterySaver(on) }
+    fun setPinchMode(m: PinchMode) = viewModelScope.launch { c.settings.setPinchMode(m) }
+    fun setStartDelay(sec: Int) = viewModelScope.launch { c.settings.setStartDelay(sec) }
+    fun setStopTrim(sec: Int) = viewModelScope.launch { c.settings.setStopTrim(sec) }
     fun setNotes(text: String) { notes.value = text }
 
     /** Your history on a lift (newest first), in the unit the workout shows. Null until history has loaded. */
@@ -394,15 +423,24 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
     // Last on purpose: it reads [workout], which must be initialized first.
     init {
         c.reps.onRep = { if (prefs.value?.batterySaver != true) c.restAlarm.tick() }
+        c.reps.onCountingStarted = { c.restAlarm.go() }
         viewModelScope.launch {
             // Sensors run only while a (non-timed) set is on the card: never during rest, editing or after the workout.
             combine(workout, prefs) { ui, p ->
                 val t = (ui?.flow as? SetFlowState.Ready)?.target?.takeIf { !it.isTimed && p?.repCounting == true }
-                t?.let { Triple(it.exerciseName, it.setId, p?.batterySaver == true) }
+                val manual = p?.pinchMode == PinchMode.START_STOP
+                t?.let { Quad(it.exerciseName, it.setId, p?.batterySaver == true, manual) }
             }.distinctUntilChanged().collect { want ->
-                if (want == null) c.reps.end() else c.reps.begin(want.first, want.second, want.third)
+                when {
+                    want == null -> c.reps.end()
+                    // Start/stop mode: the pinch starts the sensors; only stop them if the card moved to another set.
+                    want.manual -> if (c.reps.ui.value.setId != want.setId) c.reps.end()
+                    else -> c.reps.begin(want.exercise, want.setId, want.saver)
+                }
             }
         }
     }
 
+
+    private data class Quad(val exercise: String, val setId: String, val saver: Boolean, val manual: Boolean)
 }

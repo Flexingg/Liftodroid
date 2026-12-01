@@ -242,4 +242,29 @@ class WearScreensRenderTest {
         render("21_finish_note") { FinishConfirmScreen(ui(), busy = false, note = "Felt strong, left knee ok", onAddNote = {}) {} }
         compose.onNodeWithText("Edit note").assertExists()
     }
+
+    @Test fun startStopMode() {
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalNow provides { now }, LocalStartStopPinch provides true) {
+                LiftoWearTheme { AppScaffold { SetPage(ui(), { 128 }, active = true, ambient = false, actions = noActions) } }
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("Pinch to start counting").assertExists()
+        save("22_set_start_stop")
+    }
+
+    @Test fun startStopSettings() {
+        render("23_settings_pinch") {
+            SettingsScreen(WearPrefs(hasApiKey = true, pinchMode = app.liftodroid.wear.data.PinchMode.START_STOP, startDelaySec = 5), {}, {}, {}, {}, {}, "1.0.0")
+        }
+        saveScrolledToEnd("23b_settings_pinch_end")
+        compose.onNodeWithText("Start delay").assertExists()
+        compose.onNodeWithText("5 s after the pinch").assertExists()
+    }
+
+    @Test fun secondsPicker() {
+        render("24_seconds") { SecondsScreen("Start delay", "After the start pinch, counting waits this long.", 3, {}) {} }
+        compose.onNodeWithText("3 s").assertExists()
+    }
 }

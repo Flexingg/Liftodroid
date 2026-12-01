@@ -34,6 +34,8 @@ private object Routes {
     const val FINISH = "finish"
     const val DISCARD = "discard"
     const val HISTORY = "history/{idx}"
+    const val START_DELAY = "start_delay"
+    const val STOP_TRIM = "stop_trim"
 }
 
 private const val KEY_INPUT = "api_key"
@@ -95,7 +97,10 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
     }
 
     LiftoWearTheme {
-        androidx.compose.runtime.CompositionLocalProvider(LocalBatterySaver provides (prefs?.batterySaver == true)) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalBatterySaver provides (prefs?.batterySaver == true),
+            LocalStartStopPinch provides (prefs?.pinchMode == app.liftodroid.wear.data.PinchMode.START_STOP && prefs?.repCounting == true),
+        ) {
         AppScaffold {
             SwipeDismissableNavHost(navController = nav, startDestination = Routes.ROOT) {
                 composable(Routes.ROOT) {
@@ -130,6 +135,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                                 onAdjustRest = { vm.adjustRest(it) },
                                 onFinish = { nav.navigate(Routes.FINISH) },
                                 onHistory = { t -> nav.navigate("history/${t.entryIndex}") },
+                                onPinch = { vm.primaryAction { nav.navigate(Routes.FINISH) } },
                                 lastTime = { t -> historyRecords?.let { lastTimeLine(vm.historyFor(t, w.unit)) } },
                             ),
                             onOpenExercise = { nav.navigate("exercise/$it") },
@@ -162,6 +168,9 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             version = BuildConfig.VERSION_NAME,
                             onRepCounting = vm::setRepCounting,
                             onBatterySaver = vm::setBatterySaver,
+                            onPinchMode = vm::setPinchMode,
+                            onStartDelay = { nav.navigate(Routes.START_DELAY) },
+                            onStopTrim = { nav.navigate(Routes.STOP_TRIM) },
                         )
                     }
                 }
@@ -183,6 +192,22 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                         w.targets.firstOrNull { it.entryIndex == idx }?.let { t ->
                             ExerciseHistoryScreen(t.exerciseName, historyRecords?.let { vm.historyFor(t, w.unit) }, loading = historyRecords == null)
                         }
+                    }
+                }
+                composable(Routes.START_DELAY) {
+                    prefs?.let { p ->
+                        SecondsScreen(
+                            "Start delay", "After the start pinch, counting waits this long, so getting to the bar isn't counted.",
+                            p.startDelaySec, vm::setStartDelay,
+                        ) { nav.popBackStack() }
+                    }
+                }
+                composable(Routes.STOP_TRIM) {
+                    prefs?.let { p ->
+                        SecondsScreen(
+                            "Trim at stop", "When you pinch to stop, the last seconds (re-racking, the pinch) are dropped.",
+                            p.stopTrimSec, vm::setStopTrim,
+                        ) { nav.popBackStack() }
                     }
                 }
                 composable(Routes.FINISH) {

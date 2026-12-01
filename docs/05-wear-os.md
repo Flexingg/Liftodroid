@@ -84,6 +84,16 @@ a pinch can never log the next set by accident.
 * Releases ship the watch as an optimized (R8, non-debuggable) build: a debuggable Compose app is several times
   slower, which a watch feels.
 
+### Two double-pinch modes (Settings → Double pinch)
+
+* **Next set / skip rest** (default): the pinch does the set card's action. The wrist counts reps automatically
+  while a set is on the card.
+* **Start / stop set**: a whole set without touching the watch. Pinch 1 arms counting; after the **start delay**
+  (0–15 s, time to get to the bar; the screen counts down "Get set… 3") a double buzz says go. Pinch 2 stops
+  counting with a long buzz and drops the last **trim** seconds (0–15 s: re-racking, the pinch itself) before the
+  reps are counted. Pinch 3 logs the set. During rest a pinch still skips it. The sensors only run between start
+  and stop. Tapping Done logs at any point, as always.
+
 ### Pages during a workout
 
 ```
