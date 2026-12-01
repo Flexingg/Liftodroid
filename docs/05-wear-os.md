@@ -1,0 +1,122 @@
+# 5 · LiftoDroid for Wear OS
+
+Run a Liftosaur workout from the watch alone. Built for a Pixel Watch with LTE: no phone in the gym, nothing to
+pull out of a pocket between sets. Heart rate and calories are recorded the whole time and the session lands in
+Health Connect with one segment per set.
+
+> Same rule as the phone app: **report what the lifter did; the server decides what it means.** The watch runs the
+> exact same engine (`:core`) as the phone: the Liftosaur REST client, the Room outbox, the merge rules and the
+> set-flow state machine. It never runs Liftoscript or progression.
+
+## Modules
+
+```
+:core   shared engine, no UI     data/remote (API + DTOs) · data/WorkoutRepository + WorkoutMerge (outbox)
+                                 data/local (Room, KeyCipher) · domain (Weight, plates, rest, program days)
+                                 ui/workout/SetFlow (state machine) · health (HealthWorkout, HealthConnectWriter)
+                                 wearsync/WearPaths (Data Layer contract)
+:app    phone app                + wear/WatchBridge, WatchListenerService, HealthPermissionActivity
+:wear   watch app                ui (Compose for Wear OS, Material 3 Expressive) · session · health · data
+```
+
+The packages in `:core` are the ones they had in `:app`, so moving them changed no imports.
+
+## How it works on the watch
+
+| Concern | How |
+|---|---|
+| Network | Straight to `liftosaur.com` over LTE / Wi-Fi (`standalone = true`). The phone is never required. |
+| API key | Published by the phone app as a Data Layer item (encrypted, scoped to the app's signing key), so the watch is set up with no typing. Fallback: type it on the watch (Settings → API in Liftosaur). Stored AES-GCM encrypted with a Keystore key, as on the phone. |
+| Dead zones | Every tap is a Room transaction (snapshot + outbox row). The drain runs in-process right away, and a WorkManager job with a `CONNECTED` constraint is the safety net. Starting with no signal works from the cached `GET /workout/next`. |
+| Heart rate & calories | A Health Services `ExerciseClient` session (`STRENGTH_TRAINING`) for the whole workout. Samples are saved to Room as they arrive, so a process restart loses nothing. |
+| Screen off | `WorkoutService` (foreground, type `health`) keeps the session attached, buzzes 3-2-1 and "rest over" with a partial wake lock for just the countdown, then lights the screen for the next set. |
+| Getting back | An Ongoing Activity: the workout chip on the watch face and in Recents, with a live rest countdown. |
+| Always-on | The app stays up in ambient mode; rest shows "until 10:42" instead of animating. |
+| Health Connect | On finish the watch builds a `HealthWorkout` (session, set timeline, HR samples, kcal). If the watch has Health Connect it writes it directly; otherwise (most watches) it goes to the phone as a Data Layer item (HR as an Asset, so long sessions don't hit the 100 KB limit), delivered whenever the phone is reachable, even through the cloud. The phone writes it and deletes the item. |
+
+### What lands in Health Connect
+
+* `ExerciseSessionRecord`: `EXERCISE_TYPE_STRENGTH_TRAINING`, titled with the day and program. One
+  `ExerciseSegment` per set, mapped to Health Connect's lift (squat, bench press, deadlift, curls, pull-ups, rows,
+  lunges and so on; anything else is `WEIGHTLIFTING`) with its **repetitions**, and a `REST` segment between sets. Notes
+  list every set ("Squat: 100 kg × 5, 100 kg × 5 (warm-up 60 kg × 5)").
+* `HeartRateRecord`s with every sample (10-minute chunks).
+* `TotalCaloriesBurnedRecord` for the session.
+
+Every record's `clientRecordId` is `liftodroid-<startTime>-<kind>`, so a retried delivery replaces instead of
+duplicating. Set times: the end is when the set was logged; the start is estimated (about 4 s a rep plus unracking,
+never before the previous set ended).
+
+Phone side: the first watch workout that arrives without permission posts a notification; tapping it asks for the
+three write permissions and saves everything that was waiting.
+
+## Interaction design
+
+The watch screen is small and your hands are busy, so every screen has **one obvious main action** at the bottom
+edge (Material 3's `EdgeButton`), and that action also answers the **double pinch** (Wear OS 7's one-handed primary
+gesture, Pixel Watch 3 and newer, `Modifier.oneHandedGesture`):
+
+| Screen | Main action (tap or double pinch) |
+|---|---|
+| Up next | Start workout |
+| Set card | Done: log the set as shown |
+| Timed set | Start hold → Stop |
+| Rest | Skip rest |
+| All sets done / Finish? | Finish |
+| Summary | Done |
+
+Discard is the one action deliberately **not** on the gesture.
+
+### Pages during a workout
+
+```
+ ← swipe                         opens here                            swipe →
+┌──────────────────┐  ┌────────────────────────────────┐  ┌──────────────────┐
+│     32:10        │  │      ( Set 2 of 5 )            │  │   Exercises      │
+│  14 of 22 sets   │  │        Squat                   │  │ ◔ Squat   2/5    │
+│ ┌──────┐┌──────┐ │  │   ┌─────┐                      │  │ ○ Bench   0/5    │
+│ │♥ 128 ││🔥 212│ │  │   │ 225 │ ×   5                │  │ ○ Row     0/3    │
+│ └──────┘└──────┘ │  │   │ lb  │    reps              │  │                  │
+│ [Finish workout] │  │   └─────┘                      │  │                  │
+│ [Synced       ]  │  │   45 · 45 /side   ♥ 128        │  │                  │
+│ [Settings     ]  │  │        ╭────────╮              │  │                  │
+│ [Discard      ]  │  │        │ ✓ Done │              │  │                  │
+└──────────────────┘  └────────┴────────┴──────────────┘  └──────────────────┘
+```
+
+**The set card: tap a value, turn the crown.** Weight and reps are prefilled from the program, so logging a set as
+prescribed is one press (or one double pinch). To change something, tap the value (it gets a filled, outlined
+container: that's what the crown changes now) and turn the crown; each detent is a haptic tick (reps ±1, weight ±
+2.5 kg / 5 lb, RPE ±0.5). Unilateral sets, RPE and prompted variables appear as extra values on the same card,
+selected the same way. Reps are selected by default because they're what changes most.
+
+**Rest** is a ring around the bezel counting down in a calm teal (so the state reads from across the rack), the time,
+−15s / +15s, and what's next ("Next · Bench Press, 185 lb × 5"). The crown adds or removes 15 s.
+
+**Exercise list** (right page): each exercise with a progress ring; tap one for its sets. Tap a set to do it next,
+tap a logged set to fix it (no rest starts), long-press a logged set to undo it. "+ Set" and "+ Warm" add one shaped
+like the last.
+
+**Colours** follow the watch's dynamic theme (Wear OS 6+) like the system apps; states keep fixed hues: rest teal,
+warm-ups amber, records gold, heart rate red, done green.
+
+## Build
+
+```bash
+./gradlew :wear:assembleDebug          # → wear/build/outputs/apk/debug/wear-debug.apk
+./gradlew :wear:testDebugUnitTest      # state, timeline, round-screen renders (Robolectric)
+./gradlew :core:testDebugUnitTest      # Health Connect records & segment mapping
+```
+
+Install on the watch with `adb -s <watch> install wear-debug.apk` (Wi-Fi debugging: Settings → Developer options →
+Wireless debugging on the watch). The watch app shares the phone app's applicationId and signing key, which is what
+lets them talk over the Data Layer.
+
+To try the double pinch without a hand: `adb shell cmd IWearGestureService gesture DoublePinch` (the screen must be on).
+
+## Next: rep counting and bar speed from the wrist
+
+Phase 2 adds the watch's own accelerometer and gyroscope (`SensorManager`, 50–100 Hz, batched) to the set card:
+count reps live and measure concentric velocity per rep, reusing the phone's `RepMath` / `MotionModel`, which already
+count from a wrist (Garmin) signal and learn from the reps you log. The set card gets the live count on the Done button
+("Log 4 reps"), and Health Connect segments get measured, not estimated, start and end times.

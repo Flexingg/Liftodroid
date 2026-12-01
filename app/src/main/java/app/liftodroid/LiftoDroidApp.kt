@@ -52,6 +52,8 @@ class AppContainer(context: Context) {
     val haptics = Haptics(context)
     val nfc = app.liftodroid.nfc.NfcManager(context)
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
+    /** Keeps the LiftoDroid watch app supplied with the API key and units (no-op without a watch). */
+    val watchBridge = app.liftodroid.wear.WatchBridge(context, settings)
     val toastMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val motion = app.liftodroid.sensor.hub.MotionSensorManager(
         context,
@@ -87,6 +89,7 @@ class LiftoDroidApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.watchBridge.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO))
         // v2.6.0 scheduled hourly grease-the-groove reminders; they're gone, so stop the job and drop their channel.
         // (WorkManager starts through androidx.startup; Robolectric tests skip that, hence runCatching.)
         runCatching {

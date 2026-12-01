@@ -1,0 +1,94 @@
+package app.liftodroid.wear.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import app.liftodroid.data.local.KeyCipher
+import app.liftodroid.data.remote.ClientIdentity
+import app.liftodroid.domain.RestPrefs
+import app.liftodroid.domain.UnitPref
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+private val Context.wearStore by preferencesDataStore("liftodroid_wear")
+
+data class WearPrefs(
+    val hasApiKey: Boolean = false,
+    /** Where the key came from: "phone" (Data Layer) or "watch" (typed). */
+    val keySource: String? = null,
+    val unitPref: UnitPref = UnitPref.AUTO,
+    /** Start the rest countdown as soon as a set is logged. */
+    val autoRest: Boolean = true,
+    /** 3-2-1 ticks and a long buzz when rest ends. */
+    val restHaptics: Boolean = true,
+    /** Record heart rate & calories with Health Services and save the session to Health Connect. */
+    val healthTracking: Boolean = true,
+    /** Keep the screen on while a set is ready (off = normal timeout; the rest buzz still fires). */
+    val keepScreenOn: Boolean = false,
+) {
+    val rest: RestPrefs get() = RestPrefs(autoStart = autoRest, countdownTicks = restHaptics)
+}
+
+/** The watch's settings. The API key is AES-GCM encrypted with a Keystore key, like on the phone. */
+class WearSettings(private val context: Context, private val clientVersion: String) {
+    private val ds = context.wearStore
+    @Volatile private var cachedKey: String? = null
+    @Volatile private var keyLoaded = false
+
+    val prefs: Flow<WearPrefs> = ds.data.map { p ->
+        WearPrefs(
+            hasApiKey = p[API_KEY] != null,
+            keySource = p[KEY_SOURCE],
+            unitPref = UnitPref.fromKey(p[UNITS]),
+            autoRest = p[AUTO_REST] ?: true,
+            restHaptics = p[REST_HAPTICS] ?: true,
+            healthTracking = p[HEALTH] ?: true,
+            keepScreenOn = p[SCREEN_ON] ?: false,
+        )
+    }
+
+    suspend fun apiKey(): String? {
+        if (keyLoaded) return cachedKey
+        cachedKey = ds.data.first()[API_KEY]?.let(KeyCipher::decrypt)
+        keyLoaded = true
+        return cachedKey
+    }
+
+    suspend fun setApiKey(key: String?, source: String) {
+        val k = key?.trim()?.takeIf { it.isNotEmpty() }
+        ds.edit {
+            if (k == null) { it.remove(API_KEY); it.remove(KEY_SOURCE) } else { it[API_KEY] = KeyCipher.encrypt(k); it[KEY_SOURCE] = source }
+        }
+        cachedKey = k
+        keyLoaded = true
+    }
+
+    suspend fun identity(): ClientIdentity {
+        val id = ds.data.first()[DEVICE_ID] ?: UUID.randomUUID().toString().also { new -> ds.edit { it[DEVICE_ID] = new } }
+        return ClientIdentity(deviceId = id, client = "LiftoDroid-Wear/$clientVersion")
+    }
+
+    suspend fun setUnitPref(p: UnitPref) = set(UNITS, p.key)
+    suspend fun setAutoRest(on: Boolean) = set(AUTO_REST, on)
+    suspend fun setRestHaptics(on: Boolean) = set(REST_HAPTICS, on)
+    suspend fun setHealthTracking(on: Boolean) = set(HEALTH, on)
+    suspend fun setKeepScreenOn(on: Boolean) = set(SCREEN_ON, on)
+
+    private suspend fun <T> set(key: Preferences.Key<T>, v: T) { ds.edit { it[key] = v } }
+
+    private companion object {
+        val API_KEY = stringPreferencesKey("api_key")
+        val KEY_SOURCE = stringPreferencesKey("key_source")
+        val DEVICE_ID = stringPreferencesKey("device_id")
+        val UNITS = stringPreferencesKey("units")
+        val AUTO_REST = booleanPreferencesKey("auto_rest")
+        val REST_HAPTICS = booleanPreferencesKey("rest_haptics")
+        val HEALTH = booleanPreferencesKey("health_tracking")
+        val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+    }
+}

@@ -469,7 +469,7 @@ class WorkoutRepository(
     private fun decodeWrite(json: String) = LiftoJson.decodeFromString(SetWrite.serializer(), json)
     private fun encodeWrite(w: SetWrite) = LiftoJson.encodeToString(SetWrite.serializer(), w)
 
-    internal companion object {
+    companion object {
         const val KEY_NEXT = "workout_next"
         private val warmupList = kotlinx.serialization.builtins.ListSerializer(ExtraWarmup.serializer())
         private fun warmupKey(startTime: Long) = "extra_warmups_$startTime"

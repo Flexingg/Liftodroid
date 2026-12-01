@@ -1,0 +1,171 @@
+package app.liftodroid.wear.ui
+
+import android.Manifest
+import android.app.Activity
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import androidx.wear.input.RemoteInputIntentHelper
+import app.liftodroid.wear.BuildConfig
+
+private object Routes {
+    const val ROOT = "root"
+    const val DAYS = "days"
+    const val SETTINGS = "settings"
+    const val EXERCISE = "exercise/{idx}"
+    const val FINISH = "finish"
+    const val DISCARD = "discard"
+}
+
+private const val KEY_INPUT = "api_key"
+
+/**
+ * One root that always shows the right thing (setup → up next → workout → summary), plus short side trips that
+ * swipe away. A live workout is never more than one swipe-right from anywhere.
+ */
+@Composable
+fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
+    val nav = rememberSwipeDismissableNavController()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val active by vm.active.collectAsStateWithLifecycle()
+    val workout by vm.workout.collectAsStateWithLifecycle()
+    val upNext by vm.upNext.collectAsStateWithLifecycle()
+    val days by vm.days.collectAsStateWithLifecycle()
+    val sync by vm.sync.collectAsStateWithLifecycle()
+    val health by vm.health.collectAsStateWithLifecycle()
+    val summary by vm.summary.collectAsStateWithLifecycle()
+    val finishing by vm.finishing.collectAsStateWithLifecycle()
+    val finishedRemote by vm.finishedRemote.collectAsStateWithLifecycle()
+    val keyCheck by vm.keyCheck.collectAsStateWithLifecycle()
+    var jumpToSet by remember { mutableIntStateOf(0) }
+
+    val keyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val key = r.data?.let { android.app.RemoteInput.getResultsFromIntent(it) }?.getCharSequence(KEY_INPUT)?.toString()
+        if (!key.isNullOrBlank()) vm.submitKey(key)
+    }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Start either way: without them there's no heart rate, but the workout itself works.
+        vm.start { jumpToSet++ }
+    }
+
+    LaunchedEffect(prefs?.hasApiKey) { if (prefs?.hasApiKey == true) vm.refreshUpNext() }
+
+    fun startWorkout() {
+        val wanted = buildList {
+            add(if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS)
+            add(Manifest.permission.ACTIVITY_RECOGNITION)
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (prefs?.healthTracking == false) vm.start { jumpToSet++ } else permissions.launch(wanted.toTypedArray())
+    }
+
+    LiftoWearTheme {
+        AppScaffold {
+            SwipeDismissableNavHost(navController = nav, startDestination = Routes.ROOT) {
+                composable(Routes.ROOT) {
+                    val p = prefs
+                    val w = workout
+                    val s = summary
+                    // A finished workout waiting to sync isn't "live": the outbox delivers it in the background.
+                    val live = active?.takeIf { !it.finishing }
+                    when {
+                        p == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(32.dp)) }
+                        !p.hasApiKey -> SetupScreen(keyCheck) {
+                            val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+                            RemoteInputIntentHelper.putRemoteInputsExtra(
+                                intent,
+                                listOf(android.app.RemoteInput.Builder(KEY_INPUT).setLabel("lftsk_…").build()),
+                            )
+                            runCatching { keyLauncher.launch(intent) }
+                        }
+                        s != null -> SummaryScreen(s, liftosaurSaved = finishedRemote?.startTime == s.startTime, onDone = vm::dismissSummary)
+                        live != null && w != null -> WorkoutPager(
+                            ui = w,
+                            health = health,
+                            sync = sync,
+                            ambient = ambient,
+                            jumpToSet = jumpToSet,
+                            actions = SetPageActions(
+                                onSelect = vm::selectField,
+                                onCrown = vm::adjust,
+                                onDone = { vm.logCurrent() },
+                                onStopHold = { vm.stopHold() },
+                                onSkipRest = { vm.skipRest() },
+                                onAdjustRest = { vm.adjustRest(it) },
+                                onFinish = { nav.navigate(Routes.FINISH) },
+                            ),
+                            onOpenExercise = { nav.navigate("exercise/$it") },
+                            onFinish = { nav.navigate(Routes.FINISH) },
+                            onDiscard = { nav.navigate(Routes.DISCARD) },
+                            onSettings = { nav.navigate(Routes.SETTINGS) },
+                            onRetrySync = vm::retrySync,
+                        )
+                        live != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(32.dp)) }
+                        else -> UpNextScreen(
+                            state = upNext,
+                            unitPref = p.unitPref,
+                            onStart = ::startWorkout,
+                            onChangeDay = { vm.loadDays(); nav.navigate(Routes.DAYS) },
+                            onSettings = { nav.navigate(Routes.SETTINGS) },
+                            onRefresh = { vm.refreshUpNext() },
+                        )
+                    }
+                }
+                composable(Routes.DAYS) {
+                    DayPickerScreen(days) { d -> vm.chooseDay(d); nav.popBackStack() }
+                }
+                composable(Routes.SETTINGS) {
+                    prefs?.let { p ->
+                        SettingsScreen(
+                            p, vm::setUnits, vm::setAutoRest, vm::setRestHaptics, vm::setHealthTracking,
+                            onSignOut = { vm.signOut(); nav.popBackStack(Routes.ROOT, inclusive = false) },
+                            version = BuildConfig.VERSION_NAME,
+                        )
+                    }
+                }
+                composable(Routes.EXERCISE) { entry ->
+                    val idx = entry.arguments?.getString("idx")?.toIntOrNull() ?: 0
+                    workout?.let { w ->
+                        ExerciseScreen(
+                            ui = w, entryIndex = idx,
+                            onPick = { t -> vm.openSet(t); jumpToSet++; nav.popBackStack() },
+                            onUndo = { t -> vm.undo(t) },
+                            onAdd = { warm -> vm.addSet(idx, warm); jumpToSet++; nav.popBackStack() },
+                        )
+                    }
+                }
+                composable(Routes.FINISH) {
+                    FinishConfirmScreen(workout, finishing) {
+                        vm.finish()
+                        nav.popBackStack(Routes.ROOT, inclusive = false)
+                    }
+                }
+                composable(Routes.DISCARD) {
+                    DiscardConfirmScreen {
+                        vm.discard()
+                        nav.popBackStack(Routes.ROOT, inclusive = false)
+                    }
+                }
+            }
+        }
+    }
+}
