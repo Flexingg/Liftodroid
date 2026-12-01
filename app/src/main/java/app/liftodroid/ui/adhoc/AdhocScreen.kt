@@ -78,7 +78,6 @@ import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.FlowTargets
-import app.liftodroid.ui.theme.LocalHazeState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.SkipNext
@@ -90,7 +89,6 @@ import app.liftodroid.ui.workout.PlateStrip
 import app.liftodroid.ui.workout.Stepper
 import app.liftodroid.ui.workout.TypeIn
 import app.liftodroid.ui.workout.formatClock
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.delay
 
 private val editDate = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM").withZone(java.time.ZoneId.systemDefault())
@@ -155,7 +153,7 @@ fun AdhocContent(ui: AdhocUi, actions: AdhocActions, bottomInset: Dp = 0.dp, now
 
     Box(Modifier.fillMaxSize().background(c.bgBase)) {
         LazyColumn(
-            Modifier.fillMaxSize().haze(LocalHazeState.current),
+            Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
                 top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp,

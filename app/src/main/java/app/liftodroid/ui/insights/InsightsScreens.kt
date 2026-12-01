@@ -57,8 +57,6 @@ import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
-import app.liftodroid.ui.theme.LocalHazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -174,7 +172,7 @@ fun HistoryScreen(vm: InsightsViewModel, bottomInset: Dp) {
 fun HistoryContent(ui: InsightsUi, bottomInset: Dp, onEdit: ((HistoryRecord) -> Unit)? = null, message: String? = null) {
     val c = Flow.colors
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bgBase).haze(LocalHazeState.current),
+        Modifier.fillMaxSize().background(c.bgBase),
         contentPadding = PaddingValues(
             start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FlowSpace.s24,
@@ -305,7 +303,7 @@ fun ProgressContent(
     val share = remember(ui.records, ui.unit) { Trends.liftShare(ui.records, ui.unit, java.time.Instant.now()) }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bgBase).haze(LocalHazeState.current),
+        Modifier.fillMaxSize().background(c.bgBase),
         contentPadding = PaddingValues(
             start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FlowSpace.s24,

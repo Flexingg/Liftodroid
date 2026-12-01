@@ -88,9 +88,7 @@ import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.FlowTargets
-import app.liftodroid.ui.theme.LocalHazeState
 import app.liftodroid.ui.theme.LocalShowExerciseImages
-import dev.chrisbanes.haze.haze
 
 /** Everything the workout screen can ask for, so the screen itself stays a pure function of [WorkoutUi]. */
 class WorkoutActions(
@@ -214,7 +212,7 @@ fun WorkoutContent(
     Box(Modifier.fillMaxSize().background(c.bgBase)) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().haze(LocalHazeState.current),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
                 top = statusTop + 4.dp, bottom = with(density) { cardHeight.toDp() } + FlowSpace.s16,

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,14 +57,14 @@ import app.liftodroid.ui.components.FlowButton
 import app.liftodroid.ui.components.FlowButtonStyle
 import app.liftodroid.ui.components.Glass
 import app.liftodroid.ui.components.flowCard
+import app.liftodroid.ui.components.toneCard
+import app.liftodroid.ui.components.groupedRow
 import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.components.glass
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.theme.FlowTargets
-import app.liftodroid.ui.theme.LocalHazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -197,7 +198,7 @@ fun DashboardContent(
         Column(
             Modifier
                 .fillMaxSize()
-                .haze(LocalHazeState.current)
+                
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .padding(horizontal = FlowSpace.screenMargin)
@@ -233,11 +234,16 @@ fun DashboardContent(
             if (next == null) {
                 Text(if (ui.loading) "Loading your program…" else "No scheduled workout. Pick a program in Liftosaur.", style = Flow.type.bodyLg, color = c.textSecondary)
             } else {
-                Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card).padding(FlowSpace.s20)) {
-                    Text(next.programName.orEmpty().uppercase(), style = Flow.type.caption, color = c.accent)
-                    Text(next.dayName ?: "Day ${next.dayData?.day ?: ""}", style = Flow.type.display, color = c.textPrimary)
+                val ms = androidx.compose.material3.MaterialTheme.colorScheme
+                // Hero: the day, in the theme's primary container (the watch's "Up next" tile, phone-sized).
+                Column(Modifier.fillMaxWidth().toneCard(FlowRadius.card, ms.primaryContainer).padding(FlowSpace.s20)) {
+                    Text(next.programName.orEmpty().uppercase(), style = Flow.type.caption, color = ms.onPrimaryContainer.copy(alpha = 0.8f))
+                    Text(next.dayName ?: "Day ${next.dayData?.day ?: ""}", style = Flow.type.display, color = ms.onPrimaryContainer)
                     next.dayData?.let { d ->
-                        Text(listOfNotNull(d.week?.let { "Week $it" }, d.dayInWeek?.let { "Day $it" }).joinToString(" · "), style = Flow.type.label, color = c.textSecondary)
+                        Text(
+                            listOfNotNull(d.week?.let { "Week $it" }, d.dayInWeek?.let { "Day $it" }, "${next.entries.size} exercises", "${next.entries.sumOf { it.sets.size }} sets").joinToString(" · "),
+                            style = Flow.type.label, color = ms.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
                     }
                     Spacer(Modifier.height(FlowSpace.s12))
                     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -245,43 +251,59 @@ fun DashboardContent(
                         horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
                         verticalArrangement = Arrangement.spacedBy(FlowSpace.s8),
                     ) {
-                        FlowButton("Change day", { daySheet = true; onOpenDays() }, style = FlowButtonStyle.Tonal, height = 44.dp)
-                        FlowButton("Weights & 1RMs", onOpenProgramWeights, style = FlowButtonStyle.Tonal, height = 44.dp)
-                        if (ui.isCustomDay) FlowButton("Use scheduled", onBackToScheduled, style = FlowButtonStyle.Tonal, height = 44.dp, color = c.warning)
+                        FlowButton("Change day", { daySheet = true; onOpenDays() }, style = FlowButtonStyle.Primary, height = 44.dp, color = ms.primary)
+                        FlowButton("Weights & 1RMs", onOpenProgramWeights, style = FlowButtonStyle.Tonal, height = 44.dp, color = ms.onPrimaryContainer)
+                        if (ui.isCustomDay) FlowButton("Use scheduled", onBackToScheduled, style = FlowButtonStyle.Tonal, height = 44.dp, color = ms.onPrimaryContainer)
                     }
                     if (ui.isCustomDay) {
-                        Text("Not your scheduled day. Liftosaur moves on from whichever day you finish.", style = Flow.type.caption, color = c.warning, modifier = Modifier.padding(top = 6.dp))
+                        Text("Not your scheduled day. Liftosaur moves on from whichever day you finish.", style = Flow.type.caption, color = ms.onPrimaryContainer, modifier = Modifier.padding(top = 6.dp))
                     }
-                    Spacer(Modifier.height(FlowSpace.s16))
-                    val shownUnit = unitPref.resolve(SetFlow.observedUnit(next))
-                    val targets = androidx.compose.runtime.remember(next, ui.records, shownUnit) { prTargets(next, ui.records, shownUnit) }
-                    val reachable = targets.count { it != null && PrTargets.describe(it) != null }
-                    if (reachable > 0) {
-                        Text(
-                            "$reachable ${if (reachable == 1) "record" else "records"} within reach today",
-                            style = Flow.type.label, color = c.record, modifier = Modifier.padding(bottom = 4.dp),
-                        )
+                }
+                Spacer(Modifier.height(FlowSpace.s12))
+                val shownUnit = unitPref.resolve(SetFlow.observedUnit(next))
+                val targets = androidx.compose.runtime.remember(next, ui.records, shownUnit) { prTargets(next, ui.records, shownUnit) }
+                val reachable = targets.count { it != null && PrTargets.describe(it) != null }
+                if (reachable > 0) {
+                    val rt = Flow.tones.record
+                    Row(
+                        Modifier.padding(bottom = FlowSpace.s8).toneCard(FlowRadius.pill, rt.container).padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.EmojiEvents, null, tint = rt.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("$reachable ${if (reachable == 1) "record" else "records"} within reach today", style = Flow.type.label, color = rt.content)
                     }
+                }
+                // Exercises: an expressive grouped list, each lift with a colored number badge.
+                val badges = listOf(ms.primaryContainer to ms.onPrimaryContainer, ms.secondaryContainer to ms.onSecondaryContainer, ms.tertiaryContainer to ms.onTertiaryContainer)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     next.entries.forEachIndexed { i, e ->
                         val work = e.sets.filterNot { it.isWarmup }
                         val top = work.mapNotNull { Weight.parse(it.weight) }.maxOrNull()?.let { PlateCalculator.convert(it, shownUnit, null) }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.FitnessCenter, null, tint = c.textTertiary, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.size(12.dp))
-                            Text(e.name, style = Flow.type.bodyLg, color = c.textPrimary, modifier = Modifier.weight(1f))
-                            Text(
-                                listOfNotNull("${work.size}×${work.firstOrNull()?.reps ?: "-"}${if (work.any { it.isAmrap }) "+" else ""}", top?.display()).joinToString("  "),
-                                style = Flow.type.label, color = c.textSecondary,
-                            )
+                        Column(Modifier.fillMaxWidth().groupedRow(i, next.entries.size, ms.surfaceContainer).padding(horizontal = FlowSpace.s16, vertical = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val (bg, fg) = badges[i % badges.size]
+                                Box(Modifier.size(36.dp).toneCard(FlowRadius.pill, bg), contentAlignment = Alignment.Center) {
+                                    Text("${i + 1}", style = Flow.type.label, color = fg)
+                                }
+                                Spacer(Modifier.size(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(e.name, style = Flow.type.headline, color = c.textPrimary)
+                                    Text(
+                                        listOfNotNull("${work.size} × ${work.firstOrNull()?.reps ?: "-"}${if (work.any { it.isAmrap }) "+" else ""}", top?.display()).joinToString(" · "),
+                                        style = Flow.type.caption, color = c.textSecondary,
+                                    )
+                                }
+                            }
+                            targets.getOrNull(i)?.let { PrTargetLine(it, Modifier.padding(start = 48.dp, top = 4.dp)) }
                         }
-                        targets.getOrNull(i)?.let { PrTargetLine(it, Modifier.padding(start = 32.dp).padding(bottom = 6.dp)) }
                     }
                 }
             }
             Spacer(Modifier.height(FlowSpace.s16))
             FlowButton(
-                "Quick workout", onQuick, Modifier.fillMaxWidth(), style = FlowButtonStyle.Tonal, icon = Icons.Rounded.Add,
-                height = FlowTargets.primary,
+                "Quick workout", onQuick, Modifier.fillMaxWidth(), style = FlowButtonStyle.Primary, icon = Icons.Rounded.Add,
+                height = FlowTargets.primary, color = androidx.compose.material3.MaterialTheme.colorScheme.tertiaryContainer,
             )
             Text(
                 "Log anything, outside your program. Saved to your history; your program doesn't move.",

@@ -37,6 +37,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -177,23 +178,41 @@ fun ActiveSetFlowCard(
     barbellActions: BarbellActions = BarbellActions(),
     rm1Formula: Rm1Formula = Rm1Formula.RTS,
 ) {
-    val c = Flow.colors
+    val outer = Flow.colors
     val motion = Flow.motion
-    val glow by animateColorAsState(
-        when (state) {
-            is SetFlowState.Resting -> if (state.isPr) c.record else c.rest
-            is SetFlowState.Complete -> c.success
-            else -> c.accent
-        },
-        motion.gentle(), label = "stateGlow",
+    val ms = androidx.compose.material3.MaterialTheme.colorScheme
+    val tones = Flow.tones
+    // State as color (Material 3 Expressive, like the watch): the whole card is the state's container color.
+    val (stateContainer, stateContent, stateAccent) = when (state) {
+        is SetFlowState.Resting -> (if (state.isPr) tones.record else tones.rest).let { Triple(it.container, it.content, it.accent) }
+        is SetFlowState.Complete -> Triple(tones.done.container, tones.done.content, tones.done.accent)
+        else -> Triple(ms.primaryContainer, ms.onPrimaryContainer, ms.primary)
+    }
+    val container by animateColorAsState(stateContainer, motion.gentle(), label = "cardColor")
+    val content by animateColorAsState(stateContent, motion.gentle(), label = "cardContent")
+    val accent by animateColorAsState(stateAccent, motion.gentle(), label = "cardAccent")
+    // Inside the card, "text" means the card's on-color and inner surfaces are veils of it, so every element of
+    // the card follows the state color without being recolored one by one.
+    val c = outer.copy(
+        textPrimary = content,
+        textSecondary = content.copy(alpha = 0.78f),
+        textTertiary = content.copy(alpha = 0.6f),
+        divider = content.copy(alpha = 0.16f),
+        accent = accent,
+        surfaceSolid = content.copy(alpha = 0.10f).compositeOver(container),
+        surfaceRaised = content.copy(alpha = 0.14f).compositeOver(container),
+        glassThin = content.copy(alpha = 0.12f).compositeOver(container),
+        glassRegular = content.copy(alpha = 0.12f).compositeOver(container),
+        glassThick = content.copy(alpha = 0.18f).compositeOver(container),
     )
     // The card's corner radius breathes slightly between states: rounder (calmer) while resting.
     val radius by animateDpAsState(if (state is SetFlowState.Resting) 40.dp else 32.dp, motion.morph(), label = "radius")
 
     val folded = collapsed && onCollapsedChange != null && state !is SetFlowState.Logging
 
+    androidx.compose.runtime.CompositionLocalProvider(app.liftodroid.ui.theme.LocalFlowColors provides c) {
     SharedTransitionLayout(modifier) {
-        Column(Modifier.fillMaxWidth().flowCard(RoundedCornerShape(if (folded) 28.dp else radius), glow = glow)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (folded) 28.dp else radius)).background(container)) {
             onCollapsedChange?.let { CollapseHandle(folded) { onCollapsedChange(it) } }
             AnimatedContent(
                 targetState = state to folded,
@@ -231,6 +250,7 @@ fun ActiveSetFlowCard(
                 }
             }
         }
+    }
     }
 }
 

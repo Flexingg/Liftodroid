@@ -54,71 +54,67 @@ data class FlowColors(
     val isDark: Boolean,
 )
 
-// Brand accent: Liftosaur's purple, lifted for contrast on both bases.
-private val Accent = Color(0xFF7C4DFF)
-
-val LightFlowColors = FlowColors(
-    accent = Accent,
-    accentPressed = Color(0xFF6A3DF0),
-    onAccent = Color.White,
-    bgBase = Color(0xFFF2F3F5),
-    surfaceSolid = Color.White,
-    surfaceRaised = Color(0xFFF7F7F9),
-    textPrimary = Color(0xE6000000),
-    textSecondary = Color(0x99000000), // GYM: 60% (spec 55%) to hold 4.5:1 on glass
-    textTertiary = Color(0x66000000),
-    divider = Color(0x14000000),
-    success = Color(0xFF1E9E53),
-    warning = Color(0xFFE08600),
-    danger = Color(0xFFE0362E),
-    rest = Color(0xFF0A84C6),
-    record = Color(0xFFFFB020),
-    chartSeries = Color(0xFF7C4DFF),
-    glassThin = Color(0x99FFFFFF),   // GYM: 0.60 (spec 0.55)
-    glassRegular = Color(0xB3FFFFFF),
-    glassThick = Color(0xD6FAFAFC),
-    scrim = Color(0x2E000000),
-    contourTop = Color(0xBFFFFFFF),
-    contourBottom = Color(0x33FFFFFF),
-    touchGlow = Color(0x24FFFFFF),
-    isDark = false,
+/**
+ * The Flow tokens, derived from the Material 3 color scheme (dynamic or the purple fallback). Surfaces are tonal
+ * containers; there is no glass, so the old glass and contour tokens resolve to containers and transparent.
+ */
+fun flowColors(s: androidx.compose.material3.ColorScheme, dark: Boolean) = FlowColors(
+    accent = s.primary,
+    accentPressed = s.primary,
+    onAccent = s.onPrimary,
+    bgBase = s.surface,
+    surfaceSolid = s.surfaceContainer,
+    surfaceRaised = s.surfaceContainerHigh,
+    textPrimary = s.onSurface,
+    textSecondary = s.onSurfaceVariant,
+    textTertiary = s.outline,
+    divider = s.outlineVariant,
+    success = if (dark) Color(0xFF7DDC9A) else Color(0xFF1B6D35),
+    warning = if (dark) Color(0xFFFFB870) else Color(0xFF8A5100),
+    danger = s.error,
+    rest = if (dark) Color(0xFF5CDBCB) else Color(0xFF006A61),
+    record = if (dark) Color(0xFFF5C84B) else Color(0xFF7A5900),
+    chartSeries = s.primary,
+    glassThin = s.surfaceContainerHigh,
+    glassRegular = s.surfaceContainerHigh,
+    glassThick = s.surfaceContainerHighest,
+    scrim = s.scrim.copy(alpha = 0.32f),
+    contourTop = Color.Transparent,
+    contourBottom = Color.Transparent,
+    touchGlow = Color.Transparent,
+    isDark = dark,
 )
 
-val DarkFlowColors = FlowColors(
-    accent = Color(0xFF9E7BFF),
-    accentPressed = Color(0xFF8C66FF),
-    onAccent = Color(0xFF12002E),
-    bgBase = Color.Black, // OLED: also the gym default, saves battery over a 90-minute session
-    surfaceSolid = Color(0xFF1C1C1E),
-    surfaceRaised = Color(0xFF2A2A2D),
-    textPrimary = Color(0xEBFFFFFF),
-    textSecondary = Color(0xA3FFFFFF),
-    textTertiary = Color(0x61FFFFFF),
-    divider = Color(0x1AFFFFFF),
-    success = Color(0xFF34C77B),
-    warning = Color(0xFFFFA31A),
-    danger = Color(0xFFFF5A52),
-    rest = Color(0xFF4CC2FF),
-    record = Color(0xFFFFC94D),
-    chartSeries = Color(0xFF8F66FF),
-    glassThin = Color(0x8C28282C),
-    glassRegular = Color(0xA6242428),
-    glassThick = Color(0xC71E1E22),
-    scrim = Color(0x66000000),
-    contourTop = Color(0x38FFFFFF),
-    contourBottom = Color(0x0DFFFFFF),
-    touchGlow = Color(0x1AFFFFFF),
-    isDark = true,
-)
+/** Kept for source compatibility (it used to make glass opaque); surfaces are always opaque now. */
+fun FlowColors.opaque(): FlowColors = this
 
-/** Reduced-transparency variants: glass becomes opaque surfaces, contour becomes a plain divider. */
-fun FlowColors.opaque(): FlowColors = copy(
-    glassThin = surfaceSolid,
-    glassRegular = surfaceSolid,
-    glassThick = surfaceRaised,
-    contourTop = divider,
-    contourBottom = divider,
-)
+/** A tonal swatch: [container] fill, [content] text and icons on it, [accent] rings and highlights. */
+@Immutable
+data class Tone(val container: Color, val content: Color, val accent: Color)
+
+/**
+ * Fixed-hue state tones, the same ones the watch uses, so a state reads the same on both: rest is calm teal,
+ * warm-ups amber, records gold, heart rate red, done green. Everything else follows the dynamic theme.
+ */
+@Immutable
+data class FlowTones(val rest: Tone, val warmup: Tone, val record: Tone, val heart: Tone, val done: Tone) {
+    companion object {
+        val dark = FlowTones(
+            rest = Tone(Color(0xFF00504A), Color(0xFFD5FFF8), Color(0xFF5CDBCB)),
+            warmup = Tone(Color(0xFF6B3B00), Color(0xFFFFE0C2), Color(0xFFFFB870)),
+            record = Tone(Color(0xFF5C4A00), Color(0xFFFFF0C2), Color(0xFFF5C84B)),
+            heart = Tone(Color(0xFF6E1A22), Color(0xFFFFDADA), Color(0xFFFF8A8F)),
+            done = Tone(Color(0xFF0F5223), Color(0xFFD6F8DC), Color(0xFF7DDC9A)),
+        )
+        val light = FlowTones(
+            rest = Tone(Color(0xFFA6F2E6), Color(0xFF00201D), Color(0xFF006A61)),
+            warmup = Tone(Color(0xFFFFDCBE), Color(0xFF2D1600), Color(0xFF8A5100)),
+            record = Tone(Color(0xFFFFE08B), Color(0xFF261A00), Color(0xFF7A5900)),
+            heart = Tone(Color(0xFFFFDAD8), Color(0xFF410007), Color(0xFFB3262E)),
+            done = Tone(Color(0xFFB4F1BE), Color(0xFF00210B), Color(0xFF1B6D35)),
+        )
+    }
+}
 
 @Immutable
 data class GlassLevel(val blur: Dp, val fill: Color)
@@ -127,8 +123,8 @@ object FlowRadius {
     val xs = 8.dp
     val sm = 12.dp
     val md = 16.dp
-    val lg = 24.dp
-    val xl = 32.dp
+    val lg = 28.dp
+    val xl = 36.dp
     val card = RoundedCornerShape(lg)
     val sheet = RoundedCornerShape(topStart = xl, topEnd = xl)
     val dialog = RoundedCornerShape(xl)
@@ -182,13 +178,13 @@ private const val TABULAR = "tnum"
 fun flowType(family: FontFamily = FontFamily.SansSerif) = FlowType(
     numeralHero = TextStyle(fontFamily = family, fontSize = 88.sp, lineHeight = 92.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TABULAR, letterSpacing = (-2).sp),
     numeralLarge = TextStyle(fontFamily = family, fontSize = 56.sp, lineHeight = 60.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TABULAR, letterSpacing = (-1).sp),
-    display = TextStyle(fontFamily = family, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TABULAR),
-    titleLg = TextStyle(fontFamily = family, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium),
-    titleMd = TextStyle(fontFamily = family, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
+    display = TextStyle(fontFamily = family, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR),
+    titleLg = TextStyle(fontFamily = family, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold),
+    titleMd = TextStyle(fontFamily = family, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
     headline = TextStyle(fontFamily = family, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
     bodyLg = TextStyle(fontFamily = family, fontSize = 16.sp, lineHeight = 24.sp),
     body = TextStyle(fontFamily = family, fontSize = 15.sp, lineHeight = 22.sp),
-    label = TextStyle(fontFamily = family, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    label = TextStyle(fontFamily = family, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
     caption = TextStyle(fontFamily = family, fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = TABULAR),
 )
 
@@ -196,10 +192,10 @@ fun flowType(family: FontFamily = FontFamily.SansSerif) = FlowType(
 @Immutable
 data class FlowMotion(val reduced: Boolean) {
     fun <T> press(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(dampingRatio = 0.80f, stiffness = 800f)
-    fun <T> release(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(dampingRatio = 0.55f, stiffness = 450f)
-    fun <T> morph(): FiniteAnimationSpec<T> = if (reduced) tween(150) else spring(dampingRatio = 0.82f, stiffness = 380f)
+    fun <T> release(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(dampingRatio = 0.42f, stiffness = 420f)
+    fun <T> morph(): FiniteAnimationSpec<T> = if (reduced) tween(150) else spring(dampingRatio = 0.7f, stiffness = 380f)
     fun <T> gentle(): FiniteAnimationSpec<T> = if (reduced) tween(150) else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 200f)
 
-    val pressScale get() = if (reduced) 1f else 0.96f
-    val pressScaleSmall get() = if (reduced) 1f else 0.92f
+    val pressScale get() = if (reduced) 1f else 0.94f
+    val pressScaleSmall get() = if (reduced) 1f else 0.88f
 }

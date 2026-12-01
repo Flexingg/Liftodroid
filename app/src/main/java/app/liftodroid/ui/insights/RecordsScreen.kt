@@ -59,11 +59,9 @@ import app.liftodroid.ui.components.flowPressable
 import app.liftodroid.ui.theme.Flow
 import app.liftodroid.ui.theme.FlowRadius
 import app.liftodroid.ui.theme.FlowSpace
-import app.liftodroid.ui.theme.LocalHazeState
 import app.liftodroid.ui.workout.ExerciseHistorySheet
 import app.liftodroid.ui.workout.ExerciseRef
 import app.liftodroid.ui.workout.HistorySheetState
-import dev.chrisbanes.haze.haze
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -101,7 +99,7 @@ fun RecordsContent(ui: InsightsUi, bottomInset: Dp, today: LocalDate = LocalDate
     val byDay = remember(ui.records) { Records.byDay(ui.records) }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bgBase).haze(LocalHazeState.current),
+        Modifier.fillMaxSize().background(c.bgBase),
         contentPadding = PaddingValues(
             start = FlowSpace.screenMargin, end = FlowSpace.screenMargin,
             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FlowSpace.s24,
