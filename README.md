@@ -35,6 +35,7 @@ reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
 | [2 · UI blueprint](docs/02-ui-blueprint.md) | Living Flow applied screen by screen, thumb-zone map, ASCII layouts, card states, motion and haptics table, accessibility checklist |
 | [3 · API integration](docs/03-api-integration.md) | Endpoint contract, headers, sequences (online and fully offline), models, repository surface |
 | [4 · Barbell camera](docs/04-barbell-camera.md) | Home Assistant audit, HA app + phone architecture, MQTT/state contract, edge cases |
+| [5 · Wear OS](docs/05-wear-os.md) | The standalone watch app: LTE-only workouts, crown + double-pinch interaction, Health Services, Health Connect |
 
 ## Where the code is
 
@@ -49,14 +50,36 @@ reduce-transparency surfaces, because Robolectric can't do backdrop blur.*
 | Room offline store | `app/src/main/java/app/liftodroid/data/local/` |
 | Rest-timer foreground service and haptics | `app/src/main/java/app/liftodroid/session/` |
 
+## On your watch
+
+**LiftoDroid for Wear OS** (`:wear`) runs a whole Liftosaur workout from the watch, with no phone needed (LTE or
+Wi-Fi straight to Liftosaur). Up next and one-press start; a set card where you tap a value and turn the crown;
+a rest ring with 3-2-1 buzzes that work with the screen off; heart rate and calories from Health Services; and the
+session saved to Health Connect with a segment per set. The main action on every screen (Done, Skip rest, Start,
+Finish) also answers the Pixel Watch's **double pinch**. The phone app hands the watch your API key automatically.
+See [docs/05-wear-os.md](docs/05-wear-os.md).
+
+<p>
+  <img src="docs/screens/wear-1-set.png" width="19%" alt="Watch: set card">
+  <img src="docs/screens/wear-2-set-weight.png" width="19%" alt="Watch: weight selected for the crown">
+  <img src="docs/screens/wear-4-rest.png" width="19%" alt="Watch: rest ring">
+  <img src="docs/screens/wear-10-up-next.png" width="19%" alt="Watch: up next">
+  <img src="docs/screens/wear-14-summary.png" width="19%" alt="Watch: summary">
+</p>
+
+The workout engine (API client, offline outbox, merge rules, set-flow state machine, Health Connect writer) lives in
+`:core` and is shared by both apps.
+
 ## Build & test
 
-Requires JDK 17 and an Android SDK with platform 35 (set `sdk.dir` in `local.properties`).
+Requires JDK 17 and an Android SDK with platform 37 (set `sdk.dir` in `local.properties`).
 
 ```bash
 ./gradlew :app:testDebugUnitTest   # 29 JVM tests: sync, offline replay, merge, plates, history parsing, card states, screenshots
 ./gradlew :app:testDebugUnitTest --tests '*Screenshot*' -Proborazzi.test.record=true   # re-render docs/screens
 ./gradlew :app:assembleDebug       # → app/build/outputs/apk/debug/app-debug.apk
+./gradlew :wear:assembleDebug      # → wear/build/outputs/apk/debug/wear-debug.apk (install on the watch)
+./gradlew :core:testDebugUnitTest :wear:testDebugUnitTest -Pwear.screenshots=/tmp/wear-shots   # watch tests + round-screen PNGs
 ```
 
 On first launch, paste a Liftosaur API key (`lftsk_…`, Premium) from Liftosaur → Settings.

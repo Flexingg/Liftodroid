@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LiftoDroid"
-include(":app")
+include(":app", ":core", ":wear")

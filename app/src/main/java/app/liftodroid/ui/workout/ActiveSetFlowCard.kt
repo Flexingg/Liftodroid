@@ -489,20 +489,21 @@ private fun LoggingContent(
             typeIn = TypeIn(d.repsLeft.toString(), decimal = false) { v -> v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetReps(it.toInt(), left = true)) } },
         )
     }
-    if (d.weight != null) {
+    val dWeight = d.weight
+    if (dWeight != null) {
         Spacer(Modifier.height(FlowSpace.s12))
         Stepper(
             label = "Weight",
-            value = d.weight.display(),
+            value = dWeight.display(),
             onMinus = { onEvent(SetFlowEvent.WeightStep(up = false)) },
             onPlus = { onEvent(SetFlowEvent.WeightStep(up = true)) },
             valueModifier = Modifier.shared("load:${t.setId}", shared),
             repeatOnHold = true,
-            typeIn = TypeIn(Weight.formatNumber(d.weight.value), decimal = true, suffix = d.weight.unit.suffix) { v ->
+            typeIn = TypeIn(Weight.formatNumber(dWeight.value), decimal = true, suffix = dWeight.unit.suffix) { v ->
                 v.toDoubleOrNull()?.let { onEvent(SetFlowEvent.SetWeight(it)) }
             },
         )
-        profile?.let { PlateCalculator.breakdown(d.weight, it) }?.let { b ->
+        profile?.let { PlateCalculator.breakdown(dWeight, it) }?.let { b ->
             Spacer(Modifier.height(FlowSpace.s8))
             PlateStrip(b.perSide, modifier = Modifier.shared("plates:${t.setId}", shared))
             if (!b.isExact) Text("Closest loadable: ${b.achieved.display()}", style = Flow.type.caption, color = c.warning)

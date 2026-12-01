@@ -1,23 +1,37 @@
 [versions]
-agp = "8.7.3"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.28"
+agp = "9.5.3"
+kotlin = "2.3.21"
+ksp = "2.3.14"
 coreKtx = "1.15.0"
 activityCompose = "1.9.3"
 lifecycle = "2.8.7"
 navigation = "2.8.5"
 composeBom = "2024.12.01"
-room = "2.6.1"
+room = "2.8.5"
 work = "2.10.0"
 ktor = "3.0.3"
 serialization = "1.7.3"
-coroutines = "1.9.0"
+coroutines = "1.10.2"
 datastore = "1.1.1"
 haze = "1.1.1"
 coil = "2.7.0"
 junit = "4.13.2"
-robolectric = "4.14.1"
-roborazzi = "1.32.2"
+robolectric = "4.18.1"
+roborazzi = "1.80.0"
+
+# Wear OS (the watch app) and Health
+wearCompose = "1.7.2"
+wearComposeBom = "2026.05.01"
+wearActivity = "1.13.0"
+wearLifecycle = "2.10.0"
+healthServices = "1.1.0"
+healthConnect = "1.1.0"
+wearOngoing = "1.1.0"
+wear = "1.4.0"
+wearInput = "1.2.0"
+playServicesWearable = "19.0.0"
+androidxTestCore = "1.6.1"
+fragment = "1.8.9"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -56,9 +70,28 @@ roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose"
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
+wear-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "wearComposeBom" }
+wear-compose-material3 = { module = "androidx.wear.compose:compose-material3", version.ref = "wearCompose" }
+wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
+wear-compose-navigation = { module = "androidx.wear.compose:compose-navigation", version.ref = "wearCompose" }
+wear-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "wearActivity" }
+wear-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "wearLifecycle" }
+wear-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "wearLifecycle" }
+wear-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "wearLifecycle" }
+wear-ongoing = { module = "androidx.wear:wear-ongoing", version.ref = "wearOngoing" }
+wear-core = { module = "androidx.wear:wear", version.ref = "wear" }
+wear-input = { module = "androidx.wear:wear-input", version.ref = "wearInput" }
+health-services = { module = "androidx.health:health-services-client", version.ref = "healthServices" }
+health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
+play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version.ref = "playServicesWearable" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
+kotlinx-coroutines-guava = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-guava", version.ref = "coroutines" }
+androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

@@ -1,15 +1,13 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.ksp)
     alias(libs.plugins.roborazzi)
 }
 
 android {
     namespace = "app.liftodroid"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.liftodroid"
@@ -44,9 +42,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -70,11 +65,20 @@ android {
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
+
 dependencies {
+    implementation(project(":core"))
+    implementation(libs.play.services.wearable)
+    // play-services pulls in Fragment 1.0; the Activity Result API needs 1.3+.
+    implementation(libs.androidx.fragment)
+    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.health.connect)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -94,9 +98,6 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.coil.compose)
 
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    ksp(libs.room.compiler)
 
     implementation(libs.work.runtime.ktx)
     implementation(libs.datastore.preferences)

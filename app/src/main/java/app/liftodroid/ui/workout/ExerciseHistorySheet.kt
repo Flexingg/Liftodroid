@@ -412,9 +412,11 @@ private data class WarmupRowDraft(
     companion object {
         fun fromDto(dto: WarmupDefaultSetDto): WarmupRowDraft {
             val isPct = dto.percentage != null || dto.weight == null
+            val pct = dto.percentage
+            val wt = dto.weight
             val load = when {
-                dto.percentage != null -> Weight.formatNumber(dto.percentage)
-                dto.weight != null -> Weight.parse(dto.weight)?.let { Weight.formatNumber(it.value) } ?: dto.weight
+                pct != null -> Weight.formatNumber(pct)
+                wt != null -> Weight.parse(wt)?.let { Weight.formatNumber(it.value) } ?: wt
                 else -> ""
             }
             val thresh = dto.threshold?.let { Weight.parse(it)?.let { w -> Weight.formatNumber(w.value) } ?: it } ?: ""

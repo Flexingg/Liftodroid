@@ -452,7 +452,7 @@ private fun ValueWidgetCard(w: DashboardPreviewWidget) {
         Text(header.uppercase(), style = Flow.type.caption, color = c.textSecondary)
         Spacer(Modifier.height(FlowSpace.s4))
         if (w.error != null) {
-            Text(w.error, style = Flow.type.body, color = c.danger)
+            Text(w.error.orEmpty(), style = Flow.type.body, color = c.danger)
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
@@ -497,7 +497,7 @@ private fun MusclesWidgetCard(w: DashboardPreviewWidget) {
         }
         if (w.error != null) {
             Spacer(Modifier.height(FlowSpace.s8))
-            Text(w.error, style = Flow.type.body, color = c.danger)
+            Text(w.error.orEmpty(), style = Flow.type.body, color = c.danger)
             return@Column
         }
         if (w.groups.isEmpty()) {
@@ -589,7 +589,7 @@ private fun GraphWidgetCard(
         }
         if (w.error != null) {
             Spacer(Modifier.height(FlowSpace.s8))
-            Text(w.error, style = Flow.type.body, color = c.danger)
+            Text(w.error.orEmpty(), style = Flow.type.body, color = c.danger)
             return@Column
         }
         Spacer(Modifier.height(FlowSpace.s12))
@@ -642,12 +642,14 @@ private fun SeriesSummaryChip(s: DashboardPreviewSeries) {
     ) {
         Text(s.name ?: "Series", style = Flow.type.label, color = c.textPrimary, maxLines = 1)
         if (s.message != null && s.status != "ready") {
-            Text(s.message, style = Flow.type.caption, color = c.warning, maxLines = 2)
+            Text(s.message.orEmpty(), style = Flow.type.caption, color = c.warning, maxLines = 2)
         } else {
             val latest = s.last?.y?.let { formatNum(it) } ?: "—"
             val suffix = s.unit?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-            val delta = if (s.first != null && s.last != null) {
-                val d = s.last.y - s.first.y
+            val first = s.first
+            val last = s.last
+            val delta = if (first != null && last != null) {
+                val d = last.y - first.y
                 val sign = if (d >= 0) "+" else "−"
                 " · $sign${formatNum(abs(d))}$suffix"
             } else ""
