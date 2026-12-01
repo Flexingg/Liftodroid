@@ -37,8 +37,24 @@ data class WearPrefs(
      * buzz, slower on-screen countdowns, and the screen isn't turned on when rest ends (you still feel the buzz).
      */
     val batterySaver: Boolean = false,
+    /** What the double pinch does during a set. */
+    val pinchMode: PinchMode = PinchMode.NEXT,
+    /** Start/stop mode: seconds between the start pinch and counting (time to grip the bar). 0–15. */
+    val startDelaySec: Int = 3,
+    /** Start/stop mode: seconds of motion dropped before the stop pinch (re-racking, the pinch itself). 0–15. */
+    val stopTrimSec: Int = 2,
 ) {
     val rest: RestPrefs get() = RestPrefs(autoStart = autoRest, countdownTicks = restHaptics)
+}
+
+/**
+ * What the double pinch does during a set.
+ * [NEXT]: log the set / skip rest (sensors count automatically while a set is on the card).
+ * [START_STOP]: start counting, stop counting, then log the set: a whole set without touching the watch.
+ */
+enum class PinchMode(val key: String) {
+    NEXT("next"), START_STOP("start_stop");
+    companion object { fun fromKey(k: String?) = entries.firstOrNull { it.key == k } ?: NEXT }
 }
 
 /** The watch's settings. The API key is AES-GCM encrypted with a Keystore key, like on the phone. */
@@ -58,6 +74,9 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
             keepScreenOn = p[SCREEN_ON] ?: false,
             repCounting = p[REP_COUNTING] ?: true,
             batterySaver = p[SAVER] ?: false,
+            pinchMode = PinchMode.fromKey(p[PINCH_MODE]),
+            startDelaySec = (p[START_DELAY] ?: 3).coerceIn(0, 15),
+            stopTrimSec = (p[STOP_TRIM] ?: 2).coerceIn(0, 15),
         )
     }
 
@@ -89,6 +108,9 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
     suspend fun setKeepScreenOn(on: Boolean) = set(SCREEN_ON, on)
     suspend fun setRepCounting(on: Boolean) = set(REP_COUNTING, on)
     suspend fun setBatterySaver(on: Boolean) = set(SAVER, on)
+    suspend fun setPinchMode(m: PinchMode) = set(PINCH_MODE, m.key)
+    suspend fun setStartDelay(sec: Int) = set(START_DELAY, sec.coerceIn(0, 15))
+    suspend fun setStopTrim(sec: Int) = set(STOP_TRIM, sec.coerceIn(0, 15))
 
     private suspend fun <T> set(key: Preferences.Key<T>, v: T) { ds.edit { it[key] = v } }
 
@@ -103,5 +125,8 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val REP_COUNTING = booleanPreferencesKey("rep_counting")
         val SAVER = booleanPreferencesKey("battery_saver")
+        val PINCH_MODE = stringPreferencesKey("pinch_mode")
+        val START_DELAY = androidx.datastore.preferences.core.intPreferencesKey("start_delay_sec")
+        val STOP_TRIM = androidx.datastore.preferences.core.intPreferencesKey("stop_trim_sec")
     }
 }

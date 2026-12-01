@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 fun PinchEdgeButton(
     onClick: () -> Unit,
     pinchLabel: String,
+    /** What the gesture does, if not the same as a tap. */
+    onPinch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     pinchActive: Boolean = true,
@@ -58,7 +60,7 @@ fun PinchEdgeButton(
                     onGestureLabel = pinchLabel,
                     interactionSource = interaction,
                     onGestureAvailable = { scope.launch { indicator.showIndicator() } },
-                    onGesture = { onClick() },
+                    onGesture = { (onPinch ?: onClick)() },
                 )
             } else {
                 Modifier

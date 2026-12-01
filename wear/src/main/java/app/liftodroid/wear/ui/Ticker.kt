@@ -15,6 +15,9 @@ import kotlinx.coroutines.delay
 /** Battery saver is on: countdowns tick slower, decorative motion is skipped. */
 val LocalBatterySaver = staticCompositionLocalOf { false }
 
+/** The double pinch is in start/stop-set mode: the set card says what the next pinch will do. */
+val LocalStartStopPinch = staticCompositionLocalOf { false }
+
 /** Wall clock for countdowns. Tests swap in a fixed one. */
 val LocalNow = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
 

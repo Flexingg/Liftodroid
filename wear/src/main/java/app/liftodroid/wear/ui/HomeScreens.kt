@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -306,6 +308,29 @@ private fun StatusRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tex
     }
 }
 
+/** Pick 0–15 seconds with the crown or the − / + buttons. */
+@Composable
+fun SecondsScreen(title: String, explain: String, value: Int, onChange: (Int) -> Unit, onDone: () -> Unit) {
+    Box(Modifier.fillMaxSize().crownSteps(active = true) { onChange((value + it).coerceIn(0, 15)) }) {
+        Column(Modifier.fillMaxWidth().padding(top = 30.dp, start = 22.dp, end = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            CenterText(title, MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.wear.compose.material3.FilledTonalIconButton(onClick = { onChange((value - 1).coerceIn(0, 15)) }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.Remove, "Less")
+                }
+                Text("$value s", style = MaterialTheme.typography.numeralMedium, color = MaterialTheme.colorScheme.primary)
+                androidx.wear.compose.material3.FilledTonalIconButton(onClick = { onChange((value + 1).coerceIn(0, 15)) }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.Add, "More")
+                }
+            }
+            CenterText(explain, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+        }
+        PinchEdgeButton(onClick = onDone, pinchLabel = "Done", buttonSize = EdgeButtonSize.Small, modifier = Modifier.align(Alignment.BottomCenter)) {
+            Icon(Icons.Rounded.CheckCircle, "Done", Modifier.size(ButtonDefaults.SmallIconSize))
+        }
+    }
+}
+
 /** First run: the key arrives from the phone app by itself; typing it on the watch is the fallback. */
 @Composable
 fun SetupScreen(status: String?, onTypeKey: () -> Unit) {
@@ -348,6 +373,9 @@ fun SettingsScreen(
     version: String,
     onRepCounting: (Boolean) -> Unit = {},
     onBatterySaver: (Boolean) -> Unit = {},
+    onPinchMode: (app.liftodroid.wear.data.PinchMode) -> Unit = {},
+    onStartDelay: () -> Unit = {},
+    onStopTrim: () -> Unit = {},
 ) {
     val list = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -385,6 +413,29 @@ fun SettingsScreen(
                     checked = p.repCounting, onCheckedChange = onRepCounting, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
                     label = { Text("Rep counting") }, secondaryLabel = { Text("Counts reps & bar speed from your wrist") },
                 )
+            }
+            item {
+                val startStop = p.pinchMode == app.liftodroid.wear.data.PinchMode.START_STOP
+                FilledTonalButton(
+                    onClick = { onPinchMode(if (startStop) app.liftodroid.wear.data.PinchMode.NEXT else app.liftodroid.wear.data.PinchMode.START_STOP) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                    label = { Text("Double pinch") },
+                    secondaryLabel = { Text(if (startStop) "Start / stop set, then log" else "Next set / skip rest", maxLines = 2) },
+                )
+            }
+            if (p.pinchMode == app.liftodroid.wear.data.PinchMode.START_STOP) {
+                item {
+                    FilledTonalButton(
+                        onClick = onStartDelay, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                        label = { Text("Start delay") }, secondaryLabel = { Text("${p.startDelaySec} s after the pinch") },
+                    )
+                }
+                item {
+                    FilledTonalButton(
+                        onClick = onStopTrim, modifier = Modifier.fillMaxWidth().transformedHeight(this, spec), transformation = SurfaceTransformation(spec),
+                        label = { Text("Trim at stop") }, secondaryLabel = { Text("Drop the last ${p.stopTrimSec} s") },
+                    )
+                }
             }
             item {
                 SwitchButton(

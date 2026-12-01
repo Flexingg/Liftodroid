@@ -34,9 +34,17 @@ import kotlinx.serialization.json.Json
 import kotlin.math.PI
 import kotlin.math.max
 
+/** Where a set is in start/stop mode: armed (counting starts at [RepUi.countsFromMs]), counting, or stopped. */
+enum class RepPhase { ARMING, COUNTING, STOPPED }
+
 /** What the set card shows while a set is being tracked. Speeds are mean concentric speed per rep, m/s. */
 data class RepUi(
     val tracking: Boolean = false,
+    val phase: RepPhase = RepPhase.COUNTING,
+    /** Wall-clock time counting starts (after the start delay). */
+    val countsFromMs: Long = 0L,
+    /** Started and stopped by the double pinch (start/stop mode), rather than automatically. */
+    val manual: Boolean = false,
     val setId: String? = null,
     val count: Int = 0,
     val speeds: List<Float> = emptyList(),
@@ -72,6 +80,14 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     val ui: StateFlow<RepUi> = _ui
     /** Fires once per newly counted rep (for a haptic tick). */
     var onRep: ((Int) -> Unit)? = null
+    /** Fires when counting actually starts after the start delay (for a "go" buzz). */
+    var onCountingStarted: (() -> Unit)? = null
+
+    /** Samples before this are only used to settle the filters (the start delay). */
+    @Volatile private var countFromMs = 0L
+    /** Samples after this are thrown away (the stop trim). */
+    @Volatile private var cutoffMs = Long.MAX_VALUE
+    @Volatile private var counting0 = true
 
     val available: Boolean get() = accel != null && rotation != null
 
@@ -94,12 +110,15 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     private var lastRecount = 0L
     private var reps: List<RepSpan> = emptyList()
 
-    /** Start tracking the set [setId] of [exercise]. Idempotent for the same set. */
-    fun begin(exercise: String, setId: String, batterySaver: Boolean) {
+    /**
+     * Start tracking the set [setId] of [exercise]. Idempotent for the same set. [startDelayMs] = counting starts
+     * that long from now (the sensors run meanwhile, so the filters are settled); [manual] = started by the pinch.
+     */
+    fun begin(exercise: String, setId: String, batterySaver: Boolean, startDelayMs: Long = 0L, manual: Boolean = false) {
         if (!available) return
         if (_ui.value.tracking && _ui.value.setId == setId) return
         end()
-        reset(exercise, setId)
+        reset(exercise, setId, countFrom = if (startDelayMs > 0) System.currentTimeMillis() + startDelayMs else 0L, manual = manual)
         val t = HandlerThread("wrist-reps").also { it.start() }
         thread = t
         val handler = Handler(t.looper)
@@ -112,7 +131,10 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     }
 
     /** Fresh per-set state (also the entry point for tests, which feed samples directly). */
-    internal fun reset(exercise: String, setId: String) {
+    internal fun reset(exercise: String, setId: String, countFrom: Long = 0L, manual: Boolean = false) {
+        countFromMs = countFrom
+        cutoffMs = Long.MAX_VALUE
+        counting0 = countFrom == 0L
         this.exercise = exercise
         profile = ExerciseProfile.forExercise(exercise)
         model = loadModel(exercise)
@@ -120,7 +142,26 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
         counting.reset(); pitch.reset(); roll.reset(); lobesFinder = ConcentricLobes()
         trackers = HashMap(MotionAxis.entries.associate { ChannelId(src, it) to SwingTracker(it) })
         lobes.clear(); reps = emptyList(); hasRot = false; lastT = 0L
-        _ui.value = RepUi(tracking = true, setId = setId, stage = model?.stage ?: LearnStage.NEW)
+        _ui.value = RepUi(
+            tracking = true, setId = setId, stage = model?.stage ?: LearnStage.NEW, manual = manual,
+            phase = if (countFrom > 0L) RepPhase.ARMING else RepPhase.COUNTING, countsFromMs = countFrom,
+        )
+    }
+
+    /**
+     * Stop counting (start/stop mode). Everything from the last [trimMs] is dropped (re-racking the bar, the pinch
+     * itself) before the set is counted for good. The count and speeds stay on the card until the set is logged.
+     */
+    fun stop(trimMs: Long, at: Long = System.currentTimeMillis()) {
+        if (!_ui.value.tracking) return
+        cutoffMs = at - trimMs
+        sm.unregisterListener(this)
+        thread?.quitSafely()
+        thread = null
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+        recount()
+        _ui.value = _ui.value.copy(tracking = false, phase = RepPhase.STOPPED)
     }
 
     /** Stop the sensors. What was counted stays readable until the next [begin]. */
@@ -146,7 +187,7 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     fun learn(setId: String, confirmed: Int) {
         val ex = exercise ?: return
         if (_ui.value.setId != setId || confirmed <= 0) return
-        val recording = trackers.mapValues { (_, tr) -> listOf(tr.points()) }
+        val recording = trackers.mapValues { (_, tr) -> listOf(tr.points(cutoffMs)) }
         val before = model ?: ExerciseMotionModel(name = ex)
         val result = RepLearner.learn(
             model = before, recording = recording, used = channel, detected = _ui.value.count, confirmed = confirmed,
@@ -184,10 +225,19 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
 
     /** One world-frame sample: vertical acceleration in g (1 g offset is fine), forearm pitch and roll in degrees. */
     internal fun feed(t: Long, dt: Long, vertG: Float, pitchDeg: Float, rollDeg: Float) {
+        if (t > cutoffMs) return
         counting.feed(vertG, dt)
-        val v = counting.speed
         val p = pitch.feed(pitchDeg, dt)
         val r = roll.feed(rollDeg, dt)
+        if (t < countFromMs) return // the start delay: settle the filters, count nothing
+        if (!counting0) {
+            // Counting starts now, from rest: whatever built up while you got ready mustn't look like movement.
+            counting0 = true
+            counting.settle()
+            _ui.value = _ui.value.copy(phase = RepPhase.COUNTING)
+            onCountingStarted?.invoke()
+        }
+        val v = counting.speed
         trackers[ChannelId(src, MotionAxis.VERTICAL)]?.feed(t, v)
         trackers[ChannelId(src, MotionAxis.PITCH)]?.feed(t, p)
         trackers[ChannelId(src, MotionAxis.ROLL)]?.feed(t, r)
@@ -206,7 +256,7 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     }
 
     private fun recount() {
-        val counts = trackers.mapValues { (id, tr) -> RepMath.detect(listOf(tr.points()), id.axis, tuningFor(id)) }
+        val counts = trackers.mapValues { (id, tr) -> RepMath.detect(listOf(tr.points(cutoffMs)), id.axis, tuningFor(id)) }
         val current = channel ?: return
         // Nothing learned for this lift yet: go with whichever signal is plainly doing the lift.
         if (model?.activeChannel == null) channel = RepMath.pickUnlearned(counts, current)
@@ -216,7 +266,7 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
         // Each rep's speed: the strongest concentric push that starts inside it.
         val taken = HashSet<Lobe>()
         val speeds = fresh.map { rep ->
-            lobes.filter { it !in taken && it.startMs in rep.startMs..rep.endMs }.maxByOrNull { it.peak }?.also { taken += it }?.mean ?: 0f
+            lobes.filter { it !in taken && it.endMs <= cutoffMs && it.startMs in rep.startMs..rep.endMs }.maxByOrNull { it.peak }?.also { taken += it }?.mean ?: 0f
         }
         var best = 0f
         speeds.forEach { best = max(best, it) }

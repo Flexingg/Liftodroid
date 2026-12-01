@@ -15,6 +15,9 @@ class RestAlarm(context: Context) {
     /** Rest is over: long-short-long, hard to miss mid-conversation. */
     fun restOver() = vibrate(VibrationEffect.createWaveform(longArrayOf(0, 380, 120, 160, 120, 380), -1))
 
+    /** Counting started (after the start delay): two quick firm taps, "go". */
+    fun go() = vibrate(VibrationEffect.createWaveform(longArrayOf(0, 90, 80, 90), -1))
+
     /** A set was logged. */
     fun confirm() = vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
 
