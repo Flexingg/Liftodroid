@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material.icons.rounded.MonitorHeart
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
@@ -110,6 +112,8 @@ class WorkoutActions(
     val tracker: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
     /** Open the program-weight scaler sheet for a weight deviation on an exercise. */
     val onUpdateProgramWeight: (WeightDeviation) -> Unit = {},
+    /** Companion mode: open the Live second screen (null hides the button: no watch linked). */
+    val onOpenLive: (() -> Unit)? = null,
 )
 
 @Composable
@@ -120,6 +124,8 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     val tracker = vm.tracker.collectAsStateWithLifecycle()
     val barbell = vm.barbell.collectAsStateWithLifecycle()
     var sensorsOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var liveOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val watchLinked by vm.app.companion.connected.collectAsStateWithLifecycle()
     WorkoutContent(
         ui,
         WorkoutActions(vm::onEvent, vm::focus, { vm.undo(it.setId, it.entryId) }, vm::discard, vm::openHistory, vm::keepRemote, vm::replaceRemote, vm::finish, vm::startAdding, vm::editSet,
@@ -134,6 +140,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
                 onFixSensors = { sensorsOpen = true },
             ),
             onUpdateProgramWeight = vm::openUpdateProgramWeight,
+            onOpenLive = if (watchLinked) ({ liveOpen = true }) else null,
         ),
         bottomInset,
         tracker = tracker,
@@ -165,6 +172,15 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
         )
     }
     if (sensorsOpen) app.liftodroid.ui.sensor.SensorsScreen(vm.app, onClose = { sensorsOpen = false; vm.trackerRetry() })
+    if (liveOpen && ui.active != null) {
+        val live by vm.app.telemetry.data.collectAsStateWithLifecycle()
+        val maxHr by remember { vm.app.settings.prefs.map { it.maxHeartRate } }.collectAsStateWithLifecycle(190)
+        app.liftodroid.ui.live.LiveScreen(
+            flow = ui.flow, live = live, maxHr = maxHr, watchLinked = watchLinked,
+            onEvent = vm::onEvent, onClose = { liveOpen = false },
+            subscribe = vm.app.telemetry::keepSubscribed,
+        )
+    }
 }
 
 /**
@@ -226,6 +242,7 @@ fun WorkoutContent(
                     onFinish = { confirmFinish = true }, onDiscard = { confirmDiscard = true },
                     tracker = tracker, trackerActions = actions.tracker,
                     mirrored = active.mirrored,
+                    onOpenLive = actions.onOpenLive,
                 )
             }
             // Keyed by the first set's id: entryId is not unique within a workout, and a duplicate key crashes.
@@ -340,6 +357,7 @@ private fun WorkoutHeader(
     trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
     /** Companion mode: the watch owns this workout (and syncs it); this phone mirrors it. */
     mirrored: Boolean = false,
+    onOpenLive: (() -> Unit)? = null,
 ) {
     val c = Flow.colors
     Column(Modifier.fillMaxWidth()) {
@@ -352,6 +370,10 @@ private fun WorkoutHeader(
             style = Flow.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         SyncPill(queued, startConfirmed, sync, mirrored)
+        if (onOpenLive != null) {
+            Spacer(Modifier.width(FlowSpace.s8))
+            FlowTonalIconButton(Icons.Rounded.MonitorHeart, "Live view: heart rate and bar speed from your watch", onOpenLive, size = 40.dp)
+        }
         Spacer(Modifier.width(FlowSpace.s8))
         FlowButton("Finish", onFinish, style = FlowButtonStyle.Tonal, height = 40.dp, color = c.success)
         Spacer(Modifier.width(FlowSpace.s8))

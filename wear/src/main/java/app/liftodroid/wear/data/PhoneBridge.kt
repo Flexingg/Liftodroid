@@ -29,7 +29,11 @@ class PhoneConfigListenerService : WearableListenerService() {
     }
 
     override fun onMessageReceived(event: com.google.android.gms.wearable.MessageEvent) {
-        if (event.path == app.liftodroid.wearsync.CompanionPaths.CMD) runBlocking { applicationContext.container.companion.onMessage(event.path, event.data) }
+        val c = applicationContext.container
+        when (event.path) {
+            app.liftodroid.wearsync.CompanionPaths.CMD -> runBlocking { c.companion.onMessage(event.path, event.data) }
+            app.liftodroid.wearsync.TelemetryPaths.SUBSCRIBE -> c.telemetry.onSubscribe(event.sourceNodeId)
+        }
     }
 }
 
