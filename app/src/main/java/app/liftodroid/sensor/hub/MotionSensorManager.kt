@@ -70,6 +70,9 @@ class MotionSensorManager(
     val airpodsDiagnostics = MutableStateFlow("Ready")
     val airpodsPacketCount = MutableStateFlow(0)
 
+    /** Companion mode: the LiftoDroid watch as the wrist sensor (set by the app container). */
+    @Volatile var watchWrist: app.liftodroid.wear.WatchWrist? = null
+
     val garminDriver = app.liftodroid.sensor.garmin.GarminBleDriver(context, scope)
     val liveHeartRate: StateFlow<app.liftodroid.sensor.garmin.GarminMetrics.HeartRate?> = garminDriver.heartRate
 
@@ -114,6 +117,17 @@ class MotionSensorManager(
         if (key.isBlank()) return
         models.update { it + (key to model) }
         persist { it + (key to model) }
+        watchWrist?.share(model)
+    }
+
+    /** Companion mode: the watch learned something about a lift; keep its better-trained wrist settings. */
+    fun applyShared(theirs: ExerciseMotionModel) {
+        val key = ExerciseMotionModel.key(theirs.name)
+        if (key.isBlank()) return
+        val merged = app.liftodroid.wearsync.MotionModelSync.merge(models.value[key], theirs) ?: return
+        models.update { it + (key to merged) }
+        persist { it + (key to merged) }
+        modelsEdited.update { it + 1 }
     }
 
     /** Count [exercise] on [sensor] from now on, or let the counter choose again with null. */
@@ -237,7 +251,11 @@ class MotionSensorManager(
         when (sourceType) {
             SensorSourceType.AIRPODS -> emitAll(streamAirPodsLive())
             SensorSourceType.PHONE_IMU -> emitAll(PhoneInternalSensorDriver(context).startMotionStream())
-            SensorSourceType.BLUETOOTH_LE -> emitAll(streamGarminLive())
+            SensorSourceType.BLUETOOTH_LE -> {
+                val w = watchWrist
+                val garminUp = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
+                if (!garminUp && w != null && w.available()) emitAll(w.stream()) else emitAll(streamGarminLive())
+            }
         }
     }
 
@@ -245,6 +263,7 @@ class MotionSensorManager(
     @Volatile private var cachedAvailAtMs: Long = 0L
     @Volatile private var cachedAvailGarminConnected: Boolean = false
     @Volatile private var cachedAvailPreferredAddr: String? = null
+    @Volatile private var cachedAvailWatch: Boolean = false
 
     /**
      * Returns all sensor sources that are currently paired/connected and ready to stream.
@@ -254,7 +273,9 @@ class MotionSensorManager(
         val now = System.currentTimeMillis()
         val garminUp = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
         val pref = preferredHeadAddress.value
+        val watchUp = watchWrist?.available() == true
         if (cachedAvailSensors.isNotEmpty() &&
+            watchUp == cachedAvailWatch &&
             now - cachedAvailAtMs < 3_000L &&
             garminUp == cachedAvailGarminConnected &&
             pref == cachedAvailPreferredAddr
@@ -262,7 +283,7 @@ class MotionSensorManager(
             return cachedAvailSensors
         }
         val list = mutableListOf<SensorSourceType>()
-        if (garminUp) {
+        if (garminUp || watchUp) {
             list.add(SensorSourceType.BLUETOOTH_LE)
         }
         if (findConnectedAirPods() != null) {
@@ -275,6 +296,7 @@ class MotionSensorManager(
         cachedAvailAtMs = now
         cachedAvailGarminConnected = garminUp
         cachedAvailPreferredAddr = pref
+        cachedAvailWatch = watchUp
         return list
     }
 
@@ -303,12 +325,30 @@ class MotionSensorManager(
                 if (garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected) {
                     try {
                         streamGarminLive().collect { sample ->
-                            send(sample.copy(source = SensorSourceType.BLUETOOTH_LE))
+                            // One wrist: while the LiftoDroid watch is streaming, it is the wrist.
+                            if (watchWrist?.streaming() != true) send(sample.copy(source = SensorSourceType.BLUETOOTH_LE))
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
                         Log.w(TAG, "Garmin live stream dropped: ${e.message}")
+                    }
+                }
+                delay(2000L)
+            }
+        }
+
+        // 1b. Companion mode: the LiftoDroid watch, while it's linked.
+        launch {
+            while (isActive) {
+                val w = watchWrist
+                if (w != null && w.available()) {
+                    try {
+                        w.stream().collect { send(it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Watch wrist stream dropped: ${e.message}")
                     }
                 }
                 delay(2000L)
@@ -333,8 +373,8 @@ class MotionSensorManager(
                     val isGarminLive = garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Connected
                     if (!isGarminLive && garminDriver.connectionState.value is app.liftodroid.sensor.garmin.GarminConnectionState.Disconnected) {
                         val savedAddr = settings?.prefs?.first()?.garminDeviceAddress
-                        if (savedAddr.isNullOrBlank()) {
-                            throw NoAirPodsException("No AirPods or Garmin watch connected.")
+                        if (savedAddr.isNullOrBlank() && watchWrist?.available() != true) {
+                            throw NoAirPodsException("No AirPods or watch connected.")
                         }
                     }
                 }
@@ -348,7 +388,10 @@ class MotionSensorManager(
         override fun stream() = openLiveStream()
         override fun isLocationAllowed(exercise: String): Boolean = true
         override fun hasPermission() = hasPermission()
-        override fun heartRate() = liveHeartRate.map { it?.bpm }
+        override fun heartRate() = kotlinx.coroutines.flow.combine(
+            liveHeartRate.map { it?.bpm },
+            watchWrist?.heartRate ?: kotlinx.coroutines.flow.flowOf(null),
+        ) { garmin, watch -> garmin ?: watch }
         override fun availableSensors(): List<SensorSourceType> = this@MotionSensorManager.availableSensors()
         override fun model(exercise: String): ExerciseMotionModel? = this@MotionSensorManager.model(exercise)
         override fun saveModel(model: ExerciseMotionModel) = this@MotionSensorManager.saveModel(model)

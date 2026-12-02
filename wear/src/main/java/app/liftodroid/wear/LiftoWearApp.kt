@@ -45,6 +45,8 @@ class WearContainer(context: Context) {
     val history = app.liftodroid.wear.data.HistoryRepo(api, db.cacheDao())
     val reps = app.liftodroid.wear.session.WristRepTracker(context, db.cacheDao(), appScope)
     val controller = app.liftodroid.wear.session.WorkoutController(context, workouts, timeline, tracker, exporter, settings)
+    /** Companion mode, phase C: wrist motion for the phone's rep counter, while it asks. */
+    val wrist by lazy { app.liftodroid.wear.session.WristStreamer(context, appScope, companion, tracker) }
     val telemetry by lazy { app.liftodroid.wear.session.TelemetryStreamer(context, appScope, companion, tracker, reps, workouts) }
     /** Companion mode: the live link to the LiftoDroid phone app (no-op unless it's on in the phone's Settings). */
     val companion = app.liftodroid.wearsync.CompanionLink(
@@ -64,6 +66,14 @@ class LiftoWearApp : Application() {
         container = WearContainer(this)
         val c = container
         c.companion.start()
+        // Companion mode: share what the wrist counter learns with the phone, so both count a lift alike.
+        c.reps.onLearned = { m ->
+            val wristOnly = app.liftodroid.wearsync.MotionModelSync.wristOnly(m)
+            if (wristOnly != null && c.companion.enabledNow.value) c.appScope.launch {
+                app.liftodroid.wearsync.WristPaths.sendTo(this@LiftoWearApp, app.liftodroid.wearsync.WearPaths.PHONE_CAPABILITY,
+                    app.liftodroid.wearsync.WristPaths.MODEL, app.liftodroid.wearsync.WristPaths.encodeModel(wristOnly))
+            }
+        }
         c.appScope.launch {
             // The phone finished (or discarded) the workout this watch was mirroring: close out heart rate & summary.
             c.companion.remoteEnded.collect { (was, finished) -> c.controller.onRemoteEnded(was, finished) }

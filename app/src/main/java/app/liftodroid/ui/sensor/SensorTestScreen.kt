@@ -290,7 +290,7 @@ fun SensorTestScreen(
                 options = listOf(
                     SensorSourceType.AIRPODS to "AirPods",
                     SensorSourceType.PHONE_IMU to "Phone IMU",
-                    SensorSourceType.BLUETOOTH_LE to "Garmin BLE",
+                    SensorSourceType.BLUETOOTH_LE to "Watch",
                 ),
                 selected = selectedSource,
                 onSelect = {
