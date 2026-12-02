@@ -67,15 +67,18 @@ class WorkoutController(
         runCatching { ContextCompat.startForegroundService(context, Intent(context, WorkoutService::class.java)) }
     }
 
-    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?, measured: SetSpan? = null) {
+    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?, measured: SetSpan? = null, speeds: List<Float> = emptyList()) {
         if (target.setId == SetFlow.NEW_SET_ID) {
             val id = repo.appendSet(target.entryId, completed, restSec)
-            timeline.record(active.workout.startTime, target.copy(setId = id), completed, measured = measured)
+            timeline.record(active.workout.startTime, target.copy(setId = id), completed, measured = measured, speeds = speeds)
         } else {
             repo.logSet(target.setId, target.entryId, completed, restSec.takeIf { target.completed == null })
-            timeline.record(active.workout.startTime, target, completed, measured = measured)
+            timeline.record(active.workout.startTime, target, completed, measured = measured, speeds = speeds)
         }
     }
+
+    /** Companion mode, phase D: called with the heart rate and the sets logged here when a workout ends. */
+    @Volatile var onDigest: ((app.liftodroid.report.SessionDigest) -> Unit)? = null
 
     suspend fun undo(active: ActiveWorkout, target: SetTarget) {
         repo.uncomplete(target.setId, target.entryId)
@@ -105,6 +108,7 @@ class WorkoutController(
             val end = now()
             if (!alreadyFinished) repo.finish(notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "Logged on Wear OS").joinToString("\n"))
             val totals = tracker.end()
+            onDigest?.invoke(app.liftodroid.report.SessionDigest(w.startTime, app.liftodroid.report.SessionDigest.thin(totals.samples), timeline.traces(w.startTime)))
             val healthOn = settings.prefs.first().healthTracking
             val done = SetFlow.targets(w, unit = unit).filter { it.completed != null }
             val volume = done.filterNot { it.isWarmup }.mapNotNull { t ->

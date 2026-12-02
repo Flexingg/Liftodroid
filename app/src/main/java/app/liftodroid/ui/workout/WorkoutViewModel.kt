@@ -1,5 +1,6 @@
 package app.liftodroid.ui.workout
 
+import app.liftodroid.report.SetTrace
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.liftodroid.AppContainer
@@ -530,7 +531,24 @@ class WorkoutViewModel(val app: AppContainer) : ViewModel() {
             // Fire-and-forget into Room: the UI is already in Rest from the optimistic snapshot.
             repo.logSet(t.setId, t.entryId, d.toCompleted(), restSec = restPrefs.value.autoRestFor(t.restSec, isWarmup = t.isWarmup))
         }
+        recordForReport(t, d)
         app.tracker.afterLogged(d.reps) // teach the rep counter what you actually did, then get ready for the next set
+    }
+
+    /** For the post-workout session report: when this set happened and how fast each rep moved (if the counter ran). */
+    private fun recordForReport(t: SetTarget, d: SetDraft) {
+        val start = ui.value.active?.workout?.startTime ?: return
+        val tr = app.tracker.ui.value
+        val speeds = tr.marks.filter { it.hasSpeed }.map { it.mean }
+        val now = System.currentTimeMillis()
+        val counted = tr.countingSinceMs.takeIf { it in (now - 10 * 60_000)..now }
+        viewModelScope.launch {
+            val setStart = counted ?: maxOf(app.sessions.lastPhoneEnd(start) ?: start, now - (d.reps.coerceIn(1, 50) * 4_000L + 8_000))
+            app.sessions.recordPhoneSet(start, SetTrace(
+                setId = t.setId, exercise = t.exerciseName, weight = d.toCompleted().weight,
+                reps = d.reps, isWarmup = t.isWarmup, start = setStart, end = now, speeds = speeds, source = "phone",
+            ))
+        }
     }
 
     /** History labels are "Name, Equipment" with the equipment's display name; fall back to bare name. */

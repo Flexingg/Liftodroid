@@ -1,5 +1,7 @@
 package app.liftodroid.ui.workout
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,8 +51,16 @@ private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM").withZone(ZoneId
  * so it appears instantly and offline. [saved] is Liftosaur's answer once the finish reaches it (null until then).
  */
 @Composable
-fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: () -> Unit) {
+fun SummaryScreen(
+    summary: WorkoutSummary,
+    saved: FinishedWorkoutDto?,
+    /** Companion mode, phase D: bar speed and heart rate for this workout, when anything was measured. */
+    report: app.liftodroid.report.SessionReport? = null,
+    maxHr: Int = 190,
+    onDone: () -> Unit,
+) {
     val c = Flow.colors
+    var reportOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     BackHandler(onBack = onDone)
     Box(Modifier.fillMaxSize().background(c.bgBase)) {
         Column(
@@ -68,6 +78,7 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
                 Spacer(Modifier.width(12.dp))
                 Text(if (summary.edited) "Workout updated" else "Workout complete", style = Flow.type.titleLg, color = c.textPrimary)
             }
+            if (report != null && !report.isEmpty) app.liftodroid.ui.report.SessionReportTeaser(report) { reportOpen = true }
             Text(
                 listOfNotNull(summary.dayName, summary.programName, dateFmt.format(Instant.ofEpochMilli(summary.startTime))).joinToString(" · "),
                 style = Flow.type.label, color = c.textSecondary,
@@ -145,6 +156,7 @@ fun SummaryScreen(summary: WorkoutSummary, saved: FinishedWorkoutDto?, onDone: (
             )
         }
     }
+    if (reportOpen && report != null) app.liftodroid.ui.report.SessionReportScreen(report, maxHr) { reportOpen = false }
 }
 
 @Composable

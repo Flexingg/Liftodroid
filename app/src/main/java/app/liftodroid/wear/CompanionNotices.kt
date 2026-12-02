@@ -9,6 +9,8 @@ import androidx.core.app.NotificationCompat
 import app.liftodroid.AppContainer
 import app.liftodroid.MainActivity
 import app.liftodroid.R
+import app.liftodroid.ui.workout.SetFlow
+import app.liftodroid.ui.workout.Summaries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -40,7 +42,32 @@ object CompanionNotices {
             }
         }
         scope.launch {
-            c.companion.remoteEnded.collect { context.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
+            c.companion.remoteEnded.collect { (was, finished) ->
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm.cancel(NOTIF_ID)
+                if (finished == null) return@collect // discarded on the watch
+                // Finished on the watch: show its summary here too (the session report fills in when the watch's
+                // heart rate arrives), and say so.
+                runCatching {
+                    val w = was.workout
+                    val unit = c.settings.prefs.first().unitPref.resolve(SetFlow.observedUnit(w))
+                    c.summary.value = Summaries.build(
+                        SetFlow.targets(w, unit = unit), emptyList(), runCatching { c.insights.history() }.getOrDefault(emptyList()), unit,
+                        w.dayName, w.programName, w.startTime, finished.endTime ?: System.currentTimeMillis(), null,
+                    )
+                }
+                if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Watch workouts", NotificationManager.IMPORTANCE_DEFAULT))
+                val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+                runCatching {
+                    nm.notify(NOTIF_ID, NotificationCompat.Builder(context, CHANNEL)
+                        .setSmallIcon(R.drawable.ic_stat_liftodroid)
+                        .setContentTitle("Workout saved from your watch")
+                        .setContentText("${was.workout.dayName ?: "Your workout"} · tap for the summary and session report")
+                        .setContentIntent(open)
+                        .setAutoCancel(true)
+                        .build())
+                }
+            }
         }
         // Whenever the watch comes into reach with companion mode on: hand it the history this phone already has.
         scope.launch {

@@ -187,6 +187,23 @@ watch from its rotation vector, and its heart rate. It stops 12 s after the last
   `ExerciseMotionModel`) is sent to the other (`/liftodroid/model`); each keeps the better-trained version of every
   channel (`MotionModelSync`), and its own choice of channel and history.
 
+### Session report
+
+After a workout the phone's summary offers a **Session report** (when anything was measured):
+
+* **Highlights**: each lift's fastest rep, the max its load–speed line points to, slowdown across sets at the same
+  weight, heart rate, and recovery. "Copy highlights" puts them on the clipboard for your notes.
+* **Heart rate** over the workout with every set shaded, and time in each zone (Settings → Watch companion → Max heart rate).
+* **Per lift**: every set with a bar per rep (amber once 20 % slower than the set's best), the best speed, velocity
+  loss, peak heart rate during the set and how far it fell in the first minute of the rest after it.
+* **Load and speed**: a line through each set's first-rep speed against its load, and where it reaches the lift's
+  minimum velocity (squat 0.30, bench 0.17, deadlift 0.15 m/s…): an estimated one-rep max, rounded to 2.5 kg / 5 lb.
+
+Where it comes from: each device keeps the sets logged on it (`SetTrace`: when, and each rep's speed from its
+counter). When the workout ends the watch puts a `SessionDigest` (its heart rate every 5 s and its sets) in the Data
+Layer (`/liftodroid/digest/<start>`), so it reaches the phone even if they were apart; the report fills in when it
+lands. A workout finished on the watch now also shows its summary on the phone, with a notification.
+
 The protocol lives in `:core` (`wearsync/Companion.kt`, `CompanionLink.kt`), shared by both apps; the mirror and
 forwarding rules are in `WorkoutRepository` and tested two-repositories-back-to-back in `CompanionMirrorTest`.
 

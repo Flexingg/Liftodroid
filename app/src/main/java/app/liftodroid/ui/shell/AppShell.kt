@@ -1,5 +1,7 @@
 package app.liftodroid.ui.shell
 
+import app.liftodroid.report.SessionReports
+import kotlinx.coroutines.flow.map
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -136,7 +138,16 @@ fun AppShell(app: AppContainer) {
 
     // The summary of the workout just finished sits over everything until dismissed.
     summary?.let { sm ->
-        SummaryScreen(sm, saved?.takeIf { it.startTime == sm.startTime }) { app.summary.value = null }
+        val maxHr by androidx.compose.runtime.remember { app.settings.prefs.map { it.maxHeartRate } }.collectAsStateWithLifecycle(190)
+        val report by androidx.compose.runtime.remember(sm.startTime, maxHr) {
+            app.sessions.observe(sm.startTime).map { (phone, watch) ->
+                SessionReports.build(
+                    sm.startTime, sm.endTime, SessionReports.mergeSets(phone, watch?.sets.orEmpty()),
+                    watch?.hr.orEmpty(), maxHr, sm.unit,
+                )
+            }
+        }.collectAsStateWithLifecycle(null)
+        SummaryScreen(sm, saved?.takeIf { it.startTime == sm.startTime }, onDone = { app.summary.value = null }, report = report, maxHr = maxHr)
     }
 }
 

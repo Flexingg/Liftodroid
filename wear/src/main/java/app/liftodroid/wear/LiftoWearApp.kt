@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.map
 
 /**
@@ -66,6 +67,16 @@ class LiftoWearApp : Application() {
         container = WearContainer(this)
         val c = container
         c.companion.start()
+        // Companion mode, phase D: hand the phone this workout's heart rate and sets for its session report.
+        c.controller.onDigest = { d ->
+            if (c.companion.enabledNow.value) c.appScope.launch {
+                runCatching {
+                    val req = com.google.android.gms.wearable.PutDataRequest.create(app.liftodroid.report.SessionDigest.PATH_PREFIX + d.workoutStart)
+                        .setData(d.encode()).setUrgent()
+                    com.google.android.gms.wearable.Wearable.getDataClient(this@LiftoWearApp).putDataItem(req).await()
+                }
+            }
+        }
         // Companion mode: share what the wrist counter learns with the phone, so both count a lift alike.
         c.reps.onLearned = { m ->
             val wristOnly = app.liftodroid.wearsync.MotionModelSync.wristOnly(m)
