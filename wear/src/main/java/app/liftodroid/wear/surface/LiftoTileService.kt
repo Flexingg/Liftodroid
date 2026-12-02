@@ -16,6 +16,7 @@ import androidx.wear.protolayout.LayoutElementBuilders.Spacer
 import androidx.wear.protolayout.material3.Typography
 import androidx.wear.protolayout.material3.card
 import androidx.wear.protolayout.modifiers.background
+import androidx.wear.protolayout.modifiers.clip
 import app.liftodroid.domain.Weight
 import androidx.wear.protolayout.material3.ColorScheme
 import androidx.wear.protolayout.material3.materialScope
@@ -71,7 +72,7 @@ class LiftoTileService : TileService() {
                     card(
                         onClick = open,
                         modifier = LayoutModifier.contentDescription(c.spoken)
-                            .background(accent?.backgroundColor ?: colorScheme.surfaceContainer, shapes.large),
+                            .background(accent?.backgroundColor ?: colorScheme.surfaceContainer).clip(shapes.large),
                         width = expand(), height = expand(),
                     ) {
                         val column = LayoutElementBuilders.Column.Builder()
