@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
@@ -224,6 +225,7 @@ fun WorkoutContent(
                     active.workout.dayName, active.workout.programName, active.workout.startTime, active.queuedWrites, active.startConfirmed, ui.sync,
                     onFinish = { confirmFinish = true }, onDiscard = { confirmDiscard = true },
                     tracker = tracker, trackerActions = actions.tracker,
+                    mirrored = active.mirrored,
                 )
             }
             // Keyed by the first set's id: entryId is not unique within a workout, and a duplicate key crashes.
@@ -336,6 +338,8 @@ private fun WorkoutHeader(
     onFinish: () -> Unit, onDiscard: () -> Unit,
     tracker: androidx.compose.runtime.State<app.liftodroid.sensor.hub.TrackerUi>? = null,
     trackerActions: app.liftodroid.ui.sensor.TrackerActions = app.liftodroid.ui.sensor.TrackerActions(),
+    /** Companion mode: the watch owns this workout (and syncs it); this phone mirrors it. */
+    mirrored: Boolean = false,
 ) {
     val c = Flow.colors
     Column(Modifier.fillMaxWidth()) {
@@ -347,7 +351,7 @@ private fun WorkoutHeader(
             },
             style = Flow.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        SyncPill(queued, startConfirmed, sync)
+        SyncPill(queued, startConfirmed, sync, mirrored)
         Spacer(Modifier.width(FlowSpace.s8))
         FlowButton("Finish", onFinish, style = FlowButtonStyle.Tonal, height = 40.dp, color = c.success)
         Spacer(Modifier.width(FlowSpace.s8))
@@ -567,9 +571,10 @@ internal fun PrTargetLine(t: PrTarget, modifier: Modifier = Modifier) {
 
 /** Tonal, not glass: this sits inside the Haze source list. */
 @Composable
-private fun SyncPill(queued: Int, startConfirmed: Boolean, sync: DrainResult) {
+private fun SyncPill(queued: Int, startConfirmed: Boolean, sync: DrainResult, mirrored: Boolean = false) {
     val c = Flow.colors
     val (icon, label, tint) = when {
+        mirrored -> Triple(Icons.Rounded.Watch, "Live on your watch", c.accent)
         sync is DrainResult.Blocked -> Triple(Icons.Rounded.CloudOff, "Needs attention", c.danger)
         queued == 0 && startConfirmed -> Triple(Icons.Rounded.CloudDone, "Synced", c.success)
         sync is DrainResult.Retry -> Triple(Icons.Rounded.CloudOff, "Offline · $queued queued", c.warning)

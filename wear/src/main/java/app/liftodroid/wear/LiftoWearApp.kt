@@ -16,6 +16,8 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 
 /**
  * Manual DI for the watch. The workout engine is the phone's own (from :core): the same Room outbox, the same
@@ -42,6 +44,14 @@ class WearContainer(context: Context) {
     val restAlarm = RestAlarm(context)
     val history = app.liftodroid.wear.data.HistoryRepo(api, db.cacheDao())
     val reps = app.liftodroid.wear.session.WristRepTracker(context, db.cacheDao(), appScope)
+    val controller = app.liftodroid.wear.session.WorkoutController(context, workouts, timeline, tracker, exporter, settings)
+    /** Companion mode: the live link to the LiftoDroid phone app (no-op unless it's on in the phone's Settings). */
+    val companion = app.liftodroid.wearsync.CompanionLink(
+        context, workouts, appScope,
+        role = app.liftodroid.wearsync.CompanionPaths.ROLE_WATCH,
+        enabled = settings.prefs.map { it.companion },
+        buzz = settings.prefs.map { it.buzz },
+    )
 }
 
 class LiftoWearApp : Application() {
@@ -51,6 +61,16 @@ class LiftoWearApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = WearContainer(this)
+        val c = container
+        c.companion.start()
+        c.appScope.launch {
+            // The phone finished (or discarded) the workout this watch was mirroring: close out heart rate & summary.
+            c.companion.remoteEnded.collect { (was, finished) -> c.controller.onRemoteEnded(was, finished) }
+        }
+        c.appScope.launch {
+            // A workout started on the phone: offer to track it here (heart rate, reps), since the app may be closed.
+            c.companion.remoteStarted.collect { s -> app.liftodroid.wear.surface.CompanionNotice.show(this@LiftoWearApp, s.workout?.dayName) }
+        }
     }
 }
 

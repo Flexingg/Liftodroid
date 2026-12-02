@@ -43,6 +43,10 @@ data class WearPrefs(
     val startDelaySec: Int = 3,
     /** Start/stop mode: seconds of motion dropped before the stop pinch (re-racking, the pinch itself). 0–15. */
     val stopTrimSec: Int = 2,
+    /** Companion mode (set in the phone app, synced here). */
+    val companion: Boolean = false,
+    /** Which device buzzes for rest while the phone and watch are together (phone setting). */
+    val buzz: app.liftodroid.wearsync.BuzzOn = app.liftodroid.wearsync.BuzzOn.WATCH,
 ) {
     val rest: RestPrefs get() = RestPrefs(autoStart = autoRest, countdownTicks = restHaptics)
 }
@@ -77,6 +81,8 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
             pinchMode = PinchMode.fromKey(p[PINCH_MODE]),
             startDelaySec = (p[START_DELAY] ?: 3).coerceIn(0, 15),
             stopTrimSec = (p[STOP_TRIM] ?: 2).coerceIn(0, 15),
+            companion = p[COMPANION] ?: false,
+            buzz = app.liftodroid.wearsync.BuzzOn.fromKey(p[BUZZ]),
         )
     }
 
@@ -109,6 +115,7 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
     suspend fun setRepCounting(on: Boolean) = set(REP_COUNTING, on)
     suspend fun setBatterySaver(on: Boolean) = set(SAVER, on)
     suspend fun setPinchMode(m: PinchMode) = set(PINCH_MODE, m.key)
+    suspend fun setCompanion(on: Boolean, buzz: app.liftodroid.wearsync.BuzzOn) { ds.edit { it[COMPANION] = on; it[BUZZ] = buzz.key } }
     suspend fun setStartDelay(sec: Int) = set(START_DELAY, sec.coerceIn(0, 15))
     suspend fun setStopTrim(sec: Int) = set(STOP_TRIM, sec.coerceIn(0, 15))
 
@@ -126,6 +133,8 @@ class WearSettings(private val context: Context, private val clientVersion: Stri
         val REP_COUNTING = booleanPreferencesKey("rep_counting")
         val SAVER = booleanPreferencesKey("battery_saver")
         val PINCH_MODE = stringPreferencesKey("pinch_mode")
+        val COMPANION = booleanPreferencesKey("companion")
+        val BUZZ = stringPreferencesKey("companion_buzz")
         val START_DELAY = androidx.datastore.preferences.core.intPreferencesKey("start_delay_sec")
         val STOP_TRIM = androidx.datastore.preferences.core.intPreferencesKey("stop_trim_sec")
     }

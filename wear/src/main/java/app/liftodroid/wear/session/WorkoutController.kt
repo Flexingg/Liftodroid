@@ -56,6 +56,7 @@ class WorkoutController(
 
     suspend fun start(preview: WorkoutDto) {
         _summary.value = null
+        closedOut = null
         val live = repo.start(preview)
         ensureService()
         val p = settings.prefs.first()
@@ -81,13 +82,28 @@ class WorkoutController(
         timeline.remove(active.workout.startTime, target.setId)
     }
 
-    suspend fun finish(active: ActiveWorkout, unit: WeightUnit, notes: String? = null) {
-        if (_finishing.value) return
+    /** Start time of the last workout closed out here, so a phone-side "ended" doesn't close it twice. */
+    @Volatile private var closedOut: Long? = null
+
+    /**
+     * Companion mode: the phone ended the workout this watch mirrored. Finished: save the heart-rate session and show
+     * the summary, as if it had been finished here. Discarded: throw the heart rate away.
+     */
+    suspend fun onRemoteEnded(was: ActiveWorkout, finished: app.liftodroid.data.remote.FinishedWorkoutDto?) {
+        if (closedOut == was.workout.startTime) return
+        if (finished == null && !was.finishing) { closedOut = was.workout.startTime; tracker.discard(); return }
+        val unit = settings.prefs.first().unitPref.resolve(SetFlow.observedUnit(was.workout))
+        finish(was, unit, notes = null, alreadyFinished = true)
+    }
+
+    suspend fun finish(active: ActiveWorkout, unit: WeightUnit, notes: String? = null, alreadyFinished: Boolean = false) {
+        if (_finishing.value || closedOut == active.workout.startTime) return
         _finishing.value = true
+        closedOut = active.workout.startTime
         try {
             val w = active.workout
             val end = now()
-            repo.finish(notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "Logged on Wear OS").joinToString("\n"))
+            if (!alreadyFinished) repo.finish(notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "Logged on Wear OS").joinToString("\n"))
             val totals = tracker.end()
             val healthOn = settings.prefs.first().healthTracking
             val done = SetFlow.targets(w, unit = unit).filter { it.completed != null }

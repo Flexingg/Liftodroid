@@ -33,10 +33,18 @@ import kotlinx.coroutines.tasks.await
 class WatchListenerService : WearableListenerService() {
 
     override fun onMessageReceived(event: MessageEvent) {
-        if (event.path == WearPaths.REQUEST_CONFIG) runBlocking { (application as LiftoDroidApp).container.watchBridge.publish() }
+        val c = (application as LiftoDroidApp).container
+        when (event.path) {
+            WearPaths.REQUEST_CONFIG -> runBlocking { c.watchBridge.publish() }
+            app.liftodroid.wearsync.CompanionPaths.CMD -> runBlocking { c.companion.onMessage(event.path, event.data) }
+        }
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
+        val c = (application as LiftoDroidApp).container
+        events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(app.liftodroid.wearsync.CompanionPaths.LIVE_PREFIX) == true }
+            .map { it.dataItem.freeze() }
+            .forEach { runBlocking { c.companion.onDataItem(it) } }
         val items = events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(WearPaths.HEALTH_PREFIX) == true }
             .map { it.dataItem.freeze() }
         if (items.isEmpty()) return

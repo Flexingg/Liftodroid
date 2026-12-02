@@ -1,5 +1,6 @@
 package app.liftodroid.ui.settings
 
+import app.liftodroid.wearsync.BuzzOn
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.size
@@ -87,8 +88,14 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val motionModels by app.motion.models.collectAsStateWithLifecycle()
 
     var syncingTimers by remember { mutableStateOf(false) }
+    val companionConnected by app.companion.connected.collectAsStateWithLifecycle()
 
     SettingsContent(
+        companionOn = prefs?.companionMode ?: false,
+        companionConnected = companionConnected,
+        companionBuzz = prefs?.companionBuzz ?: BuzzOn.WATCH,
+        onCompanionOn = { on -> scope.launch { app.settings.setCompanionMode(on) } },
+        onCompanionBuzz = { b -> scope.launch { app.settings.setCompanionBuzz(b) } },
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
         unitPref = prefs?.unitPref ?: UnitPref.AUTO,
@@ -224,6 +231,11 @@ fun SettingsContent(
     onRm1Formula: (Rm1Formula) -> Unit = {},
     syncingTimers: Boolean = false,
     onSyncTimers: (() -> Unit)? = null,
+    companionOn: Boolean = false,
+    companionConnected: Boolean = false,
+    companionBuzz: BuzzOn = BuzzOn.WATCH,
+    onCompanionOn: (Boolean) -> Unit = {},
+    onCompanionBuzz: (BuzzOn) -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -255,6 +267,7 @@ fun SettingsContent(
         }
 
         Section("Features")
+
 
         // Barbell camera: 1-tap switch when configured, tap row to open setup & live check
         Column(Modifier.fillMaxWidth().flowCard(FlowRadius.card)) {
@@ -327,6 +340,28 @@ fun SettingsContent(
             }
             SwitchRow("Pause when earbud removed", "Pauses rest or haptic ticks when earbud is pulled out to speak.", headphone.pauseOnEarOut) {
                 onHeadphone(headphone.copy(pauseOnEarOut = it))
+            }
+        }
+
+        // Companion mode: the phone and the LiftoDroid watch app as one.
+        FoldableCard(
+            title = "Watch companion",
+            summary = when {
+                !companionOn -> "Off · phone and watch work on their own"
+                companionConnected -> "On · watch connected"
+                else -> "On · no watch in reach right now"
+            },
+            trailingSwitch = companionOn to onCompanionOn,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = FlowSpace.s16).padding(bottom = FlowSpace.s16), verticalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                Text(
+                    "With the LiftoDroid watch app nearby, a workout started on either device shows on both: log a set on " +
+                        "one and the other updates at once. The device that started it keeps syncing it to Liftosaur, so " +
+                        "nothing is logged twice. Apart, each one keeps working on its own.",
+                    style = Flow.type.caption, color = c.textSecondary,
+                )
+                Text("Rest buzz while together", style = Flow.type.bodyLg, color = c.textPrimary)
+                Segmented(BuzzOn.entries.map { it to it.label }, companionBuzz, onCompanionBuzz)
             }
         }
 

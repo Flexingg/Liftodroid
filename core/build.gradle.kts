@@ -49,6 +49,9 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.android)
     api(libs.health.connect)
+    // Companion mode: the Wearable Data Layer link between the phone and watch apps.
+    api(libs.play.services.wearable)
+    api(libs.kotlinx.coroutines.play.services)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

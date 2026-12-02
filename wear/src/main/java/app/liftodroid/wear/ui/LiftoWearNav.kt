@@ -60,6 +60,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
     val finishing by vm.finishing.collectAsStateWithLifecycle()
     val finishedRemote by vm.finishedRemote.collectAsStateWithLifecycle()
     val keyCheck by vm.keyCheck.collectAsStateWithLifecycle()
+    val phoneLinked by vm.phoneLinked.collectAsStateWithLifecycle()
     val note by vm.notes.collectAsStateWithLifecycle()
     val repsState = vm.reps.collectAsStateWithLifecycle()
     val historyRecords by vm.historyRecords.collectAsStateWithLifecycle()
@@ -154,6 +155,7 @@ fun LiftoWearNav(vm: WearViewModel, ambient: Boolean) {
                             onChangeDay = { vm.loadDays(); nav.navigate(Routes.DAYS) },
                             onSettings = { nav.navigate(Routes.SETTINGS) },
                             onRefresh = { vm.refreshUpNext() },
+                            phoneLinked = phoneLinked,
                         )
                     }
                 }

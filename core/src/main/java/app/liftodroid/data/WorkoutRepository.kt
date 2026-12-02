@@ -45,8 +45,15 @@ data class ActiveWorkout(
     val restEndsAtMs: Long,
     val restTotalSec: Int,
     val finishing: Boolean,
+    /** Companion mode: this is the other device's workout, shown here; taps are sent to it. */
+    val mirrored: Boolean = false,
 ) {
-    val isSynced get() = queuedWrites == 0 && startConfirmed
+    val isSynced get() = (queuedWrites == 0 && startConfirmed) || mirrored
+}
+
+/** Companion mode: where a mirrored workout's taps go. Returns false when the owning device can't be reached. */
+fun interface RemoteDriver {
+    suspend fun send(cmd: app.liftodroid.wearsync.CompanionCommand): Boolean
 }
 
 sealed interface DrainResult {
@@ -89,9 +96,10 @@ class WorkoutRepository(
     private val drainLock = Mutex()
 
     val active: Flow<ActiveWorkout?> =
-        combine(dao.observeActive(), dao.observePendingCount()) { e, pending ->
+        combine(dao.observeActive(), dao.observePendingCount(), cache.observe(KEY_MIRROR)) { e, pending, mirror ->
             e?.let {
                 ActiveWorkout(
+                    mirrored = mirror?.json?.toLongOrNull() == it.startTime,
                     workout = decode(it.snapshotJson),
                     startConfirmed = it.startConfirmed,
                     queuedWrites = pending,
@@ -116,8 +124,103 @@ class WorkoutRepository(
 
     suspend fun cachedNext(): WorkoutDto? = cache.get(KEY_NEXT)?.let { decode(it.json) }
 
+    // ------------------------------------------------------------------ companion mode
+
+    /** Set by the companion link: where taps on a mirrored workout go. */
+    @Volatile var remote: RemoteDriver? = null
+
+    private suspend fun mirrorOf(): Long? = cache.get(KEY_MIRROR)?.json?.toLongOrNull()?.takeIf { it > 0 }
+    private suspend fun isMirrored(): Boolean = mirrorOf()?.let { it == dao.active()?.startTime } == true
+
+    /** Stop mirroring (the owner is unreachable, or companion mode went off): this workout becomes ours. */
+    suspend fun releaseMirror() = cache.put(CacheEntity(KEY_MIRROR, "0", now()))
+
+    /**
+     * Show the other device's live workout here. Never overwrites a workout this device owns: two devices can't
+     * both own one, and the server would sort out which is live.
+     */
+    suspend fun adoptMirror(s: app.liftodroid.wearsync.LiveState) = stateLock.withLock {
+        val w = s.workout ?: return@withLock
+        val local = dao.active()
+        val mirror = mirrorOf()
+        if (local != null && mirror != local.startTime) return@withLock
+        dao.upsertActive(
+            ActiveWorkoutEntity(
+                startTime = w.startTime, snapshotJson = encode(w), startConfirmed = true,
+                restEndsAtMs = s.restEndsAtMs, restTotalSec = s.restTotalSec,
+                finishRequestedAtMs = if (s.finishing) (local?.finishRequestedAtMs?.takeIf { it > 0 } ?: now()) else 0,
+                updatedAtMs = now(),
+            ),
+        )
+        cache.put(CacheEntity(KEY_MIRROR, w.startTime.toString(), now()))
+    }
+
+    /** The owner ended the mirrored workout ([finished] = it was finished, null = discarded). Returns what it was. */
+    suspend fun endMirror(startTime: Long?, finished: FinishedWorkoutDto?): ActiveWorkout? = stateLock.withLock {
+        val m = mirrorOf() ?: return@withLock null
+        if (startTime != null && startTime != m) return@withLock null
+        val e = dao.active()?.takeIf { it.startTime == m }
+        val was = e?.let {
+            ActiveWorkout(decode(it.snapshotJson), true, 0, emptySet(), it.restEndsAtMs, it.restTotalSec, it.finishRequestedAtMs > 0, mirrored = true)
+        }
+        if (e != null) dao.clearActive()
+        releaseMirror()
+        finished?.let { _finished.value = it }
+        was
+    }
+
+    /** On the owning device: carry out a tap made on the mirroring device. */
+    suspend fun applyRemote(cmd: app.liftodroid.wearsync.CompanionCommand) {
+        val a = dao.active() ?: return
+        if (a.startTime != cmd.startTime || isMirrored()) return
+        when (cmd) {
+            is app.liftodroid.wearsync.CompanionCommand.LogSet -> logSet(cmd.setId, cmd.entryId, cmd.completed, cmd.restSec)
+            is app.liftodroid.wearsync.CompanionCommand.Uncomplete -> uncomplete(cmd.setId, cmd.entryId)
+            is app.liftodroid.wearsync.CompanionCommand.Append -> appendSet(cmd.entryId, cmd.completed, cmd.restSec, cmd.setId)
+            is app.liftodroid.wearsync.CompanionCommand.AdjustRest -> adjustRest(cmd.deltaSec)
+            is app.liftodroid.wearsync.CompanionCommand.StartRest -> startRest(cmd.sec)
+            is app.liftodroid.wearsync.CompanionCommand.SkipRest -> skipRest()
+            is app.liftodroid.wearsync.CompanionCommand.Finish -> finish(cmd.notes, endTime = cmd.endTime)
+            is app.liftodroid.wearsync.CompanionCommand.Discard -> discard()
+            is app.liftodroid.wearsync.CompanionCommand.ExtraWarmup -> addExtraWarmup(ExtraWarmup(cmd.entryIndex, cmd.exercise, cmd.reps, cmd.weight))
+        }
+    }
+
+    /** Send a tap to the owner. If it can't be reached, the workout becomes ours (and the tap is done here). */
+    private suspend fun forward(cmd: app.liftodroid.wearsync.CompanionCommand): Boolean {
+        val ok = runCatching { remote?.send(cmd) == true }.getOrDefault(false)
+        if (!ok) releaseMirror()
+        return ok
+    }
+
+    /** A set write on a mirrored workout: shown here at once, carried out by the owner. False = do it ourselves. */
+    private suspend fun mirroredWrite(w: SetWrite, restSec: Int?, cmd: app.liftodroid.wearsync.CompanionCommand): Boolean {
+        if (!isMirrored()) return false
+        stateLock.withLock {
+            val a = dao.active() ?: return false
+            val resting = restSec?.takeIf { it > 0 && w.completed !is JsonNull }
+            dao.upsertActive(
+                a.copy(
+                    snapshotJson = encode(WorkoutMerge.apply(decode(a.snapshotJson), w)),
+                    restEndsAtMs = resting?.let { now() + it * 1000L } ?: a.restEndsAtMs,
+                    restTotalSec = resting ?: a.restTotalSec,
+                    updatedAtMs = now(),
+                ),
+            )
+        }
+        if (forward(cmd)) return true
+        // The owner is gone: queue the write ourselves (the snapshot already shows it).
+        stateLock.withLock {
+            val a = dao.active() ?: return true
+            dao.enqueue(OutboxEntity(kind = OutboxKind.SET, startTime = a.startTime, setId = w.setId, payloadJson = encodeWrite(w), createdAtMs = now()))
+        }
+        requestSync()
+        return true
+    }
+
     /** On launch: if the server has a live workout we don't know about (phone app), adopt it. */
     suspend fun reconcileWithServer() {
+        if (isMirrored()) return // the owning device keeps it in sync
         if (dao.pending().isNotEmpty()) return requestSync()
         val remote = try {
             api.current()
@@ -156,21 +259,36 @@ class WorkoutRepository(
     }.also { requestSync() }
 
     /** Log (or re-log) a set exactly as performed. */
-    suspend fun logSet(setId: String, entryId: String?, completed: CompletedSet, restSec: Int?) =
-        write(SetWrite(setId = setId, entryId = entryId, completed = LiftoJson.encodeToJsonElement(completed)), restSec)
+    suspend fun logSet(setId: String, entryId: String?, completed: CompletedSet, restSec: Int?) {
+        val w = SetWrite(setId = setId, entryId = entryId, completed = LiftoJson.encodeToJsonElement(completed))
+        val start = dao.active()?.startTime ?: 0
+        if (mirroredWrite(w, restSec, app.liftodroid.wearsync.CompanionCommand.LogSet(start, setId, entryId, completed, restSec))) return
+        write(w, restSec)
+    }
 
     /** Undo a completion. The API's spelling of this is `"completed": null`. */
-    suspend fun uncomplete(setId: String, entryId: String?) =
-        write(SetWrite(setId = setId, entryId = entryId, completed = JsonNull), restSec = null)
+    suspend fun uncomplete(setId: String, entryId: String?) {
+        val w = SetWrite(setId = setId, entryId = entryId, completed = JsonNull)
+        val start = dao.active()?.startTime ?: 0
+        if (mirroredWrite(w, null, app.liftodroid.wearsync.CompanionCommand.Uncomplete(start, setId, entryId))) return
+        write(w, restSec = null)
+    }
 
     /** "One more set". The id is ours, so a replayed append is a no-op on the server. */
-    suspend fun appendSet(entryId: String, completed: CompletedSet, restSec: Int?): String {
-        val id = SetIds.next()
-        write(SetWrite(setId = id, entryId = entryId, completed = LiftoJson.encodeToJsonElement(completed), append = true), restSec)
+    suspend fun appendSet(entryId: String, completed: CompletedSet, restSec: Int?, id: String = SetIds.next()): String {
+        val w = SetWrite(setId = id, entryId = entryId, completed = LiftoJson.encodeToJsonElement(completed), append = true)
+        val start = dao.active()?.startTime ?: 0
+        if (mirroredWrite(w, restSec, app.liftodroid.wearsync.CompanionCommand.Append(start, id, entryId, completed, restSec))) return id
+        write(w, restSec)
         return id
     }
 
-    suspend fun adjustRest(deltaSec: Int) = stateLock.withLock {
+    suspend fun adjustRest(deltaSec: Int) {
+        adjustRestLocal(deltaSec)
+        dao.active()?.let { if (isMirrored()) forward(app.liftodroid.wearsync.CompanionCommand.AdjustRest(it.startTime, deltaSec)) }
+    }
+
+    private suspend fun adjustRestLocal(deltaSec: Int) = stateLock.withLock {
         val a = dao.active() ?: return@withLock
         if (a.restEndsAtMs <= now()) return@withLock
         dao.upsertActive(a.copy(restEndsAtMs = (a.restEndsAtMs + deltaSec * 1000L).coerceAtLeast(now()), restTotalSec = (a.restTotalSec + deltaSec).coerceAtLeast(1), updatedAtMs = now()))
@@ -230,12 +348,23 @@ class WorkoutRepository(
     }
 
     /** Start a rest countdown by hand (when auto-start is off in Settings). */
-    suspend fun startRest(sec: Int) = stateLock.withLock {
+    suspend fun startRest(sec: Int) {
+        startRestLocal(sec)
+        dao.active()?.let { if (isMirrored()) forward(app.liftodroid.wearsync.CompanionCommand.StartRest(it.startTime, sec)) }
+    }
+
+    private suspend fun startRestLocal(sec: Int) = stateLock.withLock {
         val a = dao.active() ?: return@withLock
         dao.upsertActive(a.copy(restEndsAtMs = now() + sec * 1000L, restTotalSec = sec, updatedAtMs = now()))
     }
 
-    suspend fun skipRest() = stateLock.withLock {
+    suspend fun skipRest() {
+        val before = dao.active()
+        skipRestLocal()
+        if (before != null && before.restEndsAtMs > 0 && isMirrored()) forward(app.liftodroid.wearsync.CompanionCommand.SkipRest(before.startTime))
+    }
+
+    private suspend fun skipRestLocal() = stateLock.withLock {
         val a = dao.active() ?: return@withLock
         dao.upsertActive(a.copy(restEndsAtMs = 0, restTotalSec = 0, updatedAtMs = now()))
     }
@@ -243,7 +372,12 @@ class WorkoutRepository(
     fun extraWarmups(startTime: Long): Flow<List<ExtraWarmup>> =
         cache.observe(warmupKey(startTime)).map { e -> e?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty() }
 
-    suspend fun addExtraWarmup(w: ExtraWarmup) = stateLock.withLock {
+    suspend fun addExtraWarmup(w: ExtraWarmup) {
+        addExtraWarmupLocal(w)
+        dao.active()?.let { if (isMirrored()) forward(app.liftodroid.wearsync.CompanionCommand.ExtraWarmup(it.startTime, w.entryIndex, w.exercise, w.reps, w.weight)) }
+    }
+
+    private suspend fun addExtraWarmupLocal(w: ExtraWarmup) = stateLock.withLock {
         val a = dao.active() ?: return@withLock
         val key = warmupKey(a.startTime)
         val current = cache.get(key)?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty()
@@ -251,11 +385,19 @@ class WorkoutRepository(
     }
 
     /** endTime is captured at the tap, not when the request finally goes out after the drive home. */
-    suspend fun finish(notes: String?, intervals: List<List<Long>>? = null) {
+    suspend fun finish(notes: String?, intervals: List<List<Long>>? = null, endTime: Long? = null) {
+        dao.active()?.let { a ->
+            if (isMirrored() && a.finishRequestedAtMs == 0L) {
+                if (forward(app.liftodroid.wearsync.CompanionCommand.Finish(a.startTime, notes, endTime ?: now()))) {
+                    stateLock.withLock { dao.upsertActive(a.copy(finishRequestedAtMs = now(), restEndsAtMs = 0, updatedAtMs = now())) }
+                    return
+                }
+            }
+        }
         stateLock.withLock {
             val a = dao.active() ?: return
             if (a.finishRequestedAtMs > 0) return
-            val tap = now()
+            val tap = endTime ?: now()
             val warmups = cache.get(warmupKey(a.startTime))?.json?.let { runCatching { LiftoJson.decodeFromString(warmupList, it) }.getOrNull() }.orEmpty()
             val allNotes = listOfNotNull(warmupNote(warmups), notes?.takeIf { it.isNotBlank() }).joinToString("\n").ifEmpty { null }
             val req = FinishRequest(startTime = a.startTime, endTime = tap, notes = allNotes, intervals = intervals)
@@ -269,6 +411,14 @@ class WorkoutRepository(
 
     /** Throws the workout away. Queued sets are dropped; nothing of this session reaches history. */
     suspend fun discard() {
+        dao.active()?.let { a ->
+            if (isMirrored()) {
+                forward(app.liftodroid.wearsync.CompanionCommand.Discard(a.startTime))
+                stateLock.withLock { dao.clearActive() }
+                releaseMirror()
+                return
+            }
+        }
         stateLock.withLock {
             val a = dao.active() ?: return
             dao.dropWorkout(a.startTime)
@@ -471,6 +621,7 @@ class WorkoutRepository(
 
     companion object {
         const val KEY_NEXT = "workout_next"
+        const val KEY_MIRROR = "companion_mirror"
         private val warmupList = kotlinx.serialization.builtins.ListSerializer(ExtraWarmup.serializer())
         private fun warmupKey(startTime: Long) = "extra_warmups_$startTime"
 

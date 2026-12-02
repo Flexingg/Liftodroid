@@ -133,13 +133,15 @@ class WorkoutSessionService : LifecycleService() {
                 val leftMs = endsAt - System.currentTimeMillis()
                 val left = ((leftMs + 999) / 1000).toInt()
                 val rest = container.settings.prefs.first().rest
+                // Companion mode: only the device(s) chosen in Settings buzz while the phone and watch are together.
+                val buzz = container.companion.shouldBuzzHere()
                 if (leftMs <= 0) {
-                    if (rest.alert != RestAlert.SILENT) haptics.restOver()
+                    if (rest.alert != RestAlert.SILENT && buzz) haptics.restOver()
                     container.workouts.skipRest()
-                    alertRestOver(rest.alert)
+                    if (buzz) alertRestOver(rest.alert)
                     break
                 }
-                if (rest.countdownTicks && rest.alert != RestAlert.SILENT && left in 1..3 && left != lastTick) {
+                if (buzz && rest.countdownTicks && rest.alert != RestAlert.SILENT && left in 1..3 && left != lastTick) {
                     haptics.countdownTick(left)
                     lastTick = left
                 }

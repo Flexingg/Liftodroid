@@ -11,6 +11,7 @@ import app.liftodroid.session.Haptics
 import app.liftodroid.sync.WorkManagerSyncScheduler
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 /** Manual DI: one graph, built once. Small enough that a framework would cost more than it saves. */
 class AppContainer(context: Context) {
@@ -54,6 +55,13 @@ class AppContainer(context: Context) {
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
     /** Keeps the LiftoDroid watch app supplied with the API key and units (no-op without a watch). */
     val watchBridge = app.liftodroid.wear.WatchBridge(context, settings)
+    /** Companion mode: the live link to the LiftoDroid watch app (no-op unless it's on in Settings). */
+    val companion = app.liftodroid.wearsync.CompanionLink(
+        context, workouts, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+        role = app.liftodroid.wearsync.CompanionPaths.ROLE_PHONE,
+        enabled = settings.prefs.map { it.companionMode },
+        buzz = settings.prefs.map { it.companionBuzz },
+    )
     val toastMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val motion = app.liftodroid.sensor.hub.MotionSensorManager(
         context,
@@ -89,7 +97,10 @@ class LiftoDroidApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.watchBridge.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO))
+        val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        container.watchBridge.start(io)
+        container.companion.start()
+        app.liftodroid.wear.CompanionNotices.start(this, container, io)
         // v2.6.0 scheduled hourly grease-the-groove reminders; they're gone, so stop the job and drop their channel.
         // (WorkManager starts through androidx.startup; Robolectric tests skip that, hence runCatching.)
         runCatching {

@@ -1,0 +1,109 @@
+package app.liftodroid.data
+
+import app.liftodroid.data.remote.CompletedSet
+import app.liftodroid.data.remote.FinishedWorkoutDto
+import app.liftodroid.data.remote.LiftosaurApi.Companion.LiftoJson
+import app.liftodroid.wearsync.CompanionCommand
+import app.liftodroid.wearsync.LiveState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Companion mode: two repositories (watch = owner, phone = follower) wired back to back the way the Data Layer
+ * wires them. Every tap reaches the owner's outbox exactly once; the follower never queues anything while the owner
+ * is reachable; and when it isn't, the follower takes the workout over.
+ */
+class CompanionMirrorTest {
+    private val server = FakeServer().apply { online = false }
+    private var clock = 1_738_274_512_000L
+    private val ownerDao = FakeWorkoutDao()
+    private val owner = WorkoutRepository(server.api(), ownerDao, FakeCacheDao(), scheduler = {}, now = { clock })
+    private val followerDao = FakeWorkoutDao()
+    private val follower = WorkoutRepository(server.api(), followerDao, FakeCacheDao(), scheduler = {}, now = { clock })
+    private var reachable = true
+    private val sent = mutableListOf<CompanionCommand>()
+
+    private val preview = LiftoJson.decodeFromString<app.liftodroid.data.remote.Envelope<app.liftodroid.data.remote.WorkoutPayload>>(
+        """{"data":{"workout":{"programId":"p1","programName":"GZCLP","dayName":"A1","dayData":{"day":1,"week":1,"dayInWeek":1},"startTime":0,
+        "entries":[{"entryId":"squat","exerciseId":"squat","equipment":"barbell","name":"Squat","sets":[
+        {"setId":"aaaaaa","index":0,"reps":5,"weight":"100kg","timer":180},{"setId":"bbbbbb","index":1,"reps":5,"weight":"100kg","timer":180}]}]}}}""",
+    ).data.workout!!
+    private val done = CompletedSet(reps = 5, weight = "100kg")
+
+    private suspend fun syncToFollower() {
+        val a = owner.active.first()
+        if (a == null) follower.endMirror(null, owner.finished.value) else follower.adoptMirror(
+            LiveState("watch", true, a.workout, a.restEndsAtMs, a.restTotalSec, a.finishing),
+        )
+    }
+
+    private fun wire() {
+        follower.remote = RemoteDriver { cmd -> if (!reachable) false else { sent += cmd; owner.applyRemote(cmd); true } }
+    }
+
+    @Test fun `taps on the follower are carried out once, by the owner`() = runTest {
+        wire()
+        owner.start(preview)
+        syncToFollower()
+        assertTrue(follower.active.first()!!.mirrored)
+
+        follower.logSet("aaaaaa", "squat", done, restSec = 180)
+        // Shown on the follower at once, queued only on the owner.
+        assertEquals(1, follower.active.first()!!.workout.entries[0].sets.count { it.completed != null })
+        assertTrue(followerDao.pending().isEmpty())
+        assertEquals(listOf("START", "SET"), ownerDao.pending().map { it.kind.name })
+
+        follower.adjustRest(30)
+        follower.skipRest()
+        syncToFollower()
+        assertEquals(0L, owner.active.first()!!.restEndsAtMs)
+
+        // The owner's own taps reach the follower through the published state.
+        owner.logSet("bbbbbb", "squat", done, restSec = 180)
+        syncToFollower()
+        assertEquals(2, follower.active.first()!!.workout.entries[0].sets.count { it.completed != null })
+        assertTrue(followerDao.pending().isEmpty())
+
+        follower.finish("felt strong")
+        assertTrue(owner.active.first()!!.finishing)
+        assertEquals("FINISH", ownerDao.pending().last().kind.name)
+        assertTrue(sent.any { it is CompanionCommand.Finish })
+    }
+
+    @Test fun `the owner finishing ends the mirror`() = runTest {
+        wire()
+        owner.start(preview)
+        syncToFollower()
+        val ended = follower.endMirror(owner.active.first()!!.workout.startTime, FinishedWorkoutDto(id = 1, startTime = owner.active.first()!!.workout.startTime))
+        assertEquals("A1", ended!!.workout.dayName)
+        assertNull(follower.active.first())
+        assertEquals(1L, follower.finished.value!!.id)
+    }
+
+    @Test fun `an unreachable owner hands the workout over`() = runTest {
+        wire()
+        owner.start(preview)
+        syncToFollower()
+        reachable = false
+        follower.logSet("aaaaaa", "squat", done, restSec = 180)
+        val a = follower.active.first()!!
+        assertFalse(a.mirrored)
+        assertEquals(1, a.workout.entries[0].sets.count { it.completed != null })
+        assertEquals(listOf("SET"), followerDao.pending().map { it.kind.name })
+    }
+
+    @Test fun `a follower never overwrites its own workout`() = runTest {
+        follower.start(preview)
+        val mine = follower.active.first()!!.workout.startTime
+        clock += 5_000
+        owner.start(preview)
+        syncToFollower()
+        assertEquals(mine, follower.active.first()!!.workout.startTime)
+        assertFalse(follower.active.first()!!.mirrored)
+    }
+}

@@ -47,6 +47,10 @@ data class UserPrefs(
     val barbell: app.liftodroid.domain.barbell.BarbellSettings = app.liftodroid.domain.barbell.BarbellSettings(),
     val barbellEntity: String = DEFAULT_BARBELL_ENTITY,
     val rm1Formula: app.liftodroid.domain.Rm1Formula = app.liftodroid.domain.Rm1Formula.RTS,
+    /** Companion mode: the phone and LiftoDroid watch app share one live workout when both are around. */
+    val companionMode: Boolean = false,
+    /** Which device buzzes for rest while they're connected. */
+    val companionBuzz: app.liftodroid.wearsync.BuzzOn = app.liftodroid.wearsync.BuzzOn.WATCH,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -109,6 +113,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
                 countSensor = app.liftodroid.sensor.model.CountSensor.fromKey(it[COUNT_SENSOR]),
             ),
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
+            companionMode = it[COMPANION] ?: false,
+            companionBuzz = app.liftodroid.wearsync.BuzzOn.fromKey(it[COMPANION_BUZZ]),
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
             airpodsLocation = it[AIRPODS_LOCATION] ?: "ears",
             phoneLocation = it[PHONE_LOCATION] ?: "wrist",
@@ -185,6 +191,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     }
 
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
+    suspend fun setCompanionMode(on: Boolean) = ds.edit { it[COMPANION] = on }
+    suspend fun setCompanionBuzz(b: app.liftodroid.wearsync.BuzzOn) = ds.edit { it[COMPANION_BUZZ] = b.key }
     suspend fun setActiveGymProfile(profile: String) = ds.edit { it[ACTIVE_GYM_PROFILE] = profile }
     suspend fun setAirpodsLocation(location: String) = ds.edit { it[AIRPODS_LOCATION] = location }
     suspend fun setPhoneLocation(location: String) = ds.edit { it[PHONE_LOCATION] = location }
@@ -323,6 +331,8 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val HEADPHONE_RIGHT_STEM = stringPreferencesKey("headphone_right_stem")
         val HEADPHONE_EAR_OUT = booleanPreferencesKey("headphone_ear_out")
         val SYNC_HEALTH_CONNECT = booleanPreferencesKey("sync_health_connect")
+        val COMPANION = booleanPreferencesKey("companion_mode")
+        val COMPANION_BUZZ = stringPreferencesKey("companion_buzz")
         val ACTIVE_GYM_PROFILE = stringPreferencesKey("active_gym_profile")
         val AIRPODS_LOCATION = stringPreferencesKey("sensor_airpods_location")
         val PHONE_LOCATION = stringPreferencesKey("sensor_phone_location")

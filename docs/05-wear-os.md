@@ -141,6 +141,26 @@ lets them talk over the Data Layer.
 
 To try the double pinch without a hand: `adb shell cmd IWearGestureService gesture DoublePinch` (the screen must be on).
 
+## Companion mode (phone + watch together)
+
+Off by default; turn it on in the phone app (Settings → Watch companion). Each app still works entirely on its own;
+together they share one live workout:
+
+* **One owner per workout.** The device that started it keeps its outbox and syncs it to Liftosaur. It publishes
+  the live state (`/liftodroid/live/<phone|watch>` DataItem); the other device mirrors it into its own repository.
+* **Taps travel to the owner.** On the mirroring device every action (log, undo, add a set, rest −/+/skip, finish,
+  discard, extra warm-ups) is shown at once and sent as a `CompanionCommand` (MessageClient `/liftodroid/cmd`). The
+  owner carries it out through its normal outbox, so nothing is logged twice. If the owner can't be reached the
+  mirroring device takes the workout over (its taps go to its own outbox from then on).
+* **Who buzzes:** a phone setting (watch only, the default; phone only; both). Apart, each device buzzes as usual.
+* **Settings:** units and auto-start rest follow the phone.
+* **History:** the phone hands the watch its Liftosaur history (an Asset), so "last time" and bests work without LTE.
+* **Notifications:** a workout started on the other device offers "follow it here". If the phone finishes a workout
+  the watch mirrored, the watch still saves its heart-rate session to Health Connect and shows its summary.
+
+The protocol lives in `:core` (`wearsync/Companion.kt`, `CompanionLink.kt`), shared by both apps; the mirror and
+forwarding rules are in `WorkoutRepository` and tested two-repositories-back-to-back in `CompanionMirrorTest`.
+
 ## Rep counting and bar speed from the wrist
 
 While a set is on the card the watch runs the phone app's rep engine (moved to `:core`) on its own sensors:
