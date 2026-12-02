@@ -6,9 +6,20 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.records.ExerciseCompletionGoal
+import androidx.health.connect.client.records.ExercisePerformanceTarget
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.PlannedExerciseBlock
+import androidx.health.connect.client.records.PlannedExerciseSessionRecord
+import androidx.health.connect.client.records.PlannedExerciseStep
+import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.units.Mass
+import androidx.health.connect.client.units.Power
+import app.liftodroid.domain.WeightUnit
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
@@ -30,7 +41,10 @@ sealed interface HealthWriteResult {
  *  - one strength-training [ExerciseSessionRecord] with a segment per set (the lift, with its reps) and a REST
  *    segment between sets, so Fitbit / Google Health show the session's structure,
  *  - [HeartRateRecord]s with every sample the watch took,
- *  - a [TotalCaloriesBurnedRecord] for the session.
+ *  - a [TotalCaloriesBurnedRecord] for the session,
+ *  - optional, when allowed: a [StepsRecord] (steps between stations), [PowerRecord]s (each rep's bar power: load ×
+ *    g × bar speed), and a [PlannedExerciseSessionRecord] that the session links to, holding every set's weight,
+ *    reps, RPE and AMRAP: the only place Health Connect keeps the weight you lifted.
  *
  * Every record carries a clientRecordId derived from the workout's startTime, so writing the same workout again
  * (a retried Data Layer delivery, a re-sync) replaces it instead of duplicating it.
@@ -52,25 +66,49 @@ class HealthConnectWriter(private val context: Context) {
         val granted = runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
         if (!granted.containsAll(PERMISSIONS)) return HealthWriteResult.NeedsPermission
         return try {
-            val records = buildRecords(w)
+            // The plan first: the session links to it by the id Health Connect gives it.
+            var planId: String? = null
+            var planned = 0
+            val planAllowed = PLANNED in granted && runCatching {
+                client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_PLANNED_EXERCISE) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+            }.getOrDefault(false)
+            if (planAllowed) buildPlan(w)?.let { plan ->
+                planId = runCatching { client.insertRecords(listOf(plan)).recordIdsList.firstOrNull() }.getOrNull()
+                if (planId != null) planned = 1
+            }
+            val records = buildRecords(w, plannedId = planId).filter { r ->
+                when (r) {
+                    is StepsRecord -> STEPS in granted
+                    is PowerRecord -> POWER in granted
+                    else -> true
+                }
+            }
             client.insertRecords(records)
-            HealthWriteResult.Saved(records.size)
+            HealthWriteResult.Saved(records.size + planned)
         } catch (e: Exception) {
             HealthWriteResult.Failed(e.message ?: e::class.java.simpleName)
         }
     }
 
     companion object {
+        /** Needed to write anything. */
         val PERMISSIONS = setOf(
             HealthPermission.getWritePermission(ExerciseSessionRecord::class),
             HealthPermission.getWritePermission(HeartRateRecord::class),
             HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class),
         )
+        val STEPS = HealthPermission.getWritePermission(StepsRecord::class)
+        val POWER = HealthPermission.getWritePermission(PowerRecord::class)
+        val PLANNED = HealthPermission.getWritePermission(PlannedExerciseSessionRecord::class)
+        /** What to ask for: the required ones plus the extras (written when granted, skipped when not). */
+        val ALL_PERMISSIONS = PERMISSIONS + setOf(STEPS, POWER, PLANNED)
+
+        private const val G = 9.80665
 
         private const val HR_CHUNK_MS = 10 * 60_000L
 
         /** Pure: everything that gets inserted. Unit-tested on the JVM (record constructors validate themselves). */
-        fun buildRecords(w: HealthWorkout, zone: ZoneId = ZoneId.systemDefault()): List<Record> {
+        fun buildRecords(w: HealthWorkout, zone: ZoneId = ZoneId.systemDefault(), plannedId: String? = null): List<Record> {
             val start = Instant.ofEpochMilli(w.startTime)
             val end = Instant.ofEpochMilli(maxOf(w.endTime, w.startTime + 1_000))
             val offset: (Instant) -> ZoneOffset = { zone.rules.getOffset(it) }
@@ -79,7 +117,7 @@ class HealthConnectWriter(private val context: Context) {
                 manufacturer = w.deviceManufacturer ?: Build.MANUFACTURER,
                 model = w.deviceModel ?: Build.MODEL,
             )
-            fun meta(kind: String) = Metadata.activelyRecorded(device, "liftodroid-${w.startTime}-$kind", w.endTime)
+            fun meta(kind: String) = Metadata.activelyRecorded(device, "liftodroid-${w.startTime}-$kind", maxOf(w.version, w.endTime))
 
             val out = mutableListOf<Record>()
             out += ExerciseSessionRecord(
@@ -90,6 +128,7 @@ class HealthConnectWriter(private val context: Context) {
                 title = w.title,
                 notes = (listOfNotNull(w.notes?.takeIf { it.isNotBlank() }, setNotes(w.sets)).joinToString("\n\n")).ifBlank { null },
                 segments = segments(w.sets, start, end),
+                plannedExerciseSessionId = plannedId,
             )
 
             val hr = w.heartRate.filter { it.bpm in 1..300 && it.t in w.startTime..end.toEpochMilli() }.sortedBy { it.t }
@@ -110,7 +149,81 @@ class HealthConnectWriter(private val context: Context) {
                     metadata = meta("kcal"),
                 )
             }
+            w.steps?.takeIf { it > 0 }?.let { n ->
+                out += StepsRecord(startTime = start, startZoneOffset = offset(start), endTime = end, endZoneOffset = offset(end), count = n, metadata = meta("steps"))
+            }
+
+            val power = powerSamples(w.sets).filter { it.first in w.startTime until end.toEpochMilli() }
+            power.groupBy { (it.first - w.startTime) / HR_CHUNK_MS }.values.forEachIndexed { i, chunk ->
+                val s = Instant.ofEpochMilli(chunk.first().first)
+                val e = Instant.ofEpochMilli(chunk.last().first + 1)
+                out += PowerRecord(
+                    startTime = s, startZoneOffset = offset(s), endTime = e, endZoneOffset = offset(e),
+                    samples = chunk.map { PowerRecord.Sample(Instant.ofEpochMilli(it.first), Power.watts(it.second)) },
+                    metadata = meta("power$i"),
+                )
+            }
             return out
+        }
+
+        /**
+         * Each rep's mean concentric power: load × g × bar speed, at the moment the rep ended (spread evenly over the
+         * set when the rep times weren't kept). Bodyweight and unloaded sets have no load to go on, so none.
+         */
+        fun powerSamples(sets: List<HealthSet>): List<Pair<Long, Double>> = sets.flatMap { s ->
+            val kg = Weight.parse(s.weight)?.to(WeightUnit.KG)?.value?.takeIf { it > 0 } ?: return@flatMap emptyList()
+            val speeds = s.speeds.filter { it > 0f && it < 5f }
+            if (speeds.isEmpty()) return@flatMap emptyList()
+            val times = s.repEnds.takeIf { it.size == speeds.size }
+                ?: List(speeds.size) { i -> s.start + (s.end - s.start) * (i + 1) / (speeds.size + 1) }
+            speeds.zip(times) { v, t -> t to kg * G * v }
+        }.sortedBy { it.first }.distinctBy { it.first }
+
+        /**
+         * What was done, set by set, as a planned session (one block per lift, one step per set with its reps,
+         * weight, RPE and AMRAP), so the weights live in Health Connect too. Null when there's nothing to plan.
+         */
+        fun buildPlan(w: HealthWorkout, zone: ZoneId = ZoneId.systemDefault()): PlannedExerciseSessionRecord? {
+            val sets = w.sets.sortedBy { it.end }
+            if (sets.isEmpty()) return null
+            val start = Instant.ofEpochMilli(w.startTime)
+            val end = Instant.ofEpochMilli(maxOf(w.endTime, w.startTime + 1_000))
+            val device = Device(type = if (w.recordedOn == "watch") Device.TYPE_WATCH else Device.TYPE_PHONE,
+                manufacturer = w.deviceManufacturer ?: Build.MANUFACTURER, model = w.deviceModel ?: Build.MODEL)
+            val blocks = sets.groupBy { it.exercise }.map { (name, ss) ->
+                PlannedExerciseBlock(
+                    repetitions = 1,
+                    steps = ss.map { s ->
+                        val goal: ExerciseCompletionGoal = when {
+                            (s.reps ?: 0) > 0 -> ExerciseCompletionGoal.RepetitionsGoal(s.reps!!)
+                            (s.holdSec ?: 0) > 0 -> ExerciseCompletionGoal.DurationGoal(java.time.Duration.ofSeconds(s.holdSec!!.toLong()))
+                            else -> ExerciseCompletionGoal.ManualCompletion
+                        }
+                        val targets = buildList<ExercisePerformanceTarget> {
+                            Weight.parse(s.weight)?.to(WeightUnit.KG)?.value?.takeIf { it > 0 }?.let { add(ExercisePerformanceTarget.WeightTarget(Mass.kilograms(it))) }
+                            s.rpe?.let { add(ExercisePerformanceTarget.RateOfPerceivedExertionTarget(it.toInt().coerceIn(0, 10))) }
+                            if (s.isAmrap) add(ExercisePerformanceTarget.AmrapTarget)
+                        }
+                        PlannedExerciseStep(
+                            exerciseType = SegmentMapping.segmentFor(s.exerciseId, s.exercise, s.equipment),
+                            exercisePhase = if (s.isWarmup) PlannedExerciseStep.EXERCISE_PHASE_WARMUP else PlannedExerciseStep.EXERCISE_PHASE_ACTIVE,
+                            completionGoal = goal,
+                            performanceTargets = targets,
+                            description = listOfNotNull(Weight.parse(s.weight)?.takeIf { it.value > 0 }?.display(), s.reps?.let { "× $it" }).joinToString(" ").ifEmpty { null },
+                        )
+                    },
+                    description = name,
+                )
+            }
+            return PlannedExerciseSessionRecord(
+                startTime = start, startZoneOffset = zone.rules.getOffset(start),
+                endTime = end, endZoneOffset = zone.rules.getOffset(end),
+                metadata = Metadata.activelyRecorded(device, "liftodroid-${w.startTime}-plan", maxOf(w.version, w.endTime)),
+                blocks = blocks,
+                exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+                title = w.title,
+                notes = null,
+            )
         }
 
         /**

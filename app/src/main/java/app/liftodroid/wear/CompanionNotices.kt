@@ -50,6 +50,9 @@ object CompanionNotices {
                 // heart rate arrives), and say so.
                 runCatching {
                     val w = was.workout
+                    val title = listOfNotNull(w.dayName, w.programName).joinToString(" · ").ifEmpty { "Strength training" }
+                    c.phoneHealth.saveMeta(app.liftodroid.health.WorkoutMeta(w.startTime, finished.endTime ?: System.currentTimeMillis(), title))
+                    c.phoneHealth.syncLater(w.startTime)
                     val unit = c.settings.prefs.first().unitPref.resolve(SetFlow.observedUnit(w))
                     c.summary.value = Summaries.build(
                         SetFlow.targets(w, unit = unit), emptyList(), runCatching { c.insights.history() }.getOrDefault(emptyList()), unit,

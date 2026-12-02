@@ -66,7 +66,8 @@ zone (`core/.../domain/liftograph`). Anything it can't evaluate falls back to th
 **LiftoDroid for Wear OS** (`:wear`) runs a whole Liftosaur workout from the watch, with no phone needed (LTE or
 Wi-Fi straight to Liftosaur). Up next and one-press start; a set card where you tap a value and turn the crown;
 a rest ring with 3-2-1 buzzes that work with the screen off; heart rate and calories from Health Services; and the
-session saved to Health Connect with a segment per set. The main action on every screen (Done, Skip rest, Start,
+session saved to Health Connect with a segment per set, every set's weight, reps and RPE, heart rate, calories, steps
+and each rep's bar power (phone workouts too, merged across both devices). The main action on every screen (Done, Skip rest, Start,
 Finish) also answers the Pixel Watch's **double pinch**. The phone app hands the watch your API key automatically.
 See [docs/05-wear-os.md](docs/05-wear-os.md).
 

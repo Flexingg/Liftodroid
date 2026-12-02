@@ -56,20 +56,22 @@ class HealthExporter(
     suspend fun rememberLast(startTime: Long) = cache.put(CacheEntity(LAST_KEY, startTime.toString(), System.currentTimeMillis()))
 
     private suspend fun attempt(w: HealthWorkout): HealthExportStatus {
-        if (writer.isAvailable()) {
-            when (writer.write(w)) {
-                is HealthWriteResult.Saved -> return HealthExportStatus.SAVED
-                else -> Unit // no permission on the watch: fall through to the phone
-            }
-        }
-        return runCatching {
+        val savedHere = writer.isAvailable() && writer.write(w) is HealthWriteResult.Saved
+        // Hand it to the phone as well, even when saved here: the phone merges in the sets logged on it and writes
+        // the fuller copy over this one (same record ids, newer version).
+        val sent = runCatching {
             val req = PutDataMapRequest.create(WearPaths.HEALTH_PREFIX + w.startTime).apply {
                 dataMap.putAsset(WearPaths.KEY_WORKOUT, Asset.createFromBytes(w.encode().toByteArray()))
                 dataMap.putLong("sent_at", System.currentTimeMillis())
             }.asPutDataRequest().setUrgent()
             Wearable.getDataClient(context).putDataItem(req).await()
-            HealthExportStatus.SENT_TO_PHONE
-        }.getOrDefault(HealthExportStatus.PENDING)
+            true
+        }.getOrDefault(false)
+        return when {
+            savedHere -> HealthExportStatus.SAVED
+            sent -> HealthExportStatus.SENT_TO_PHONE
+            else -> HealthExportStatus.PENDING
+        }
     }
 
     private companion object {

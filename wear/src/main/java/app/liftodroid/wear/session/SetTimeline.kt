@@ -17,10 +17,10 @@ import kotlinx.serialization.builtins.ListSerializer
 class SetTimeline(private val cache: CacheDao, private val now: () -> Long = System::currentTimeMillis) {
 
     @Serializable
-    data class Entry(val setId: String, val set: HealthSet, val speeds: List<Float> = emptyList())
+    data class Entry(val setId: String, val set: HealthSet, val speeds: List<Float> = emptyList(), val repEnds: List<Long> = emptyList())
 
     /** [measured] = the set's edges as the motion sensors saw them; otherwise the start is estimated. */
-    suspend fun record(workoutStart: Long, target: SetTarget, completed: CompletedSet, at: Long = now(), measured: SetSpan? = null, speeds: List<Float> = emptyList()) {
+    suspend fun record(workoutStart: Long, target: SetTarget, completed: CompletedSet, at: Long = now(), measured: SetSpan? = null, speeds: List<Float> = emptyList(), repEnds: List<Long> = emptyList()) {
         val list = entries(workoutStart).toMutableList()
         val existing = list.indexOfFirst { it.setId == target.setId }
         val boundary = list.filter { it.setId != target.setId && it.set.end <= at }.maxOfOrNull { it.set.end } ?: workoutStart
@@ -39,8 +39,13 @@ class SetTimeline(private val cache: CacheDao, private val now: () -> Long = Sys
             weight = completed.weight,
             isWarmup = target.isWarmup,
             holdSec = completed.setTimer,
+            rpe = completed.rpe,
+            isAmrap = target.isAmrap,
+            setId = target.setId,
         )
-        if (existing >= 0) list[existing] = Entry(target.setId, set, speeds.ifEmpty { list[existing].speeds }) else list += Entry(target.setId, set, speeds)
+        val entry = if (existing >= 0) Entry(target.setId, set, speeds.ifEmpty { list[existing].speeds }, repEnds.ifEmpty { list[existing].repEnds })
+            else Entry(target.setId, set, speeds, repEnds)
+        if (existing >= 0) list[existing] = entry else list += entry
         save(workoutStart, list)
     }
 
@@ -52,13 +57,17 @@ class SetTimeline(private val cache: CacheDao, private val now: () -> Long = Sys
         save(workoutStart, entries(workoutStart).map { e -> map[e.setId]?.let { e.copy(setId = it) } ?: e })
     }
 
-    suspend fun sets(workoutStart: Long): List<HealthSet> = entries(workoutStart).map { it.set }.sortedBy { it.end }
+    /** Each set with its rep speeds and times, for Health Connect (bar power) and the phone. */
+    suspend fun sets(workoutStart: Long): List<HealthSet> =
+        entries(workoutStart).map { e -> e.set.copy(speeds = e.speeds, repEnds = e.repEnds, setId = e.setId) }.sortedBy { it.end }
 
     /** Companion mode, phase D: the sets logged here, with their rep speeds, for the phone's session report. */
     suspend fun traces(workoutStart: Long): List<app.liftodroid.report.SetTrace> = entries(workoutStart).map { e ->
         app.liftodroid.report.SetTrace(
             setId = e.setId, exercise = e.set.exercise, weight = e.set.weight, reps = e.set.reps, isWarmup = e.set.isWarmup,
             start = e.set.start, end = e.set.end, speeds = e.speeds, source = "watch",
+            exerciseId = e.set.exerciseId, equipment = e.set.equipment, rpe = e.set.rpe, isAmrap = e.set.isAmrap,
+            holdSec = e.set.holdSec, repEnds = e.repEnds,
         )
     }
 

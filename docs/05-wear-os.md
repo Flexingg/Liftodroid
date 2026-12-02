@@ -42,6 +42,22 @@ The packages in `:core` are the ones they had in `:app`, so moving them changed 
   list every set ("Squat: 100 kg × 5, 100 kg × 5 (warm-up 60 kg × 5)").
 * `HeartRateRecord`s with every sample (10-minute chunks).
 * `TotalCaloriesBurnedRecord` for the session.
+* `StepsRecord`: steps taken during the session (Health Services `STEPS_TOTAL`, when the watch supports it).
+* `PowerRecord`s: each rep's mean concentric power, load × g × bar speed, at the moment the rep ended (from the watch's
+  or the phone's rep counter; loaded sets only).
+* `PlannedExerciseSessionRecord`, linked from the session (`plannedExerciseSessionId`): one block per lift, one step
+  per set with its reps (or hold time), **weight**, RPE and AMRAP: the only place Health Connect keeps the weight you
+  lifted. Written when Health Connect supports planned exercise.
+
+Steps, power and planned exercise are optional permissions: whatever isn't granted is skipped, the rest is written.
+
+**Every workout, from either device, merged.** The phone writes workouts done on the phone alone too. The phone is
+the merge point (`PhoneHealth`, `HealthMerge`): its own sets (with rep speeds and times), the watch's copy (sets, heart
+rate, calories, steps, which the watch now always hands over, even after saving it itself) and the watch's session
+digest, combined set by set by Liftosaur set id. Pieces arrive at different times, so it rewrites the workout as each
+one lands; every record's `clientRecordVersion` is when that copy was built, so Health Connect keeps the newest,
+fullest one. Without permission (or before Health Connect is installed) workouts wait and are written once it's
+allowed; turning the setting on asks right away.
 
 Every record's `clientRecordId` is `liftodroid-<startTime>-<kind>`, so a retried delivery replaces instead of
 duplicating. Set times: the end is when the set was logged; the start is estimated (about 4 s a rep plus unracking,

@@ -25,6 +25,13 @@ data class HealthWorkout(
     val recordedOn: String = "watch",
     val deviceModel: String? = null,
     val deviceManufacturer: String? = null,
+    /** Steps taken during the session (walking between stations), when the watch counted them. */
+    val steps: Long? = null,
+    /**
+     * Health Connect's clientRecordVersion: a later write of the same workout replaces an earlier one only if this is
+     * higher. Each device sets it to when it built this copy, so the most complete (latest merged) copy wins.
+     */
+    val version: Long = 0,
 ) {
     fun encode(): String = HealthJson.encodeToString(serializer(), this)
 
@@ -47,6 +54,13 @@ data class HealthSet(
     val isWarmup: Boolean = false,
     /** Seconds held, for timed sets. */
     val holdSec: Int? = null,
+    val rpe: Double? = null,
+    val isAmrap: Boolean = false,
+    /** Each rep's mean concentric bar speed (m/s), from the rep counter, and when each rep ended (unix ms). */
+    val speeds: List<Float> = emptyList(),
+    val repEnds: List<Long> = emptyList(),
+    /** The Liftosaur set id, so the phone's and the watch's copies of a workout can be merged set by set. */
+    val setId: String? = null,
 )
 
 @Serializable

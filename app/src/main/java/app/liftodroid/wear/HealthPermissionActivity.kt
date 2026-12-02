@@ -16,11 +16,14 @@ import kotlinx.coroutines.launch
 class HealthPermissionActivity : ComponentActivity() {
     private val request = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         lifecycleScope.launch {
-            val n = if (granted.containsAll(HealthConnectWriter.PERMISSIONS)) WatchHealthSync.writeAllWaiting(this@HealthPermissionActivity) else -1
+            val n = if (granted.containsAll(HealthConnectWriter.PERMISSIONS)) {
+                WatchHealthSync.writeAllWaiting(this@HealthPermissionActivity) +
+                    (application as app.liftodroid.LiftoDroidApp).container.phoneHealth.syncPending()
+            } else -1
             val msg = when {
                 n < 0 -> "Health Connect permission not granted"
-                n == 0 -> "Health Connect is ready for watch workouts"
-                else -> "Saved $n watch workout${if (n == 1) "" else "s"} to Health Connect"
+                n == 0 -> "Health Connect is ready for your workouts"
+                else -> "Saved $n workout${if (n == 1) "" else "s"} to Health Connect"
             }
             Toast.makeText(this@HealthPermissionActivity, msg, Toast.LENGTH_LONG).show()
             finish()
@@ -34,9 +37,11 @@ class HealthPermissionActivity : ComponentActivity() {
             setContentView(TextView(this).apply {
                 setPadding(48, 96, 48, 48)
                 textSize = 16f
-                text = "LiftoDroid writes the strength workouts you log on your watch to Health Connect: the session " +
-                    "with one segment per set, the heart rate your watch measured, and calories burned. It doesn't read " +
-                    "any of your health data, and nothing leaves your devices except your sets, which go to Liftosaur."
+                text = "LiftoDroid writes the strength workouts you log, on your phone or watch, to Health Connect: the " +
+                    "session with one segment per set, every set's weight, reps and RPE (as a planned session), the heart " +
+                    "rate and steps your watch measured, calories burned, and each rep's bar power from the rep counter. " +
+                    "It doesn't read any of your health data, and nothing leaves your devices except your sets, which go " +
+                    "to Liftosaur."
             })
             return
         }
@@ -45,6 +50,6 @@ class HealthPermissionActivity : ComponentActivity() {
             finish()
             return
         }
-        request.launch(HealthConnectWriter.PERMISSIONS)
+        request.launch(HealthConnectWriter.ALL_PERMISSIONS)
     }
 }

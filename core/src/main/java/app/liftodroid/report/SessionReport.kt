@@ -21,6 +21,13 @@ data class SetTrace(
     val speeds: List<Float> = emptyList(),
     /** "phone" or "watch". */
     val source: String,
+    val exerciseId: String? = null,
+    val equipment: String? = null,
+    val rpe: Double? = null,
+    val isAmrap: Boolean = false,
+    val holdSec: Int? = null,
+    /** When each rep ended (unix ms), matching [speeds] when known. */
+    val repEnds: List<Long> = emptyList(),
 )
 
 /** What the watch sends the phone when a workout ends: its heart rate, and the sets logged on it. */

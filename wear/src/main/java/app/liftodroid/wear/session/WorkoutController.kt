@@ -67,13 +67,13 @@ class WorkoutController(
         runCatching { ContextCompat.startForegroundService(context, Intent(context, WorkoutService::class.java)) }
     }
 
-    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?, measured: SetSpan? = null, speeds: List<Float> = emptyList()) {
+    suspend fun log(active: ActiveWorkout, target: SetTarget, completed: CompletedSet, restSec: Int?, measured: SetSpan? = null, speeds: List<Float> = emptyList(), repEnds: List<Long> = emptyList()) {
         if (target.setId == SetFlow.NEW_SET_ID) {
             val id = repo.appendSet(target.entryId, completed, restSec)
-            timeline.record(active.workout.startTime, target.copy(setId = id), completed, measured = measured, speeds = speeds)
+            timeline.record(active.workout.startTime, target.copy(setId = id), completed, measured = measured, speeds = speeds, repEnds = repEnds)
         } else {
             repo.logSet(target.setId, target.entryId, completed, restSec.takeIf { target.completed == null })
-            timeline.record(active.workout.startTime, target, completed, measured = measured, speeds = speeds)
+            timeline.record(active.workout.startTime, target, completed, measured = measured, speeds = speeds, repEnds = repEnds)
         }
     }
 
@@ -129,6 +129,8 @@ class WorkoutController(
                         totalKcal = totals.kcal,
                         avgHr = totals.avg,
                         maxHr = totals.max,
+                        steps = totals.steps,
+                        version = System.currentTimeMillis(),
                     ),
                 )
             }

@@ -1,5 +1,6 @@
 package app.liftodroid.ui.workout
 
+import app.liftodroid.health.WorkoutMeta
 import app.liftodroid.report.SetTrace
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -547,6 +548,8 @@ class WorkoutViewModel(val app: AppContainer) : ViewModel() {
             app.sessions.recordPhoneSet(start, SetTrace(
                 setId = t.setId, exercise = t.exerciseName, weight = d.toCompleted().weight,
                 reps = d.reps, isWarmup = t.isWarmup, start = setStart, end = now, speeds = speeds, source = "phone",
+                exerciseId = t.exerciseKey.substringBefore('_'), equipment = t.equipment, rpe = d.rpe, isAmrap = t.isAmrap,
+                holdSec = d.holdSec, repEnds = tr.marks.filter { it.hasSpeed }.map { it.tMs },
             ))
         }
     }
@@ -566,6 +569,11 @@ class WorkoutViewModel(val app: AppContainer) : ViewModel() {
         )
         repo.finish(notes)
         app.summary.value = summary
+        // Health Connect: written now with what the phone has, rewritten when the watch's heart rate arrives.
+        val title = listOfNotNull(a.workout.dayName, a.workout.programName).joinToString(" · ").ifEmpty { "Strength training" }
+        app.phoneHealth.saveMeta(WorkoutMeta(a.workout.startTime, summary.endTime, title,
+            listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid · Liftosaur").joinToString("\n")))
+        app.phoneHealth.syncLater(a.workout.startTime)
     }
     fun undo(setId: String, entryId: String) = viewModelScope.launch { repo.uncomplete(setId, entryId) }
     fun discard() = viewModelScope.launch { repo.discard() }
