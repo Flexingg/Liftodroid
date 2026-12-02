@@ -11,12 +11,17 @@ import androidx.wear.protolayout.ResourceBuilders
 import androidx.wear.protolayout.TimelineBuilders.Timeline
 import androidx.wear.protolayout.TimelineBuilders.TimelineEntry
 import androidx.wear.protolayout.material3.CardColors
-import androidx.wear.protolayout.material3.CardDefaults.filledVariantCardColors
+import androidx.wear.protolayout.DimensionBuilders.dp
+import androidx.wear.protolayout.LayoutElementBuilders.Spacer
+import androidx.wear.protolayout.material3.Typography
+import androidx.wear.protolayout.material3.card
+import androidx.wear.protolayout.modifiers.background
+import androidx.wear.protolayout.modifiers.clip
+import app.liftodroid.domain.Weight
 import androidx.wear.protolayout.material3.ColorScheme
 import androidx.wear.protolayout.material3.materialScope
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
-import androidx.wear.protolayout.material3.textDataCard
 import androidx.wear.protolayout.material3.textEdgeButton
 import androidx.wear.protolayout.modifiers.LayoutModifier
 import androidx.wear.protolayout.modifiers.contentDescription
@@ -36,8 +41,9 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * The LiftoDroid tile (Material 3 Expressive ProtoLayout, the watch's dynamic colors): today's day and a Start
- * button; during a workout, the set you're on or when rest ends, with a button back into the workout.
+ * The LiftoDroid tile (Material 3 Expressive ProtoLayout, the watch's dynamic colors), in small type so it says
+ * something at a glance: the next day with its exercises (sets × reps, top weight) and a Start button; during a
+ * workout, the set you're on, its target and progress; while resting, when rest ends and what comes next.
  */
 class LiftoTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -58,41 +64,96 @@ class LiftoTileService : TileService() {
     internal fun layout(context: Context, device: DeviceParameters, s: SurfaceState): LayoutElementBuilders.LayoutElement =
         materialScope(context = context, deviceConfiguration = device, allowDynamicTheme = true, defaultColorScheme = Fallback) {
             val open = launch(context, "open")
-            val (title, cardTitle, cardContent, button, colors) = when (s) {
-                SurfaceState.NoKey -> Five("LiftoDroid", "Connect", "Open the app to add your Liftosaur key", "Open", filledVariantCardColors())
-                is SurfaceState.Idle -> Five(
-                    "Up next", s.next?.dayName ?: "No workout",
-                    s.next?.let { n -> listOfNotNull(n.programName, "${n.entries.size} exercises").joinToString(" · ") } ?: "Pick a program in Liftosaur",
-                    "Start", filledVariantCardColors(),
-                )
-                is SurfaceState.Lifting -> Five(
-                    "Set ${s.done + 1} of ${s.total}", s.next?.exerciseName ?: "All sets done",
-                    s.next?.let(::targetLine) ?: "Tap to finish", "Open", filledVariantCardColors(),
-                )
-                is SurfaceState.Resting -> Five(
-                    "Resting", "Until " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.endsAtMs)),
-                    s.next?.let { "Next · ${it.exerciseName}" } ?: "Next set", "Open",
-                    CardColors(backgroundColor = 0xFF00504A.toInt().argb, titleColor = 0xFFD5FFF8.toInt().argb, contentColor = 0xFF5CDBCB.toInt().argb),
-                )
-            }
+            val c = glance(s)
+            val accent = if (s is SurfaceState.Resting) RestColors else null
             primaryLayout(
-                titleSlot = { text(title.layoutString) },
+                titleSlot = { text(c.title.layoutString, typography = Typography.LABEL_MEDIUM) },
                 mainSlot = {
-                    textDataCard(
+                    card(
                         onClick = open,
-                        modifier = LayoutModifier.contentDescription("$cardTitle. $cardContent"),
-                        width = expand(), height = expand(), colors = colors,
-                        title = { text(cardTitle.layoutString) },
-                        content = { text(cardContent.layoutString) },
-                    )
+                        modifier = LayoutModifier.contentDescription(c.spoken)
+                            .background(accent?.backgroundColor ?: colorScheme.surfaceContainer).clip(shapes.large),
+                        width = expand(), height = expand(),
+                    ) {
+                        val column = LayoutElementBuilders.Column.Builder()
+                            .setWidth(expand())
+                            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+                        // Small type throughout so the whole session fits: what it is, then each exercise on a line
+                        column.addContent(line(c.header, Typography.TITLE_SMALL, accent?.titleColor ?: colorScheme.onSurface))
+                        c.sub?.let { column.addContent(line(it, Typography.LABEL_SMALL, accent?.contentColor ?: colorScheme.primary)) }
+                        if (c.rows.isNotEmpty()) column.addContent(Spacer.Builder().setHeight(dp(4f)).build())
+                        c.rows.forEach { column.addContent(line(it, Typography.BODY_SMALL, accent?.titleColor ?: colorScheme.onSurfaceVariant)) }
+                        column.build()
+                    }
                 },
                 bottomSlot = {
-                    textEdgeButton(onClick = open, modifier = LayoutModifier.contentDescription(button)) { text(button.layoutString) }
+                    textEdgeButton(onClick = open, modifier = LayoutModifier.contentDescription(c.button)) { text(c.button.layoutString) }
                 },
             )
         }
 
-    private data class Five<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+    private fun androidx.wear.protolayout.material3.MaterialScope.line(value: String, typography: Int, color: androidx.wear.protolayout.types.LayoutColor) =
+        text(
+            value.layoutString, typography = typography, color = color, maxLines = 1,
+            alignment = LayoutElementBuilders.TEXT_ALIGN_START, overflow = LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END,
+        )
+
+    /** What the tile says: a short title, the card's header and sub-line, up to [MAX_ROWS] detail lines, and the button. */
+    internal data class Glance(val title: String, val header: String, val sub: String?, val rows: List<String>, val button: String) {
+        val spoken get() = (listOf(header) + listOfNotNull(sub) + rows).joinToString(". ")
+    }
+
+    internal fun glance(s: SurfaceState): Glance = when (s) {
+        SurfaceState.NoKey -> Glance("LiftoDroid", "Connect", "Open the app to add your Liftosaur key", emptyList(), "Open")
+        is SurfaceState.Idle -> {
+            val w = s.next
+            if (w == null) Glance("Up next", "No workout", "Pick a program in Liftosaur", emptyList(), "Open")
+            else {
+                val shown = w.entries.take(MAX_ROWS - if (w.entries.size > MAX_ROWS) 1 else 0)
+                val more = w.entries.size - shown.size
+                Glance(
+                    title = "Up next",
+                    header = w.dayName ?: "Next workout",
+                    sub = listOfNotNull(w.programName, "${w.entries.size} exercises").joinToString(" · "),
+                    rows = shown.map(::exerciseLine) + listOfNotNull(if (more > 0) "+$more more" else null),
+                    button = "Start",
+                )
+            }
+        }
+        is SurfaceState.Lifting -> {
+            val n = s.next
+            Glance(
+                title = "${s.done} of ${s.total} sets",
+                header = n?.exerciseName ?: "All sets done",
+                sub = n?.let(::targetLine) ?: "Tap to finish",
+                rows = listOfNotNull(
+                    n?.let { "Set ${it.number} of ${it.count}" + if (it.isWarmup) " · warm-up" else "" },
+                    s.workout.dayName,
+                ),
+                button = "Open",
+            )
+        }
+        is SurfaceState.Resting -> {
+            val n = s.next
+            Glance(
+                title = "Resting",
+                header = "Until " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.endsAtMs)),
+                sub = n?.let { "Next · ${it.exerciseName}" } ?: "Next set",
+                rows = listOfNotNull(n?.let(::targetLine), n?.let { "Set ${it.number} of ${it.count}" }),
+                button = "Open",
+            )
+        }
+    }
+
+    /** "Squat  3×5 · 100 kg": working sets × reps (of the first set, "+" when it's AMRAP) and the heaviest weight. */
+    private fun exerciseLine(e: app.liftodroid.data.remote.EntryDto): String {
+        val sets = e.sets
+        if (sets.isEmpty()) return e.name
+        val first = sets.first()
+        val reps = first.reps?.let { "${sets.size}×$it" + if (sets.any { s -> s.isAmrap }) "+" else "" } ?: "${sets.size} sets"
+        val top = sets.mapNotNull { Weight.parse(it.weight) }.filter { it.value > 0 }.maxOrNull()
+        return e.name + "  " + reps + (top?.let { " · ${it.display()}" } ?: "")
+    }
 
     private fun launch(context: Context, id: String): Clickable = Clickable.Builder()
         .setId(id)
@@ -105,6 +166,8 @@ class LiftoTileService : TileService() {
 
     companion object {
         private const val RESOURCES_VERSION = "1"
+        private const val MAX_ROWS = 4
+        private val RestColors = CardColors(backgroundColor = 0xFF00504A.toInt().argb, titleColor = 0xFFD5FFF8.toInt().argb, contentColor = 0xFF5CDBCB.toInt().argb)
         private val Fallback = ColorScheme(
             primary = 0xFFCDBDFF.toInt().argb, primaryContainer = 0xFF4F2BB8.toInt().argb, onPrimary = 0xFF32128F.toInt().argb,
             onPrimaryContainer = 0xFFE8DDFF.toInt().argb, secondary = 0xFFCAC3DC.toInt().argb, secondaryContainer = 0xFF494458.toInt().argb,
