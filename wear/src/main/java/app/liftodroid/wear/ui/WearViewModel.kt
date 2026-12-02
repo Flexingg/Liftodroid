@@ -95,7 +95,9 @@ data class WorkoutUi(
 
 class WearViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
-    val controller = WorkoutController(app, c.workouts, c.timeline, c.tracker, c.exporter, c.settings)
+    val controller = c.controller
+    /** Companion mode is on and the phone is in reach. */
+    val phoneLinked = c.companion.connected
 
     val prefs: StateFlow<WearPrefs?> = c.settings.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val active: StateFlow<ActiveWorkout?> = c.workouts.active.stateIn(viewModelScope, SharingStarted.Eagerly, null)

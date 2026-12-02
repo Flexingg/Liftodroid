@@ -71,6 +71,7 @@ fun UpNextScreen(
     onChangeDay: () -> Unit,
     onSettings: () -> Unit,
     onRefresh: () -> Unit,
+    phoneLinked: Boolean = false,
 ) {
     val list = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -94,6 +95,11 @@ fun UpNextScreen(
                         androidx.compose.foundation.Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(22.dp))
                         Text(if (state.chosenDay != null) "Chosen day" else "Up next", modifier = Modifier.padding(start = 4.dp))
                     }
+                }
+            }
+            if (phoneLinked) item {
+                Row(Modifier.fillMaxWidth().transformedHeight(this, spec), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Pill("Phone connected", LiftoTones.Done, icon = Icons.Rounded.PhoneAndroid)
                 }
             }
             when {

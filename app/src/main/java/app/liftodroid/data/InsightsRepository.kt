@@ -45,6 +45,10 @@ class InsightsRepository(
         return raw.orEmpty().map { Liftohistory.parse(it.id, it.text) }
     }
 
+    /** The cached raw history records (for handing to the watch in companion mode). */
+    suspend fun cachedHistoryRecords(): List<HistoryRecordDto> =
+        cache.get(KEY_HISTORY)?.json?.let { runCatching { kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(HistoryRecordDto.serializer()), it) }.getOrNull() }.orEmpty()
+
     suspend fun bodyweight(): List<Pair<Long, Weight>> =
         cached("measure_weight", ListSerializer(MeasurementValue.serializer())) {
             api.measurementSeries("weight").values

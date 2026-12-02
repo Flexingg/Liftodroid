@@ -79,7 +79,10 @@ class WorkoutService : LifecycleService() {
         if (a.restEndsAtMs != restFor) {
             restFor = a.restEndsAtMs
             restJob?.cancel()
-            if (a.restEndsAtMs > System.currentTimeMillis()) restJob = lifecycleScope.launch { countdown(a.restEndsAtMs, p.restHaptics, wake = !p.batterySaver) }
+            if (a.restEndsAtMs > System.currentTimeMillis()) restJob = lifecycleScope.launch {
+                // Companion mode: only the device(s) chosen on the phone buzz while the two are together.
+                countdown(a.restEndsAtMs, p.restHaptics && container.companion.shouldBuzzHere(), wake = !p.batterySaver)
+            }
         }
     }
 

@@ -17,16 +17,33 @@ class PhoneConfigListenerService : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path == WearPaths.CONFIG }.forEach { e ->
             val map = DataMapItem.fromDataItem(e.dataItem).dataMap
-            runBlocking { PhoneBridge.applyConfig(this@PhoneConfigListenerService, map.getString(WearPaths.KEY_API_KEY), map.getString(WearPaths.KEY_UNITS)) }
+            runBlocking { PhoneBridge.applyConfig(this@PhoneConfigListenerService, map.getString(WearPaths.KEY_API_KEY), map.getString(WearPaths.KEY_UNITS), map) }
         }
+        val c = applicationContext.container
+        events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.freeze() }.forEach { item ->
+            when {
+                item.uri.path?.startsWith(app.liftodroid.wearsync.CompanionPaths.LIVE_PREFIX) == true -> runBlocking { c.companion.onDataItem(item) }
+                item.uri.path == app.liftodroid.wearsync.CompanionPaths.HISTORY -> runBlocking { c.history.fromPhone(this@PhoneConfigListenerService, item) }
+            }
+        }
+    }
+
+    override fun onMessageReceived(event: com.google.android.gms.wearable.MessageEvent) {
+        if (event.path == app.liftodroid.wearsync.CompanionPaths.CMD) runBlocking { applicationContext.container.companion.onMessage(event.path, event.data) }
     }
 }
 
 object PhoneBridge {
-    suspend fun applyConfig(context: Context, apiKey: String?, units: String?) {
+    suspend fun applyConfig(context: Context, apiKey: String?, units: String?, map: com.google.android.gms.wearable.DataMap? = null) {
         val s = context.container.settings
         if (!apiKey.isNullOrBlank() && apiKey != s.apiKey()) s.setApiKey(apiKey, source = "phone")
         units?.let { s.setUnitPref(UnitPref.fromKey(it)) }
+        if (map != null && map.containsKey(app.liftodroid.wearsync.CompanionPaths.KEY_COMPANION)) {
+            val on = map.getBoolean(app.liftodroid.wearsync.CompanionPaths.KEY_COMPANION)
+            s.setCompanion(on, app.liftodroid.wearsync.BuzzOn.fromKey(map.getString(app.liftodroid.wearsync.CompanionPaths.KEY_BUZZ)))
+            // Together, the rest timer starts (or not) the way it does on the phone.
+            if (on && map.containsKey(app.liftodroid.wearsync.CompanionPaths.KEY_AUTO_REST)) s.setAutoRest(map.getBoolean(app.liftodroid.wearsync.CompanionPaths.KEY_AUTO_REST))
+        }
     }
 
     /** On first launch: read whatever config the phone already published (it may predate this install). */
@@ -35,7 +52,7 @@ object PhoneBridge {
         try {
             val item = items.firstOrNull { it.uri.path == WearPaths.CONFIG } ?: return@runCatching false
             val map = DataMapItem.fromDataItem(item).dataMap
-            applyConfig(context, map.getString(WearPaths.KEY_API_KEY), map.getString(WearPaths.KEY_UNITS))
+            applyConfig(context, map.getString(WearPaths.KEY_API_KEY), map.getString(WearPaths.KEY_UNITS), map)
             true
         } finally {
             items.release()

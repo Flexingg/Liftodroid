@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
@@ -211,6 +212,7 @@ fun SyncButton(
 ) {
     val queued = ui?.active?.queuedWrites ?: 0
     val (icon, label, secondary) = when {
+        ui?.active?.mirrored == true -> Triple(Icons.Rounded.PhoneAndroid, "Synced by your phone", "Taps here go to your phone")
         sync == DrainResult.AuthRequired -> Triple(Icons.Rounded.CloudOff, "Key rejected", "Check your API key")
         sync is DrainResult.Blocked -> Triple(Icons.Rounded.CloudOff, "Can't start on server", sync.code)
         sync is DrainResult.Conflict -> Triple(Icons.Rounded.CloudOff, "Live on another device", "Finish it there first")

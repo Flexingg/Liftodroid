@@ -78,6 +78,10 @@ See [docs/05-wear-os.md](docs/05-wear-os.md).
   <img src="docs/screens/wear-14-summary.png" width="19%" alt="Watch: summary">
 </p>
 
+**Companion mode** (phone Settings → Watch companion): with both around, one live workout shows on both, and a tap
+on either is carried out once by the device that started it. Apart, each works on its own. See
+[docs/05-wear-os.md](docs/05-wear-os.md#companion-mode-phone--watch-together).
+
 The workout engine (API client, offline outbox, merge rules, set-flow state machine, Health Connect writer) lives in
 `:core` and is shared by both apps.
 

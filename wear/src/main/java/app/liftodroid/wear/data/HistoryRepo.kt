@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
@@ -43,6 +44,22 @@ class HistoryRepo(private val api: LiftosaurApi, private val cache: CacheDao, pr
             }
             cache.put(CacheEntity(KEY, json.encodeToString(listSer, out), now()))
             _records.value = parse(out)
+        }
+    }
+
+    /** Companion mode: the phone handed over its history (an Asset). Used when it's newer than what's cached. */
+    suspend fun fromPhone(context: android.content.Context, item: com.google.android.gms.wearable.DataItem) = lock.withLock {
+        val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
+        val asset = map.getAsset(app.liftodroid.wearsync.CompanionPaths.KEY_RECORDS) ?: return@withLock
+        val at = map.getLong("at")
+        val cached = cache.get(KEY)
+        if (cached != null && cached.fetchedAtMs >= at) return@withLock
+        runCatching {
+            val text = com.google.android.gms.wearable.Wearable.getDataClient(context).getFdForAsset(asset).await()
+                .inputStream.use { it.readBytes().decodeToString() }
+            val dtos = json.decodeFromString(listSer, text)
+            cache.put(CacheEntity(KEY, text, at))
+            _records.value = parse(dtos)
         }
     }
 
