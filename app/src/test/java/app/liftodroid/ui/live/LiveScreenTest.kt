@@ -94,6 +94,17 @@ class LiveScreenTest {
         assertEquals(true, skipped)
     }
 
+    @Test fun statusSaysWhereTheLinkIsStuck() {
+        val idle = LiveData()
+        assertEquals("Watch not connected", liveStatus(idle, now, watchLinked = false, ask = null))
+        assertEquals("Asking your watch…", liveStatus(idle, now, true, null))
+        assertEquals("LiftoDroid isn't running on a watch in reach", liveStatus(idle, now, true, app.liftodroid.wear.AskResult(now, emptyList(), null)))
+        assertEquals("Couldn't reach your watch: timeout", liveStatus(idle, now, true, app.liftodroid.wear.AskResult(now, emptyList(), "timeout")))
+        assertEquals("Asked Pixel Watch 5 · no answer yet. Open LiftoDroid on the watch",
+            liveStatus(idle, now, true, app.liftodroid.wear.AskResult(now, listOf("Pixel Watch 5"), null)))
+        assertEquals("Streaming from your watch", liveStatus(data(), now, true, null))
+    }
+
     @Test fun zones() {
         assertEquals(1, hrZone(100, 190))
         assertEquals(2, hrZone(120, 190))

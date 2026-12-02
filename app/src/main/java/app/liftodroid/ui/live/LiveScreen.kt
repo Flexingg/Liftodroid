@@ -114,6 +114,7 @@ fun LiveScreen(
     onEvent: (SetFlowEvent) -> Unit,
     onClose: () -> Unit,
     subscribe: suspend () -> Unit = {},
+    ask: app.liftodroid.wear.AskResult? = null,
 ) {
     BackHandler(onBack = onClose)
     val view = LocalView.current
@@ -132,7 +133,7 @@ fun LiveScreen(
         val landscape = maxWidth > maxHeight
         val compact = maxHeight < 480.dp
         Column(Modifier.fillMaxSize().padding(FlowSpace.screenMargin)) {
-            LiveTopBar(live, maxHr, now, watchLinked, onClose)
+            LiveTopBar(live, maxHr, now, watchLinked, onClose, ask)
             Spacer(Modifier.height(FlowSpace.s12))
             if (landscape) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
@@ -154,18 +155,14 @@ fun LiveScreen(
 }
 
 @Composable
-private fun LiveTopBar(live: LiveData, maxHr: Int, now: Long, watchLinked: Boolean, onClose: () -> Unit) {
+private fun LiveTopBar(live: LiveData, maxHr: Int, now: Long, watchLinked: Boolean, onClose: () -> Unit, ask: app.liftodroid.wear.AskResult? = null) {
     val c = Flow.colors
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         FlowTonalIconButton(Icons.Rounded.Close, "Close live view", onClose, size = 44.dp)
         Spacer(Modifier.width(FlowSpace.s12))
         Column(Modifier.weight(1f)) {
             Text("Live", style = Flow.type.titleMd, color = c.textPrimary)
-            val status = when {
-                !watchLinked -> "Watch not connected"
-                now - live.lastFrameAt < 5_000 -> "Streaming from your watch"
-                else -> "Waiting for your watch…"
-            }
+            val status = liveStatus(live, now, watchLinked, ask)
             Text(status, style = Flow.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val bpm = live.hr.lastOrNull()?.takeIf { now - it.t < 15_000 }?.bpm
@@ -179,6 +176,17 @@ private fun LiveTopBar(live: LiveData, maxHr: Int, now: Long, watchLinked: Boole
             Text("${it.roundToInt()} kcal", style = Flow.type.label, color = c.textSecondary)
         }
     }
+}
+
+/** The status line: streaming, or exactly where the link to the watch is stuck. */
+internal fun liveStatus(live: LiveData, now: Long, watchLinked: Boolean, ask: app.liftodroid.wear.AskResult?): String = when {
+    now - live.lastFrameAt < 5_000 -> "Streaming from your watch"
+    !watchLinked -> "Watch not connected"
+    ask == null -> "Asking your watch…"
+    ask.error != null -> "Couldn't reach your watch: ${ask.error}"
+    ask.watches.isEmpty() -> "LiftoDroid isn't running on a watch in reach"
+    live.lastFrameAt > 0 -> "Your watch stopped sending · asking again"
+    else -> "Asked ${ask.watches.joinToString()} · no answer yet. Open LiftoDroid on the watch"
 }
 
 @Composable

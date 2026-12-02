@@ -1,5 +1,6 @@
 package app.liftodroid.wear.data
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import app.liftodroid.domain.UnitPref
 import app.liftodroid.wear.container
@@ -32,11 +33,18 @@ class PhoneConfigListenerService : WearableListenerService() {
         val c = applicationContext.container
         when (event.path) {
             app.liftodroid.wearsync.CompanionPaths.CMD -> runBlocking { c.companion.onMessage(event.path, event.data) }
-            app.liftodroid.wearsync.TelemetryPaths.SUBSCRIBE -> c.telemetry.onSubscribe(event.sourceNodeId)
-            app.liftodroid.wearsync.WristPaths.SUBSCRIBE -> if (c.companion.enabledNow.value) c.wrist.onSubscribe(event.sourceNodeId)
+            // The phone only asks with companion mode on there, so asking is enough. If this watch still has it off,
+            // its copy of the phone's settings is stale: read them again.
+            app.liftodroid.wearsync.TelemetryPaths.SUBSCRIBE -> { c.telemetry.onSubscribe(event.sourceNodeId); refreshIfOff() }
+            app.liftodroid.wearsync.WristPaths.SUBSCRIBE -> { c.wrist.onSubscribe(event.sourceNodeId); refreshIfOff() }
             app.liftodroid.wearsync.WristPaths.MODEL -> app.liftodroid.wearsync.WristPaths.decodeModel(event.data)?.let(c.reps::applyShared)
         }
     }
+}
+
+private fun WearableListenerService.refreshIfOff() {
+    val c = applicationContext.container
+    if (!c.companion.enabledNow.value) c.appScope.launch { PhoneBridge.pullConfig(applicationContext) }
 }
 
 object PhoneBridge {
@@ -52,7 +60,7 @@ object PhoneBridge {
         }
     }
 
-    /** On first launch: read whatever config the phone already published (it may predate this install). */
+    /** Read whatever config the phone already published (it may predate this install, or this version of it). */
     suspend fun pullConfig(context: Context): Boolean = runCatching {
         val items = Wearable.getDataClient(context).dataItems.await()
         try {

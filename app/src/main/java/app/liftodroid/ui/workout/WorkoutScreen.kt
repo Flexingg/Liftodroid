@@ -174,11 +174,13 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     if (sensorsOpen) app.liftodroid.ui.sensor.SensorsScreen(vm.app, onClose = { sensorsOpen = false; vm.trackerRetry() })
     if (liveOpen && ui.active != null) {
         val live by vm.app.telemetry.data.collectAsStateWithLifecycle()
+        val ask by vm.app.telemetry.ask.collectAsStateWithLifecycle()
         val maxHr by remember { vm.app.settings.prefs.map { it.maxHeartRate } }.collectAsStateWithLifecycle(190)
         app.liftodroid.ui.live.LiveScreen(
             flow = ui.flow, live = live, maxHr = maxHr, watchLinked = watchLinked,
             onEvent = vm::onEvent, onClose = { liveOpen = false },
             subscribe = vm.app.telemetry::keepSubscribed,
+            ask = ask,
         )
     }
 }
