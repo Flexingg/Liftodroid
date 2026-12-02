@@ -95,4 +95,43 @@ class HealthConnectWriterTest {
     fun `workout survives the trip to the phone`() {
         assertEquals(workout, HealthWorkout.decode(workout.encode()))
     }
+
+    @Test
+    fun `steps, bar power per rep, and a linked plan holding every set's weight`() {
+        val fast = workout.copy(
+            steps = 412, version = t0 + 9_999_999,
+            sets = workout.sets.mapIndexed { i, s ->
+                if (i == 0) s.copy(speeds = listOf(0.6f, 0.55f, 0.5f), repEnds = listOf(t0 + 70_000, t0 + 78_000, t0 + 86_000), rpe = 8.5)
+                else if (i == 2) s.copy(speeds = listOf(0.8f, 0.7f), isAmrap = true) else s
+            },
+        )
+        val records = HealthConnectWriter.buildRecords(fast, ZoneId.of("UTC"), plannedId = "plan-1")
+        assertEquals(412L, records.filterIsInstance<androidx.health.connect.client.records.StepsRecord>().single().count)
+        val power = records.filterIsInstance<androidx.health.connect.client.records.PowerRecord>().flatMap { it.samples }
+        assertEquals(5, power.size)
+        // 100 kg × 9.80665 × 0.6 m/s ≈ 588 W, at the first rep's end.
+        assertEquals(588.4, power.first().power.inWatts, 0.5)
+        assertEquals(t0 + 70_000, power.first().time.toEpochMilli())
+        assertEquals("plan-1", records.filterIsInstance<ExerciseSessionRecord>().single().plannedExerciseSessionId)
+        // Later copies replace earlier ones.
+        assertTrue(records.all { it.metadata.clientRecordVersion == t0 + 9_999_999 })
+
+        val plan = HealthConnectWriter.buildPlan(fast, ZoneId.of("UTC"))!!
+        assertEquals(listOf("Squat", "Bench Press", "Cable Fly"), plan.blocks.map { it.description })
+        val first = plan.blocks.first().steps.first()
+        assertEquals(androidx.health.connect.client.records.ExerciseCompletionGoal.RepetitionsGoal(5), first.completionGoal)
+        assertTrue(first.performanceTargets.any { it is androidx.health.connect.client.records.ExercisePerformanceTarget.WeightTarget && it.mass.inKilograms == 100.0 })
+        assertTrue(first.performanceTargets.any { it is androidx.health.connect.client.records.ExercisePerformanceTarget.RateOfPerceivedExertionTarget })
+        assertTrue(plan.blocks[1].steps.first().performanceTargets.contains(androidx.health.connect.client.records.ExercisePerformanceTarget.AmrapTarget))
+    }
+
+    @Test
+    fun `no load or no speed means no power`() {
+        val sets = listOf(
+            HealthSet("Pull Up", "pullUp", start = t0, end = t0 + 20_000, reps = 5, weight = null, speeds = listOf(0.5f)),
+            HealthSet("Squat", "squat", start = t0, end = t0 + 20_000, reps = 5, weight = "225lb"),
+        )
+        assertTrue(HealthConnectWriter.powerSamples(sets).isEmpty())
+        assertEquals(null, HealthConnectWriter.buildPlan(workout.copy(sets = emptyList()), ZoneId.of("UTC")))
+    }
 }

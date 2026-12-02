@@ -49,7 +49,7 @@ class WatchListenerService : WearableListenerService() {
             .forEach { runBlocking { c.companion.onDataItem(it) } }
         events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(app.liftodroid.report.SessionDigest.PATH_PREFIX) == true }
             .mapNotNull { it.dataItem.data?.let(app.liftodroid.report.SessionDigest::decode) }
-            .forEach { runBlocking { c.sessions.saveDigest(it) } }
+            .forEach { runBlocking { c.sessions.saveDigest(it) }; c.phoneHealth.syncLater(it.workoutStart) }
         val items = events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(WearPaths.HEALTH_PREFIX) == true }
             .map { it.dataItem.freeze() }
         if (items.isEmpty()) return
@@ -70,11 +70,10 @@ object WatchHealthSync {
         }.getOrNull() ?: return false
         val workout = runCatching { HealthWorkout.decode(json) }.getOrNull() ?: return delete(context, item)
         if (!app.container.settings.prefs.first().syncHealthConnect) return delete(context, item)
-        return when (HealthConnectWriter(context).write(workout)) {
-            is HealthWriteResult.Saved -> delete(context, item)
-            HealthWriteResult.NeedsPermission -> { askPermission(context, workout.title); false }
-            HealthWriteResult.Unavailable, is HealthWriteResult.Failed -> false
-        }
+        // Kept here, so the item can go: the phone merges it with its own sets and writes (or retries) from its copy.
+        app.container.phoneHealth.saveWatch(workout)
+        app.container.phoneHealth.sync(workout.startTime)
+        return delete(context, item)
     }
 
     /** After permission is granted: write everything the watch left waiting. */
@@ -93,7 +92,7 @@ object WatchHealthSync {
         return true
     }
 
-    private fun askPermission(context: Context, title: String) {
+    fun askPermission(context: Context, title: String) {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Watch workouts", NotificationManager.IMPORTANCE_DEFAULT))
@@ -104,7 +103,7 @@ object WatchHealthSync {
         )
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_liftodroid)
-            .setContentTitle("Save watch workouts to Health Connect")
+            .setContentTitle("Save workouts to Health Connect")
             .setContentText("\"$title\" is waiting. Tap to allow LiftoDroid to write it.")
             .setContentIntent(open)
             .setAutoCancel(true)

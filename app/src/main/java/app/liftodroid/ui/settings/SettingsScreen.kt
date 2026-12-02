@@ -1,5 +1,6 @@
 package app.liftodroid.ui.settings
 
+import app.liftodroid.wear.HealthPermissionActivity
 import app.liftodroid.wearsync.BuzzOn
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.rounded.Check
@@ -81,6 +82,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+    val hcContext = androidx.compose.ui.platform.LocalContext.current
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -145,7 +147,11 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
             scope.launch { app.settings.setHeadphone(h) }
         },
         syncHealthConnect = prefs?.syncHealthConnect ?: true,
-        onSyncHealthConnect = { scope.launch { app.settings.setSyncHealthConnect(it) } },
+        onSyncHealthConnect = { on ->
+            scope.launch { app.settings.setSyncHealthConnect(on) }
+            // Turning it on: ask for the Health Connect permissions now, rather than at the end of the next workout.
+            if (on) runCatching { hcContext.startActivity(android.content.Intent(hcContext, HealthPermissionActivity::class.java)) }
+        },
         onOpenEquipment = { equipmentOpen = true },
         onOpenNfc = { nfcOpen = true },
         onOpenSensorTest = { sensorTestOpen = true },
@@ -483,7 +489,7 @@ fun SettingsContent(
             SwitchRow("Reduce transparency", "Solid backgrounds instead of frosted glass. Try this if the app feels slow or hard to read.", reduceTransparency, onReduceTransparency)
             SwitchRow(
                 "Health Connect",
-                "Export strength training sessions, estimated calories burned, and duration.",
+                "Save every workout, from your phone or watch: each set's weight, reps and RPE, heart rate, calories, steps, and each rep's bar power.",
                 syncHealthConnect,
                 onSyncHealthConnect,
             )

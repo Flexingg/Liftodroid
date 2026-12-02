@@ -73,6 +73,8 @@ class AppContainer(context: Context) {
     )
     /** Companion mode, phase D: what the post-workout session report is built from. */
     val sessions = app.liftodroid.wear.SessionStore(db.cacheDao())
+    /** Every workout to Health Connect, merged across phone and watch. */
+    val phoneHealth = app.liftodroid.wear.PhoneHealth(context, db.cacheDao(), sessions, settings)
     /** Companion mode, phase C: the LiftoDroid watch as the rep counter's wrist sensor. */
     val watchWrist = app.liftodroid.wear.WatchWrist(context, companion, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
         .also { motion.watchWrist = it }

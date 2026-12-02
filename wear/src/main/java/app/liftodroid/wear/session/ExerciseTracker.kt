@@ -40,7 +40,7 @@ data class LiveHealth(
     val note: String? = null,
 )
 
-data class HealthTotals(val samples: List<HrSample>, val kcal: Double?) {
+data class HealthTotals(val samples: List<HrSample>, val kcal: Double?, val steps: Long? = null) {
     val avg: Int? get() = samples.takeIf { it.isNotEmpty() }?.let { s -> s.sumOf { it.bpm } / s.size }
     val max: Int? get() = samples.maxOfOrNull { it.bpm }
 }
@@ -64,6 +64,7 @@ class ExerciseTracker(
     private val samples = mutableListOf<HrSample>()
     private var unsaved = 0
     private var lastKcal: Double? = null
+    private var lastSteps: Long? = null
     private var ended: CompletableDeferred<Unit>? = null
 
     private val callback = object : ExerciseUpdateCallback {
@@ -75,6 +76,7 @@ class ExerciseTracker(
                 if (bpm <= 0) null else HrSample(p.getTimeInstant(boot).toEpochMilli(), bpm)
             }
             update.latestMetrics.getData(DataType.CALORIES_TOTAL)?.total?.let { lastKcal = it }
+            update.latestMetrics.getData(DataType.STEPS_TOTAL)?.total?.let { lastSteps = it }
             scope.launch {
                 lock.withLock {
                     samples += newSamples
@@ -122,7 +124,7 @@ class ExerciseTracker(
                 val type = listOf(ExerciseType.STRENGTH_TRAINING, ExerciseType.WEIGHTLIFTING).firstOrNull { it in caps.supportedExerciseTypes }
                     ?: return@runCatching false
                 val supported = caps.getExerciseTypeCapabilities(type).supportedDataTypes
-                val wanted = setOf(DataType.HEART_RATE_BPM, DataType.CALORIES_TOTAL).filter { it in supported }.toSet()
+                val wanted = setOf(DataType.HEART_RATE_BPM, DataType.CALORIES_TOTAL, DataType.STEPS_TOTAL).filter { it in supported }.toSet()
                 val builder = ExerciseConfig.builder(type)
                     .setDataTypes(wanted)
                     .setIsAutoPauseAndResumeEnabled(false)
@@ -154,7 +156,7 @@ class ExerciseTracker(
         runCatching { client.clearUpdateCallbackAsync(callback).await() }
         return lock.withLock {
             flush()
-            val totals = HealthTotals(samples.filter { it.t >= workoutStart }.toList(), lastKcal)
+            val totals = HealthTotals(samples.filter { it.t >= workoutStart }.toList(), lastKcal, lastSteps)
             _live.value = LiveHealth()
             totals
         }
@@ -163,7 +165,7 @@ class ExerciseTracker(
     /** Throw away what was measured (the workout was discarded). */
     suspend fun discard() {
         end()
-        lock.withLock { samples.clear(); lastKcal = null; cache.put(CacheEntity(key(workoutStart), "[]", System.currentTimeMillis())) }
+        lock.withLock { samples.clear(); lastKcal = null; lastSteps = null; cache.put(CacheEntity(key(workoutStart), "[]", System.currentTimeMillis())) }
     }
 
     private suspend fun flush() {
