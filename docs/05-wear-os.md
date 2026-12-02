@@ -172,6 +172,21 @@ The watch streams only while Live is open: the phone sends `/liftodroid/telemetr
 answers with one small `LiveFrame` a second (`/liftodroid/telemetry`: heart rate, calories, the set's reps and the
 new trace points), stopping 45 s after the last request. The screen stays on while Live is showing.
 
+### The watch as the phone counter's wrist sensor
+
+The phone's rep counter (Settings → Sensors) has a head lane (AirPods) and a wrist lane (until now a Garmin over
+BLE). With companion mode on, the LiftoDroid watch fills the wrist lane: while the counter is running the phone asks
+for motion (`/liftodroid/wrist-sub`, every 5 s) and the watch answers with a `WristBatch` five times a second
+(`/liftodroid/wrist`): world-frame vertical acceleration plus forearm pitch and roll at 50 Hz, worked out on the
+watch from its rotation vector, and its heart rate. It stops 12 s after the last request.
+
+* AirPods and watch count together, as with a Garmin: the counter picks (and learns) the better signal per lift,
+  and the wrist's flick/twist gestures start and stop sets when Gesture sensor is Watch or Either.
+* If a Garmin is connected too, the LiftoDroid watch wins the wrist lane while it's streaming.
+* **Shared learning:** what either counter learns about a lift's wrist signals (`ble:*` channels of
+  `ExerciseMotionModel`) is sent to the other (`/liftodroid/model`); each keeps the better-trained version of every
+  channel (`MotionModelSync`), and its own choice of channel and history.
+
 The protocol lives in `:core` (`wearsync/Companion.kt`, `CompanionLink.kt`), shared by both apps; the mirror and
 forwarding rules are in `WorkoutRepository` and tested two-repositories-back-to-back in `CompanionMirrorTest`.
 

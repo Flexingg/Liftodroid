@@ -208,6 +208,17 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
         )
         model = result.model
         scope.launch { cache.put(CacheEntity(key(ex), json.encodeToString(ExerciseMotionModel.serializer(), result.model), System.currentTimeMillis())) }
+        onLearned?.invoke(result.model)
+    }
+
+    /** Companion mode: called with what was just learned, to share it with the phone. */
+    @Volatile var onLearned: ((ExerciseMotionModel) -> Unit)? = null
+
+    /** Companion mode: the phone learned something about a lift; keep its better-trained wrist settings. */
+    fun applyShared(theirs: ExerciseMotionModel) {
+        val merged = app.liftodroid.wearsync.MotionModelSync.merge(loadModel(theirs.name), theirs) ?: return
+        scope.launch { cache.put(CacheEntity(key(theirs.name), json.encodeToString(ExerciseMotionModel.serializer(), merged), System.currentTimeMillis())) }
+        if (exercise?.let { ExerciseMotionModel.key(it) } == ExerciseMotionModel.key(theirs.name)) model = merged
     }
 
     override fun onSensorChanged(e: SensorEvent) {

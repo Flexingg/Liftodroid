@@ -78,6 +78,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/liftodroid/request-config" />
                 <data android:scheme="wear" android:host="*" android:path="/liftodroid/cmd" />
                 <data android:scheme="wear" android:host="*" android:path="/liftodroid/telemetry" />
+                <data android:scheme="wear" android:host="*" android:path="/liftodroid/model" />
             </intent-filter>
         </service>
 

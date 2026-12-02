@@ -37,6 +37,7 @@ class WatchListenerService : WearableListenerService() {
         when (event.path) {
             WearPaths.REQUEST_CONFIG -> runBlocking { c.watchBridge.publish() }
             app.liftodroid.wearsync.CompanionPaths.CMD -> runBlocking { c.companion.onMessage(event.path, event.data) }
+            app.liftodroid.wearsync.WristPaths.MODEL -> app.liftodroid.wearsync.WristPaths.decodeModel(event.data)?.let(c.motion::applyShared)
             app.liftodroid.wearsync.TelemetryPaths.FRAME -> app.liftodroid.wearsync.LiveFrame.decode(event.data)?.let(c.telemetry::onFrame)
         }
     }

@@ -28,7 +28,7 @@ enum class SensorSourceType(
 ) {
     AIRPODS("airpods", "AirPods (Apple AACP)"),
     PHONE_IMU("phone", "Phone Internal Accelerometer"),
-    BLUETOOTH_LE("ble", "Bluetooth LE Peripheral");
+    BLUETOOTH_LE("ble", "Watch on the wrist (Garmin or Wear OS)");
 
     companion object {
         fun fromId(id: String?): SensorSourceType =

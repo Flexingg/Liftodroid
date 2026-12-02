@@ -33,6 +33,8 @@ class PhoneConfigListenerService : WearableListenerService() {
         when (event.path) {
             app.liftodroid.wearsync.CompanionPaths.CMD -> runBlocking { c.companion.onMessage(event.path, event.data) }
             app.liftodroid.wearsync.TelemetryPaths.SUBSCRIBE -> c.telemetry.onSubscribe(event.sourceNodeId)
+            app.liftodroid.wearsync.WristPaths.SUBSCRIBE -> if (c.companion.enabledNow.value) c.wrist.onSubscribe(event.sourceNodeId)
+            app.liftodroid.wearsync.WristPaths.MODEL -> app.liftodroid.wearsync.WristPaths.decodeModel(event.data)?.let(c.reps::applyShared)
         }
     }
 }

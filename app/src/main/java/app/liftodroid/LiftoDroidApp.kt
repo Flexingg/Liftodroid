@@ -71,6 +71,9 @@ class AppContainer(context: Context) {
         settings = settings,
         toastMessage = toastMessage,
     )
+    /** Companion mode, phase C: the LiftoDroid watch as the rep counter's wrist sensor. */
+    val watchWrist = app.liftodroid.wear.WatchWrist(context, companion, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
+        .also { motion.watchWrist = it }
     /** Live head-sensor tracking of the set on screen (gestures, rep count, velocity). Run by the workout service. */
     val tracker = app.liftodroid.sensor.hub.SetTracker(
         motion.asSource {
