@@ -67,6 +67,12 @@ class LiftoWearApp : Application() {
         container = WearContainer(this)
         val c = container
         c.companion.start()
+        // Read the phone's settings on every start, not just the first: an update to this app can arrive after the
+        // phone changed something (companion mode on, say), and that change won't be sent again.
+        c.appScope.launch {
+            app.liftodroid.wear.data.PhoneBridge.pullConfig(this@LiftoWearApp)
+            app.liftodroid.wear.data.PhoneBridge.requestConfig(this@LiftoWearApp)
+        }
         // Companion mode, phase D: hand the phone this workout's heart rate and sets for its session report.
         c.controller.onDigest = { d ->
             if (c.companion.enabledNow.value) c.appScope.launch {

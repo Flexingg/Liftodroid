@@ -54,7 +54,7 @@ class WristStreamer(
         job = scope.launch {
             start()
             try {
-                while (isActive && System.currentTimeMillis() < subscribedUntil && link.enabledNow.value) {
+                while (isActive && System.currentTimeMillis() < subscribedUntil) {
                     delay(200)
                     val batch = ArrayList<WristSample>(16)
                     while (true) batch += pending.poll() ?: break

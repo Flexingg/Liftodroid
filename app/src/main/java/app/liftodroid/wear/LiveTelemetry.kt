@@ -17,6 +17,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
+/** The last request to the watch: when, which watches it went to, and the error if it failed. */
+data class AskResult(val at: Long, val watches: List<String>, val error: String?)
+
 /** A heart-rate reading. */
 data class HrPt(val t: Long, val bpm: Int)
 
@@ -49,6 +52,10 @@ data class LiveData(
 class LiveTelemetry(private val context: Context, private val repo: WorkoutRepository, scope: CoroutineScope) {
     private val _data = MutableStateFlow(LiveData())
     val data: StateFlow<LiveData> = _data
+
+    /** What happened the last time the Live screen asked the watch to stream, for its status line. */
+    private val _ask = MutableStateFlow<AskResult?>(null)
+    val ask: StateFlow<AskResult?> = _ask
 
     init {
         scope.launch {
@@ -94,12 +101,14 @@ class LiveTelemetry(private val context: Context, private val repo: WorkoutRepos
     /** Ask the watch to stream, and keep asking every 20 s until the caller (the Live screen) is cancelled. */
     suspend fun keepSubscribed() {
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-            runCatching {
+            _ask.value = runCatching {
                 val nodes = Wearable.getCapabilityClient(context)
                     .getCapability(app.liftodroid.wearsync.CompanionPaths.WATCH_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await().nodes
                 nodes.forEach { Wearable.getMessageClient(context).sendMessage(it.id, TelemetryPaths.SUBSCRIBE, ByteArray(0)).await() }
-            }
-            delay(20_000)
+                AskResult(System.currentTimeMillis(), nodes.map { it.displayName }, null)
+            }.getOrElse { AskResult(System.currentTimeMillis(), emptyList(), it.message ?: it.javaClass.simpleName) }
+            // Ask again soon while nothing comes back; every 20 s once frames are flowing.
+            delay(if (_data.value.watchStreaming) 20_000 else 5_000)
         }
     }
 }

@@ -36,21 +36,28 @@ class TelemetryStreamer(
         if (job?.isActive == true) return
         job = scope.launch {
             var lastTrace = 0L
-            while (isActive && System.currentTimeMillis() < subscribedUntil && link.enabledNow.value) {
-                val r = reps.ui.value
-                val trace = reps.traceSince(lastTrace)
-                trace.lastOrNull()?.let { lastTrace = it.t }
-                val live = health.live.value
-                val frame = LiveFrame(
-                    t = System.currentTimeMillis(),
-                    workoutStart = workouts.active.first()?.workout?.startTime,
-                    hr = live.heartRate, kcal = live.kcal,
-                    setId = r.setId, tracking = r.tracking, phase = r.phase.name,
-                    reps = reps.repMarks(), lossPct = r.lossPct, trace = trace,
-                )
-                node?.let { n -> runCatching { Wearable.getMessageClient(context).sendMessage(n, TelemetryPaths.FRAME, frame.encode()).await() } }
+            while (isActive && System.currentTimeMillis() < subscribedUntil) {
+                runCatching { sendFrame(lastTrace) }.onSuccess { lastTrace = it }
                 delay(1_000)
             }
         }
+    }
+
+    /** One frame to the phone; returns the newest trace time sent. Never throws out of the loop. */
+    private suspend fun sendFrame(since: Long): Long {
+        var lastTrace = since
+        val r = reps.ui.value
+        val trace = reps.traceSince(lastTrace)
+        trace.lastOrNull()?.let { lastTrace = it.t }
+        val live = health.live.value
+        val frame = LiveFrame(
+            t = System.currentTimeMillis(),
+            workoutStart = workouts.active.first()?.workout?.startTime,
+            hr = live.heartRate, kcal = live.kcal,
+            setId = r.setId, tracking = r.tracking, phase = r.phase.name,
+            reps = reps.repMarks(), lossPct = r.lossPct, trace = trace,
+        )
+        node?.let { n -> Wearable.getMessageClient(context).sendMessage(n, TelemetryPaths.FRAME, frame.encode()).await() }
+        return lastTrace
     }
 }

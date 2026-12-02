@@ -30,7 +30,7 @@ object CompanionPaths {
     const val KEY_BUZZ = "buzz"
     const val KEY_AUTO_REST = "auto_rest"
 
-    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false; allowSpecialFloatingPointValues = true }
 }
 
 /** Which device buzzes for rest while companion mode is on and both are connected (phone Settings). */
