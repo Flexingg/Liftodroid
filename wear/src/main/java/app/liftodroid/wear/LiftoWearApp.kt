@@ -45,6 +45,7 @@ class WearContainer(context: Context) {
     val history = app.liftodroid.wear.data.HistoryRepo(api, db.cacheDao())
     val reps = app.liftodroid.wear.session.WristRepTracker(context, db.cacheDao(), appScope)
     val controller = app.liftodroid.wear.session.WorkoutController(context, workouts, timeline, tracker, exporter, settings)
+    val telemetry by lazy { app.liftodroid.wear.session.TelemetryStreamer(context, appScope, companion, tracker, reps, workouts) }
     /** Companion mode: the live link to the LiftoDroid phone app (no-op unless it's on in the phone's Settings). */
     val companion = app.liftodroid.wearsync.CompanionLink(
         context, workouts, appScope,

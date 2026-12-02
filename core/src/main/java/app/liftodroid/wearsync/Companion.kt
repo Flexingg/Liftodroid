@@ -100,3 +100,43 @@ sealed interface CompanionCommand {
         fun decode(b: ByteArray): CompanionCommand? = runCatching { CompanionPaths.json.decodeFromString(serializer(), b.decodeToString()) }.getOrNull()
     }
 }
+
+/** Phase B: what the watch streams to the phone's Live screen, about once a second, while it's open. */
+object TelemetryPaths {
+    /** Watch → phone: a [LiveFrame]. */
+    const val FRAME = "/liftodroid/telemetry"
+    /** Phone → watch: "keep streaming" (sent every ~20 s while the Live screen is open). */
+    const val SUBSCRIBE = "/liftodroid/telemetry-sub"
+    /** The watch stops streaming this long after the last subscribe. */
+    const val SUBSCRIPTION_MS = 45_000L
+}
+
+/** One point of the live bar-speed trace (m/s, up positive). */
+@Serializable
+data class TracePt(val t: Long, val v: Float)
+
+/** One counted rep: when it happened and its mean concentric speed (m/s, 0 = not measured). */
+@Serializable
+data class RepMark(val startMs: Long, val endMs: Long, val speed: Float)
+
+@Serializable
+data class LiveFrame(
+    val t: Long,
+    val workoutStart: Long? = null,
+    val hr: Int? = null,
+    val kcal: Double? = null,
+    /** The set the wrist is on, and what it saw. */
+    val setId: String? = null,
+    val tracking: Boolean = false,
+    val phase: String? = null,
+    val reps: List<RepMark> = emptyList(),
+    val lossPct: Int? = null,
+    /** Trace points since the previous frame. */
+    val trace: List<TracePt> = emptyList(),
+) {
+    fun encode(): ByteArray = CompanionPaths.json.encodeToString(serializer(), this).toByteArray()
+
+    companion object {
+        fun decode(b: ByteArray): LiveFrame? = runCatching { CompanionPaths.json.decodeFromString(serializer(), b.decodeToString()) }.getOrNull()
+    }
+}

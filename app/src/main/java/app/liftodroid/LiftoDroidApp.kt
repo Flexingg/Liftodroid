@@ -55,6 +55,8 @@ class AppContainer(context: Context) {
     val healthConnect = app.liftodroid.health.HealthConnectManager(context)
     /** Keeps the LiftoDroid watch app supplied with the API key and units (no-op without a watch). */
     val watchBridge = app.liftodroid.wear.WatchBridge(context, settings)
+    /** Companion mode, phase B: heart rate and bar speed streamed from the watch for the Live screen. */
+    val telemetry by lazy { app.liftodroid.wear.LiveTelemetry(context, workouts, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)) }
     /** Companion mode: the live link to the LiftoDroid watch app (no-op unless it's on in Settings). */
     val companion = app.liftodroid.wearsync.CompanionLink(
         context, workouts, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),

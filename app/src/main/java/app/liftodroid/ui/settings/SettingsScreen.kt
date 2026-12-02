@@ -37,6 +37,8 @@ import app.liftodroid.ui.sensor.trainingSummary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,6 +98,8 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
         companionBuzz = prefs?.companionBuzz ?: BuzzOn.WATCH,
         onCompanionOn = { on -> scope.launch { app.settings.setCompanionMode(on) } },
         onCompanionBuzz = { b -> scope.launch { app.settings.setCompanionBuzz(b) } },
+        maxHeartRate = prefs?.maxHeartRate ?: 190,
+        onMaxHeartRate = { v -> scope.launch { app.settings.setMaxHeartRate(v) } },
         showImages = prefs?.showExerciseImages ?: true,
         reduceTransparency = prefs?.reduceTransparency ?: false,
         unitPref = prefs?.unitPref ?: UnitPref.AUTO,
@@ -236,6 +240,8 @@ fun SettingsContent(
     companionBuzz: BuzzOn = BuzzOn.WATCH,
     onCompanionOn: (Boolean) -> Unit = {},
     onCompanionBuzz: (BuzzOn) -> Unit = {},
+    maxHeartRate: Int = 190,
+    onMaxHeartRate: (Int) -> Unit = {},
 ) {
     val c = Flow.colors
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -362,6 +368,15 @@ fun SettingsContent(
                 )
                 Text("Rest buzz while together", style = Flow.type.bodyLg, color = c.textPrimary)
                 Segmented(BuzzOn.entries.map { it to it.label }, companionBuzz, onCompanionBuzz)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Max heart rate", style = Flow.type.bodyLg, color = c.textPrimary)
+                        Text("Sets the zones on the Live screen", style = Flow.type.caption, color = c.textSecondary)
+                    }
+                    app.liftodroid.ui.components.FlowTonalIconButton(androidx.compose.material.icons.Icons.Rounded.Remove, "Lower max heart rate", { onMaxHeartRate(maxHeartRate - 1) }, size = 40.dp)
+                    Text("$maxHeartRate", style = Flow.type.titleMd, color = c.textPrimary, modifier = Modifier.padding(horizontal = FlowSpace.s12))
+                    app.liftodroid.ui.components.FlowTonalIconButton(androidx.compose.material.icons.Icons.Rounded.Add, "Raise max heart rate", { onMaxHeartRate(maxHeartRate + 1) }, size = 40.dp)
+                }
             }
         }
 

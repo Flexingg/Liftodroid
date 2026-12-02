@@ -158,6 +158,20 @@ together they share one live workout:
 * **Notifications:** a workout started on the other device offers "follow it here". If the phone finishes a workout
   the watch mirrored, the watch still saves its heart-rate session to Health Connect and shows its summary.
 
+### Live view on the phone
+
+With the watch connected, the heart-monitor button in the workout header opens **Live**: the phone as a second
+screen while the watch is on your wrist (portrait, or split in two in landscape for a phone propped on the rack).
+
+* The set you're on (or the rest ring with the next set, +30 s and Skip), and the reps the watch is counting.
+* Heart rate for the whole workout, coloured by zone (from Settings → Watch companion → Max heart rate) with rest
+  periods shaded, and how far it has come down since the rest started.
+* The current set's bar-speed trace, a bar per rep (amber once it has slowed 20 % off the best) and the loss.
+
+The watch streams only while Live is open: the phone sends `/liftodroid/telemetry-sub` every 20 s and the watch
+answers with one small `LiveFrame` a second (`/liftodroid/telemetry`: heart rate, calories, the set's reps and the
+new trace points), stopping 45 s after the last request. The screen stays on while Live is showing.
+
 The protocol lives in `:core` (`wearsync/Companion.kt`, `CompanionLink.kt`), shared by both apps; the mirror and
 forwarding rules are in `WorkoutRepository` and tested two-repositories-back-to-back in `CompanionMirrorTest`.
 

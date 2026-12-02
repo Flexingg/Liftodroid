@@ -109,6 +109,18 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
     private var lastT = 0L
     private var lastRecount = 0L
     private var reps: List<RepSpan> = emptyList()
+    /** The live speed trace at ~10 Hz, for the phone's Live screen (companion mode). Newest last. */
+    private val trace = java.util.concurrent.ConcurrentLinkedDeque<app.liftodroid.wearsync.TracePt>()
+    private var lastTraceT = 0L
+
+    /** Trace points after [t] (at most the last 30 s). */
+    fun traceSince(t: Long): List<app.liftodroid.wearsync.TracePt> = trace.filter { it.t > t }
+
+    /** The set's reps with their speeds, for the phone. */
+    fun repMarks(): List<app.liftodroid.wearsync.RepMark> {
+        val u = _ui.value
+        return reps.mapIndexed { i, r -> app.liftodroid.wearsync.RepMark(r.startMs, r.endMs, u.speeds.getOrNull(i) ?: 0f) }
+    }
 
     /**
      * Start tracking the set [setId] of [exercise]. Idempotent for the same set. [startDelayMs] = counting starts
@@ -142,6 +154,7 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
         counting.reset(); pitch.reset(); roll.reset(); lobesFinder = ConcentricLobes()
         trackers = HashMap(MotionAxis.entries.associate { ChannelId(src, it) to SwingTracker(it) })
         lobes.clear(); reps = emptyList(); hasRot = false; lastT = 0L
+        trace.clear(); lastTraceT = 0L
         _ui.value = RepUi(
             tracking = true, setId = setId, stage = model?.stage ?: LearnStage.NEW, manual = manual,
             phase = if (countFrom > 0L) RepPhase.ARMING else RepPhase.COUNTING, countsFromMs = countFrom,
@@ -242,6 +255,11 @@ class WristRepTracker(context: Context, private val cache: CacheDao, private val
         trackers[ChannelId(src, MotionAxis.PITCH)]?.feed(t, p)
         trackers[ChannelId(src, MotionAxis.ROLL)]?.feed(t, r)
         lobesFinder.feed(t, v)?.let(lobes::add)
+        if (t - lastTraceT >= 100) {
+            lastTraceT = t
+            trace.addLast(app.liftodroid.wearsync.TracePt(t, v))
+            while (trace.size > 300) trace.pollFirst()
+        }
         if (t - lastRecount >= 250) { lastRecount = t; recount() }
     }
 

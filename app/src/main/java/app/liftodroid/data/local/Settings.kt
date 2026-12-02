@@ -51,6 +51,8 @@ data class UserPrefs(
     val companionMode: Boolean = false,
     /** Which device buzzes for rest while they're connected. */
     val companionBuzz: app.liftodroid.wearsync.BuzzOn = app.liftodroid.wearsync.BuzzOn.WATCH,
+    /** For heart-rate zones on the Live screen. */
+    val maxHeartRate: Int = 190,
 ) {
     val unitPref: app.liftodroid.domain.UnitPref get() = app.liftodroid.domain.UnitPref.fromKey(units)
 }
@@ -115,6 +117,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
             syncHealthConnect = it[SYNC_HEALTH_CONNECT] ?: true,
             companionMode = it[COMPANION] ?: false,
             companionBuzz = app.liftodroid.wearsync.BuzzOn.fromKey(it[COMPANION_BUZZ]),
+            maxHeartRate = it[MAX_HR] ?: 190,
             activeGymProfile = it[ACTIVE_GYM_PROFILE] ?: "Default Gym",
             airpodsLocation = it[AIRPODS_LOCATION] ?: "ears",
             phoneLocation = it[PHONE_LOCATION] ?: "wrist",
@@ -193,6 +196,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
     suspend fun setSyncHealthConnect(sync: Boolean) = ds.edit { it[SYNC_HEALTH_CONNECT] = sync }
     suspend fun setCompanionMode(on: Boolean) = ds.edit { it[COMPANION] = on }
     suspend fun setCompanionBuzz(b: app.liftodroid.wearsync.BuzzOn) = ds.edit { it[COMPANION_BUZZ] = b.key }
+    suspend fun setMaxHeartRate(bpm: Int) = ds.edit { it[MAX_HR] = bpm.coerceIn(140, 230) }
     suspend fun setActiveGymProfile(profile: String) = ds.edit { it[ACTIVE_GYM_PROFILE] = profile }
     suspend fun setAirpodsLocation(location: String) = ds.edit { it[AIRPODS_LOCATION] = location }
     suspend fun setPhoneLocation(location: String) = ds.edit { it[PHONE_LOCATION] = location }
@@ -333,6 +337,7 @@ class SettingsStore(private val context: Context, private val clientVersion: Str
         val SYNC_HEALTH_CONNECT = booleanPreferencesKey("sync_health_connect")
         val COMPANION = booleanPreferencesKey("companion_mode")
         val COMPANION_BUZZ = stringPreferencesKey("companion_buzz")
+        val MAX_HR = androidx.datastore.preferences.core.intPreferencesKey("max_heart_rate")
         val ACTIVE_GYM_PROFILE = stringPreferencesKey("active_gym_profile")
         val AIRPODS_LOCATION = stringPreferencesKey("sensor_airpods_location")
         val PHONE_LOCATION = stringPreferencesKey("sensor_phone_location")
