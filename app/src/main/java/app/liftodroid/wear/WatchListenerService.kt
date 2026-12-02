@@ -47,6 +47,9 @@ class WatchListenerService : WearableListenerService() {
         events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(app.liftodroid.wearsync.CompanionPaths.LIVE_PREFIX) == true }
             .map { it.dataItem.freeze() }
             .forEach { runBlocking { c.companion.onDataItem(it) } }
+        events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(app.liftodroid.report.SessionDigest.PATH_PREFIX) == true }
+            .mapNotNull { it.dataItem.data?.let(app.liftodroid.report.SessionDigest::decode) }
+            .forEach { runBlocking { c.sessions.saveDigest(it) } }
         val items = events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path?.startsWith(WearPaths.HEALTH_PREFIX) == true }
             .map { it.dataItem.freeze() }
         if (items.isEmpty()) return

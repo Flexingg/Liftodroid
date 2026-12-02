@@ -81,7 +81,9 @@ See [docs/05-wear-os.md](docs/05-wear-os.md).
 **Companion mode** (phone Settings → Watch companion): with both around, one live workout shows on both, and a tap
 on either is carried out once by the device that started it. The phone's **Live** view turns it into a second
 screen: heart rate with zones and rests, the set's bar speed rep by rep; and the watch becomes the phone rep
-counter's wrist sensor next to the AirPods, sharing what each learns per lift. Apart, each works on its own. See
+counter's wrist sensor next to the AirPods, sharing what each learns per lift; and after the workout a **session
+report** shows every rep's speed, velocity loss, heart rate and recovery per set, and a load–speed estimate of your
+max. Apart, each works on its own. See
 [docs/05-wear-os.md](docs/05-wear-os.md#companion-mode-phone--watch-together).
 
 The workout engine (API client, offline outbox, merge rules, set-flow state machine, Health Connect writer) lives in

@@ -288,7 +288,8 @@ class WearViewModel(app: Application) : AndroidViewModel(app) {
         val rest = p.rest.autoRestFor(t.restSec, t.isWarmup)
         c.reps.end()
         val measured = c.reps.result(t.setId)?.second
-        controller.log(ui.active, t, draft.toCompleted(), rest, measured)
+        val speeds = c.reps.ui.value.takeIf { it.setId == t.setId }?.speeds.orEmpty()
+        controller.log(ui.active, t, draft.toCompleted(), rest, measured, speeds)
         // Whatever was logged is what the counter learns from (a corrected count is the best lesson).
         if (ui.flow is SetFlowState.Ready) c.reps.learn(t.setId, draft.reps)
         c.restAlarm.confirm()
