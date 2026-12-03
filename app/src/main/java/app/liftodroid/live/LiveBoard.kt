@@ -8,14 +8,16 @@ import app.liftodroid.wear.LiveData
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
-/** "5 reps × 100 kg", "3–5+ reps × 60 kg", "5 reps". */
+/** "5 reps × 100 kg", "3–5+ reps × 60 kg", "5 reps", "60 s hold". Unloaded sets show no weight. */
 fun SetTarget.prescription(): String {
+    val w = weight?.takeIf { it.value > 0 }?.display()
+    if (holdSec != null) return listOfNotNull("$holdSec s hold", w).joinToString(" × ")
     val r = when {
         reps == null -> "—"
         minReps != null && minReps != reps -> "$minReps–$reps"
         else -> reps.toString()
     } + if (isAmrap) "+" else ""
-    return listOfNotNull("$r reps", weight?.display()).joinToString(" × ")
+    return listOfNotNull(if (r == "1") "1 rep" else "$r reps", w).joinToString(" × ")
 }
 
 /** The set after [currentSetId] still to do: the next one down the list, else the first one left above it. */
@@ -24,6 +26,9 @@ fun nextAfter(targets: List<SetTarget>, currentSetId: String?): SetTarget? {
     val at = targets.indexOfFirst { it.setId == currentSetId }
     return left.firstOrNull { targets.indexOf(it) > at } ?: left.firstOrNull()
 }
+
+/** JSON has no NaN or infinity (a browser's JSON.parse rejects the whole answer), so those become 0. */
+private fun Float.finite() = if (isFinite()) this else 0f
 
 @Serializable
 data class BoardSet(val exercise: String, val label: String, val prescription: String, val warmup: Boolean)
@@ -88,13 +93,13 @@ data class Board(
                 restTotalSec = if (resting) active.restTotalSec else 0,
                 hr = live.hr.lastOrNull()?.takeIf { now - it.t < 15_000 }?.bpm,
                 maxHr = maxHr,
-                kcal = live.kcal?.roundToInt(),
+                kcal = live.kcal?.takeIf { it.isFinite() }?.roundToInt(),
                 hrSeries = series,
                 rests = live.rests.map { listOf(it.start, it.end) },
                 reps = if (tracksThis || resting) live.reps.size else 0,
-                speeds = if (tracksThis || resting) live.reps.map { it.speed } else emptyList(),
+                speeds = if (tracksThis || resting) live.reps.map { it.speed.finite() } else emptyList(),
                 lossPct = if (tracksThis || resting) live.lossPct else null,
-                trace = if (tracksThis || resting) live.trace.takeLast(300).map { it.v } else emptyList(),
+                trace = if (tracksThis || resting) live.trace.takeLast(300).map { it.v.finite() } else emptyList(),
                 counting = tracksThis && live.tracking,
                 watchStreaming = now - live.lastFrameAt < 5_000,
             )

@@ -93,6 +93,42 @@ class LiveCastTest {
         assertNull(server.running.value)
     }
 
+    @Test fun nanFromTheWatchStillGivesValidJson() {
+        val now = t0 + 600_000
+        val live = LiveData(setId = "a2", tracking = true, reps = listOf(app.liftodroid.wearsync.RepMark(1, 2, Float.NaN)),
+            trace = listOf(app.liftodroid.wearsync.TracePt(1, Float.NaN), app.liftodroid.wearsync.TracePt(2, 0.4f)), kcal = Double.NaN)
+        val json = Json.encodeToString(Board.serializer(), Board.build(active(), live, 190, WeightUnit.KG, now))
+        assertTrue(!json.contains("NaN"))
+        assertEquals(listOf(0f, 0.4f), Json.decodeFromString(Board.serializer(), json).trace)
+    }
+
+    @Test fun timedAndUnloadedSetsReadRight() {
+        val plank = SetFlow.targets(workout, unit = WeightUnit.KG).first().copy(holdSec = 60, weight = app.liftodroid.domain.Weight(0.0, WeightUnit.LB), reps = 1)
+        assertEquals("60 s hold", plank.prescription())
+        assertEquals("1 rep", plank.copy(holdSec = null).prescription())
+    }
+
+    @Test fun answersABrowserStyleRequest() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val repo = WorkoutRepository(FakeServer().apply { online = false }.api(), FakeWorkoutDao(), FakeCacheDao(), scheduler = {}, now = { System.currentTimeMillis() })
+        repo.start(workout)
+        val tele = LiveTelemetry(ctx, repo, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        val server = LiveCastServer(ctx, repo, tele, SettingsStore(ctx, "test"), address = { "127.0.0.1" })
+        val r = server.start()!!
+        try {
+            // A real browser sends a dozen headers and reads until the server closes: the whole answer must arrive.
+            java.net.Socket("127.0.0.1", r.port).use { sock ->
+                sock.soTimeout = 3_000
+                val headers = (1..12).joinToString("") { "X-Header-$it: ${"v".repeat(40)}\r\n" }
+                sock.getOutputStream().write("GET /state?${r.url.substringAfter('?')} HTTP/1.1\r\nHost: 127.0.0.1\r\n$headers\r\n".toByteArray())
+                val all = sock.getInputStream().readBytes().decodeToString()
+                assertTrue(all.startsWith("HTTP/1.1 200 OK"))
+                val body = all.substringAfter("\r\n\r\n")
+                assertEquals("set", Json { ignoreUnknownKeys = true }.decodeFromString(Board.serializer(), body).phase)
+            }
+        } finally { server.stop() }
+    }
+
     private fun get(u: String): Pair<Int, String> {
         val c = URL(u).openConnection() as HttpURLConnection
         c.connectTimeout = 3_000; c.readTimeout = 3_000

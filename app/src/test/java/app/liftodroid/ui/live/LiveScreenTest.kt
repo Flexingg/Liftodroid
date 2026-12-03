@@ -20,6 +20,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,7 +73,7 @@ class LiveScreenTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
-                LiveScreen(flow, data(), maxHr = 190, watchLinked = true, onEvent = onEvent, onClose = {}, next = bench)
+                LiveScreen(flow, data(), maxHr = 190, watchLinked = true, onEvent = onEvent, onClose = {}, next = bench, bottomInset = 96.dp)
             }
         }
         compose.mainClock.advanceTimeBy(1_500)

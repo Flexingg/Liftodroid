@@ -124,6 +124,8 @@ fun LiveScreen(
     cast: app.liftodroid.live.LiveCastServer.Running? = null,
     onCastStart: () -> Boolean = { false },
     onCastStop: () -> Unit = {},
+    /** Space the app's floating navigation bar takes at the bottom, to keep the cards clear of it. */
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     var castOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (castOpen) CastSheet(cast, onCastStart, onCastStop, onDismiss = { castOpen = false })
@@ -143,22 +145,25 @@ fun LiveScreen(
     ) {
         val landscape = maxWidth > maxHeight
         val compact = maxHeight < 480.dp
-        Column(Modifier.fillMaxSize().padding(FlowSpace.screenMargin)) {
+        // Landscape has no room to scroll, so it stops above the navigation bar instead.
+        Column(Modifier.fillMaxSize().padding(FlowSpace.screenMargin).padding(bottom = if (landscape) bottomInset else 0.dp)) {
             LiveTopBar(live, maxHr, now, watchLinked, onClose, ask, casting = cast != null, onCast = { castOpen = true })
             Spacer(Modifier.height(FlowSpace.s12))
             if (landscape) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
                     Box(Modifier.weight(0.42f).fillMaxHeight()) { Hero(flow, live, now, onEvent, Modifier.fillMaxSize(), compact = compact, next = next) }
                     Column(Modifier.weight(0.58f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
-                        HrCard(live, maxHr, now, Modifier.weight(1f))
                         VelocityCard(live, Modifier.weight(1f))
+                        HrCard(live, maxHr, now, Modifier.weight(1f))
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
                     Hero(flow, live, now, onEvent, Modifier.fillMaxWidth().height(360.dp), next = next)
+                    VelocityCard(live, Modifier.fillMaxWidth().height(240.dp))
                     HrCard(live, maxHr, now, Modifier.fillMaxWidth().height(220.dp))
-                    VelocityCard(live, Modifier.fillMaxWidth().height(220.dp))
+                    // Room to scroll the last card clear of the floating navigation bar.
+                    Spacer(Modifier.height(bottomInset))
                 }
             }
         }
@@ -393,7 +398,7 @@ private fun VelocityCard(live: LiveData, modifier: Modifier) {
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 3))
                         }
                     }
-                    Text("${live.reps.size} reps · best ${"%.2f".format(best)} m/s", style = Flow.type.caption, color = c.textSecondary, maxLines = 1)
+                    Text("${live.reps.size} rep${if (live.reps.size == 1) "" else "s"} · best ${"%.2f".format(best)} m/s", style = Flow.type.caption, color = c.textSecondary, maxLines = 1)
                 }
             }
         }
