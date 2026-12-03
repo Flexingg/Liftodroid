@@ -61,6 +61,9 @@ import app.liftodroid.ui.theme.FlowSpace
 import app.liftodroid.ui.workout.SetFlowEvent
 import app.liftodroid.ui.workout.SetFlowState
 import app.liftodroid.ui.workout.SetTarget
+import app.liftodroid.live.prescription
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import app.liftodroid.wear.HrPt
 import app.liftodroid.wear.LiveData
 import app.liftodroid.wear.RestSpan
@@ -115,7 +118,15 @@ fun LiveScreen(
     onClose: () -> Unit,
     subscribe: suspend () -> Unit = {},
     ask: app.liftodroid.wear.AskResult? = null,
+    /** The set after the one on the card, for the "Up next" bar. */
+    next: SetTarget? = null,
+    /** "Show on another screen": the phone's web server, if it's running. */
+    cast: app.liftodroid.live.LiveCastServer.Running? = null,
+    onCastStart: () -> Boolean = { false },
+    onCastStop: () -> Unit = {},
 ) {
+    var castOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (castOpen) CastSheet(cast, onCastStart, onCastStop, onDismiss = { castOpen = false })
     BackHandler(onBack = onClose)
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -133,11 +144,11 @@ fun LiveScreen(
         val landscape = maxWidth > maxHeight
         val compact = maxHeight < 480.dp
         Column(Modifier.fillMaxSize().padding(FlowSpace.screenMargin)) {
-            LiveTopBar(live, maxHr, now, watchLinked, onClose, ask)
+            LiveTopBar(live, maxHr, now, watchLinked, onClose, ask, casting = cast != null, onCast = { castOpen = true })
             Spacer(Modifier.height(FlowSpace.s12))
             if (landscape) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
-                    Box(Modifier.weight(0.42f).fillMaxHeight()) { Hero(flow, live, now, onEvent, Modifier.fillMaxSize(), compact = compact) }
+                    Box(Modifier.weight(0.42f).fillMaxHeight()) { Hero(flow, live, now, onEvent, Modifier.fillMaxSize(), compact = compact, next = next) }
                     Column(Modifier.weight(0.58f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
                         HrCard(live, maxHr, now, Modifier.weight(1f))
                         VelocityCard(live, Modifier.weight(1f))
@@ -145,7 +156,7 @@ fun LiveScreen(
                 }
             } else {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(FlowSpace.s12)) {
-                    Hero(flow, live, now, onEvent, Modifier.fillMaxWidth().height(320.dp))
+                    Hero(flow, live, now, onEvent, Modifier.fillMaxWidth().height(360.dp), next = next)
                     HrCard(live, maxHr, now, Modifier.fillMaxWidth().height(220.dp))
                     VelocityCard(live, Modifier.fillMaxWidth().height(220.dp))
                 }
@@ -155,7 +166,10 @@ fun LiveScreen(
 }
 
 @Composable
-private fun LiveTopBar(live: LiveData, maxHr: Int, now: Long, watchLinked: Boolean, onClose: () -> Unit, ask: app.liftodroid.wear.AskResult? = null) {
+private fun LiveTopBar(
+    live: LiveData, maxHr: Int, now: Long, watchLinked: Boolean, onClose: () -> Unit, ask: app.liftodroid.wear.AskResult? = null,
+    casting: Boolean = false, onCast: () -> Unit = {},
+) {
     val c = Flow.colors
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         FlowTonalIconButton(Icons.Rounded.Close, "Close live view", onClose, size = 44.dp)
@@ -165,6 +179,9 @@ private fun LiveTopBar(live: LiveData, maxHr: Int, now: Long, watchLinked: Boole
             val status = liveStatus(live, now, watchLinked, ask)
             Text(status, style = Flow.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        FlowTonalIconButton(if (casting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+            if (casting) "Showing on another screen" else "Show on another screen", onCast, size = 44.dp)
+        Spacer(Modifier.width(FlowSpace.s12))
         val bpm = live.hr.lastOrNull()?.takeIf { now - it.t < 15_000 }?.bpm
         val zc = if (bpm != null) zoneColor(hrZone(bpm, maxHr)) else c.textTertiary
         Icon(Icons.Rounded.Favorite, null, tint = zc, modifier = Modifier.size(22.dp))
@@ -190,15 +207,15 @@ internal fun liveStatus(live: LiveData, now: Long, watchLinked: Boolean, ask: ap
 }
 
 @Composable
-private fun Hero(flow: SetFlowState?, live: LiveData, now: Long, onEvent: (SetFlowEvent) -> Unit, modifier: Modifier, compact: Boolean = false) {
+private fun Hero(flow: SetFlowState?, live: LiveData, now: Long, onEvent: (SetFlowEvent) -> Unit, modifier: Modifier, compact: Boolean = false, next: SetTarget? = null) {
     val c = Flow.colors
     Box(modifier.flowCard(FlowRadius.card).padding(FlowSpace.s16), contentAlignment = Alignment.Center) {
         AnimatedContent(flow?.phaseKey ?: "none", label = "live-hero") { _ ->
             when (flow) {
                 is SetFlowState.Resting -> RestHero(flow, live, now, onEvent, compact)
-                is SetFlowState.Ready -> SetHero(flow.target, live)
-                is SetFlowState.Logging -> SetHero(flow.target, live)
-                is SetFlowState.Holding -> SetHero(flow.target, live)
+                is SetFlowState.Ready -> SetHero(flow.target, live, next)
+                is SetFlowState.Logging -> SetHero(flow.target, live, next)
+                is SetFlowState.Holding -> SetHero(flow.target, live, next)
                 SetFlowState.Complete -> Text("All sets done", style = Flow.type.display, color = c.success, textAlign = TextAlign.Center)
                 null -> Text("—", style = Flow.type.display, color = c.textTertiary)
             }
@@ -206,17 +223,9 @@ private fun Hero(flow: SetFlowState?, live: LiveData, now: Long, onEvent: (SetFl
     }
 }
 
-private fun SetTarget.prescription(): String {
-    val reps = when {
-        reps == null -> "—"
-        minReps != null && minReps != reps -> "$minReps–$reps"
-        else -> reps.toString()
-    } + if (isAmrap) "+" else ""
-    return listOfNotNull("$reps reps", weight?.display()).joinToString(" × ")
-}
 
 @Composable
-private fun SetHero(t: SetTarget, live: LiveData) {
+private fun SetHero(t: SetTarget, live: LiveData, next: SetTarget? = null) {
     val c = Flow.colors
     val trackingThis = live.setId == t.setId && (live.tracking || live.reps.isNotEmpty())
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -234,6 +243,24 @@ private fun SetHero(t: SetTarget, live: LiveData) {
                 style = Flow.type.caption, color = c.textSecondary,
             )
         }
+        next?.let { Spacer(Modifier.height(FlowSpace.s8)); UpNext(it) }
+    }
+}
+
+/** A slim bar under the set: what comes after it. */
+@Composable
+internal fun UpNext(n: SetTarget) {
+    val c = Flow.colors
+    Row(
+        Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .padding(horizontal = FlowSpace.s16, vertical = 10.dp)
+            .semantics { contentDescription = "Up next: ${n.exerciseName}, ${n.prescription()}" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8),
+    ) {
+        Text("UP NEXT", style = Flow.type.caption, color = c.accent)
+        Text(n.exerciseName, style = Flow.type.label, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(n.prescription(), style = Flow.type.label, color = c.textSecondary, maxLines = 1)
     }
 }
 

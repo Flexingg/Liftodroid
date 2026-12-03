@@ -106,4 +106,22 @@ class CompanionMirrorTest {
         assertEquals(mine, follower.active.first()!!.workout.startTime)
         assertFalse(follower.active.first()!!.mirrored)
     }
+
+    @Test fun `the same workout picked up from Liftosaur turns into a live mirror`() = runTest {
+        wire()
+        owner.start(preview)
+        // The phone opened and synced the workout from Liftosaur: a local copy with the same start time, nothing queued.
+        follower.adoptRemote(owner.active.first()!!.workout)
+        assertFalse(follower.active.first()!!.mirrored)
+        owner.logSet("aaaaaa", "squat", done, restSec = 180)
+        syncToFollower()
+        val a = follower.active.first()!!
+        assertTrue(a.mirrored)
+        assertEquals(1, a.workout.entries[0].sets.count { it.completed != null })
+        assertTrue(a.restEndsAtMs > 0)
+        // And from now on the follower's taps go to the owner.
+        follower.logSet("bbbbbb", "squat", done, restSec = 180)
+        assertTrue(followerDao.pending().isEmpty())
+        assertTrue(sent.any { it is CompanionCommand.LogSet })
+    }
 }

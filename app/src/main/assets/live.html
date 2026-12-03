@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiftoDroid Live</title>
+<style>
+  :root {
+    --bg: #121014; --card: #201c24; --text: #f3eef6; --muted: #b3abb9; --faint: #6f6876; --line: #34303a;
+    --accent: #d3bbff; --rest: #5fd4c4; --ok: #7ddc8f; --warn: #ffb870; --bad: #ff8a80; --z1: #8a8490;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Google Sans", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { padding: 2vmin; display: flex; flex-direction: column; gap: 2vmin; }
+  header { display: flex; align-items: center; gap: 2vmin; }
+  header .title { flex: 1; min-width: 0; }
+  header h1 { margin: 0; font-size: 3.2vmin; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .sub { color: var(--muted); font-size: 2vmin; }
+  .hr { display: flex; align-items: baseline; gap: 1vmin; font-variant-numeric: tabular-nums; }
+  .hr .heart { font-size: 4vmin; }
+  .hr .bpm { font-size: 7vmin; font-weight: 700; line-height: 1; }
+  .hr .kcal { color: var(--muted); font-size: 2.2vmin; margin-left: 1.5vmin; }
+  main { flex: 1; display: grid; gap: 2vmin; min-height: 0; grid-template-columns: 42fr 58fr; grid-template-rows: 1fr 1fr; }
+  .card { background: var(--card); border-radius: 3.5vmin; padding: 2.5vmin; min-height: 0; display: flex; flex-direction: column; }
+  .hero { grid-row: 1 / 3; align-items: center; justify-content: center; text-align: center; gap: 1.2vmin; }
+  .ex { font-size: 4.4vmin; font-weight: 600; }
+  .label { color: var(--accent); font-size: 2.8vmin; font-weight: 600; }
+  .label.warm { color: var(--warn); }
+  .rx { font-size: 7vmin; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .count { font-size: 16vmin; font-weight: 800; color: var(--accent); line-height: 1; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 2.2vmin; }
+  .ring { position: relative; width: 34vmin; height: 34vmin; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .t { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .ring .clock { font-size: 9vmin; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .next { margin-top: 1.5vmin; width: 100%; background: #2b2631; border-radius: 2.5vmin; padding: 1.6vmin 2.2vmin;
+    display: flex; gap: 1.5vmin; align-items: baseline; justify-content: center; flex-wrap: wrap; }
+  .next .k { color: var(--accent); font-weight: 700; font-size: 2.2vmin; text-transform: uppercase; letter-spacing: .08em; }
+  .next .v { font-size: 2.8vmin; }
+  .next .p { color: var(--muted); font-size: 2.6vmin; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 1vmin; }
+  .head h2 { margin: 0; font-size: 2.6vmin; font-weight: 600; }
+  .head .m { color: var(--muted); font-size: 2.2vmin; font-variant-numeric: tabular-nums; }
+  /* Charts sit in boxes the layout sizes; the canvas fills its box and never feeds back into the layout. */
+  .box { position: relative; flex: 1; min-width: 0; min-height: 0; }
+  .box canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .speed { display: flex; gap: 2vmin; flex: 1; min-height: 0; }
+  .empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 2.2vmin; text-align: center; }
+  .off { position: fixed; bottom: 1.5vmin; right: 2vmin; color: var(--faint); font-size: 1.8vmin; }
+  @media (orientation: portrait) {
+    main { grid-template-columns: 1fr; grid-template-rows: auto 1fr 1fr; }
+    .hero { grid-row: auto; padding: 4vmin 2.5vmin; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><h1 id="title">LiftoDroid Live</h1><div class="sub" id="sub">Connecting to your phone…</div></div>
+  <div class="hr"><span class="heart" id="heart">♥</span><span class="bpm" id="bpm">--</span><span class="kcal" id="kcal"></span></div>
+</header>
+<main>
+  <section class="card hero" id="hero"></section>
+  <section class="card"><div class="head"><h2>Heart rate</h2><span class="m" id="hrm"></span></div><div class="box"><canvas id="hrc"></canvas></div></section>
+  <section class="card"><div class="head"><h2>Bar speed</h2><span class="m" id="loss"></span></div><div class="speed"><div class="box"><canvas id="tr"></canvas></div><div class="box" style="flex:.5"><canvas id="bars"></canvas></div></div></section>
+</main>
+<div class="off" id="off"></div>
+<script>
+const key = new URLSearchParams(location.search).get('k') || '';
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let b = null, skew = 0, lastOk = 0;
+
+function zone(bpm, max) { const f = bpm / max; return f < .6 ? 1 : f < .7 ? 2 : f < .8 ? 3 : f < .9 ? 4 : 5; }
+function zoneColor(z) { return [css('--z1'), css('--rest'), css('--ok'), css('--warn'), css('--bad')][z - 1]; }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fit(c) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1; c.width = Math.max(1, r.width * d); c.height = Math.max(1, r.height * d); const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); return [x, r.width, r.height]; }
+
+function nextBar(n) {
+  if (!n) return '';
+  return `<div class="next"><span class="k">Up next</span><span class="v">${esc(n.exercise)}</span><span class="p">${esc(n.prescription)}</span></div>`;
+}
+
+function renderHero() {
+  const h = document.getElementById('hero'), now = Date.now() + skew;
+  if (!b || b.phase === 'none') { h.innerHTML = '<div class="empty">No workout running on the phone</div>'; return; }
+  if (b.phase === 'rest') {
+    const left = Math.max(0, b.restEndsAt - now), tot = Math.max(1, b.restTotalSec * 1000), f = Math.min(1, left / tot);
+    const s = Math.ceil(left / 1000), C = 2 * Math.PI * 45;
+    h.innerHTML = `<div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="none" stroke="${css('--line')}" stroke-width="7"/>
+      <circle cx="50" cy="50" r="45" fill="none" stroke="${css('--rest')}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${C * f} ${C}"/></svg>
+      <div class="t"><div class="clock">${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</div><div class="hint">rest</div></div></div>${nextBar(b.next)}`;
+    return;
+  }
+  if (b.phase === 'done') { h.innerHTML = '<div class="ex" style="color:var(--ok)">All sets done</div>'; return; }
+  const c = b.current;
+  h.innerHTML = `<div class="ex">${esc(c.exercise)}</div><div class="label ${c.warmup ? 'warm' : ''}">${esc(c.label)}</div>
+    <div class="rx">${esc(c.prescription)}</div>
+    ${b.counting || b.reps > 0 ? `<div class="count">${b.reps}</div><div class="hint">${b.counting ? 'Counting on your wrist' : 'Counted on your wrist'}</div>` : ''}
+    ${nextBar(b.next)}`;
+}
+
+function renderHr() {
+  const c = document.getElementById('hrc'), [x, w, h] = fit(c);
+  x.clearRect(0, 0, w, h);
+  const s = b ? b.hrSeries : [];
+  if (s.length < 2) { x.fillStyle = css('--faint'); x.font = `${Math.max(12, h / 10)}px sans-serif`; x.textAlign = 'center'; x.fillText('Heart rate appears once your watch is streaming', w / 2, h / 2); document.getElementById('hrm').textContent = ''; return; }
+  const t0 = Math.min(b.started || s[0][0], s[0][0]), t1 = Math.max(Date.now() + skew, s[s.length - 1][0]);
+  const lo = b.maxHr * .4, hi = b.maxHr, X = t => (t - t0) / (t1 - t0) * w, Y = v => h * (1 - Math.min(1, Math.max(0, (v - lo) / (hi - lo))));
+  x.fillStyle = 'rgba(95,212,196,.14)';
+  b.rests.forEach(([a, e]) => { const p = X(a), q = X(Math.min(e, t1)); if (q > p) x.fillRect(p, 0, q - p, h); });
+  x.strokeStyle = css('--line'); x.lineWidth = 1;
+  [.6, .7, .8, .9].forEach(f => { const y = Y(b.maxHr * f); x.beginPath(); x.moveTo(0, y); x.lineTo(w, y); x.stroke(); });
+  x.lineWidth = 3; x.lineCap = 'round';
+  for (let i = 1; i < s.length; i++) {
+    if (s[i][0] - s[i - 1][0] > 60000) continue;
+    x.strokeStyle = zoneColor(zone(s[i][1], b.maxHr));
+    x.beginPath(); x.moveTo(X(s[i - 1][0]), Y(s[i - 1][1])); x.lineTo(X(s[i][0]), Y(s[i][1])); x.stroke();
+  }
+  const v = s.map(p => p[1]);
+  document.getElementById('hrm').textContent = `avg ${Math.round(v.reduce((a, c) => a + c, 0) / v.length)} · max ${Math.max(...v)}`;
+}
+
+function renderSpeed() {
+  const [x, w, h] = fit(document.getElementById('tr')), [y, bw, bh] = fit(document.getElementById('bars'));
+  x.clearRect(0, 0, w, h); y.clearRect(0, 0, bw, bh);
+  const tr = b ? b.trace : [], sp = b ? b.speeds : [];
+  document.getElementById('loss').textContent = b && b.lossPct != null ? `loss ${b.lossPct}%` : '';
+  document.getElementById('loss').style.color = !b || b.lossPct == null ? '' : b.lossPct >= 30 ? css('--bad') : b.lossPct >= 20 ? css('--warn') : css('--ok');
+  if (tr.length < 2 && !sp.length) { x.fillStyle = css('--faint'); x.font = `${Math.max(12, h / 10)}px sans-serif`; x.textAlign = 'center'; x.fillText('Start a set on your watch to see each rep', w / 2, h / 2); return; }
+  if (tr.length >= 2) {
+    const m = Math.max(.1, ...tr);
+    x.strokeStyle = css('--accent'); x.lineWidth = 2.5; x.beginPath();
+    tr.forEach((v, i) => { const px = i / (tr.length - 1) * w, py = h * (1 - Math.max(0, v) / m); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.stroke();
+  }
+  if (sp.length) {
+    const best = Math.max(...sp), gap = 4, bwid = Math.min(bh / 3, Math.max(2, (bw - gap * (sp.length - 1)) / sp.length));
+    sp.forEach((v, i) => { const hh = best > 0 ? v / best * (bh - 20) : 0; y.fillStyle = best > 0 && v / best <= .8 ? css('--warn') : css('--accent'); y.beginPath(); y.roundRect(i * (bwid + gap), bh - 20 - hh, bwid, hh, Math.min(10, bwid / 3)); y.fill(); });
+    y.fillStyle = css('--muted'); y.font = `${Math.max(13, Math.round(bh / 16))}px sans-serif`; y.textAlign = 'left'; y.fillText(`${sp.length} reps · best ${best.toFixed(2)} m/s`, 0, bh - 4);
+  }
+}
+
+function renderTop() {
+  document.getElementById('title').textContent = b && b.title ? b.title : 'LiftoDroid Live';
+  const mins = b && b.started ? Math.floor((Date.now() + skew - b.started) / 60000) : null;
+  document.getElementById('sub').textContent = !b ? 'Connecting to your phone…' : [mins != null ? `${mins} min` : null, b.watchStreaming ? 'Streaming from your watch' : 'Watch not streaming'].filter(Boolean).join(' · ');
+  document.getElementById('bpm').textContent = b && b.hr ? b.hr : '--';
+  document.getElementById('heart').style.color = b && b.hr ? zoneColor(zone(b.hr, b.maxHr)) : css('--faint');
+  document.getElementById('kcal').textContent = b && b.kcal ? `${b.kcal} kcal` : '';
+  document.getElementById('off').textContent = Date.now() - lastOk > 5000 ? 'Lost the phone · retrying' : '';
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/state?k=${encodeURIComponent(key)}`, { cache: 'no-store' });
+    if (r.ok) { b = await r.json(); skew = b.now - Date.now(); lastOk = Date.now(); renderHr(); renderSpeed(); }
+    else if (r.status === 403) document.getElementById('sub').textContent = 'Open the full link shown on the phone';
+  } catch (e) {}
+  setTimeout(poll, 1000);
+}
+setInterval(() => { renderHero(); renderTop(); }, 250);
+addEventListener('resize', () => { if (b) { renderHr(); renderSpeed(); } });
+poll();
+</script>
+</body>
+</html>

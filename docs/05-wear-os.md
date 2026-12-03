@@ -184,6 +184,23 @@ screen while the watch is on your wrist (portrait, or split in two in landscape 
   periods shaded, and how far it has come down since the rest started.
 * The current set's bar-speed trace, a bar per rep (amber once it has slowed 20 % off the best) and the loss.
 
+* **Up next**: a slim bar under the set card with the set after it (during rest, the ring shows it instead).
+
+**Show on another screen** (the cast button on Live):
+
+* *Any screen on this Wi-Fi*: the phone runs a tiny read-only web server (`LiveCastServer`, port 8765) and shows a
+  link and a QR code. Open it in a smart TV's, tablet's or laptop's browser: the same Live view (`assets/live.html`),
+  laid out for landscape or portrait, refreshing every second from `/state` (a `Board` as JSON). The link carries a
+  random key that `/state` requires, so others on a shared gym network can't look in. It keeps running with the
+  phone in your pocket (and keeps the watch streaming) until you stop it or the workout ends.
+* *Chromecast or smart TV*: opens Android's Cast to mirror the phone screen (turn it sideways for the TV layout).
+  A native Chromecast receiver would need a Cast app id registered with Google, so mirroring is the way for now.
+
+**Following the watch live.** If the phone already had the watch's workout (picked up from Liftosaur when the app
+opened), it used to ignore the watch's live updates and only catch up at the next sync, so it fell behind until you
+reopened the app. Now the same workout (same start time, nothing of the phone's own waiting to upload) turns into a
+live mirror, and taps on the phone go to the watch.
+
 The watch streams only while Live is open: the phone sends `/liftodroid/telemetry-sub` every 20 s and the watch
 answers with one small `LiveFrame` a second (`/liftodroid/telemetry`: heart rate, calories, the set's reps and the
 new trace points), stopping 45 s after the last request. The screen stays on while Live is showing.
