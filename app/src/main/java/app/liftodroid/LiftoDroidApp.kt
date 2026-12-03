@@ -57,6 +57,8 @@ class AppContainer(context: Context) {
     val watchBridge = app.liftodroid.wear.WatchBridge(context, settings)
     /** Companion mode, phase B: heart rate and bar speed streamed from the watch for the Live screen. */
     val telemetry by lazy { app.liftodroid.wear.LiveTelemetry(context, workouts, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)) }
+    /** "Show on another screen": the Live view served to browsers on the local network. */
+    val liveCast by lazy { app.liftodroid.live.LiveCastServer(context, workouts, telemetry, settings) }
     /** Companion mode: the live link to the LiftoDroid watch app (no-op unless it's on in Settings). */
     val companion = app.liftodroid.wearsync.CompanionLink(
         context, workouts, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),

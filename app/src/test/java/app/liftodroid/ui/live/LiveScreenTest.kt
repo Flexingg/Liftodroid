@@ -19,6 +19,7 @@ import app.liftodroid.wearsync.TracePt
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,11 +66,13 @@ class LiveScreenTest {
             trace = trace, reps = reps, lossPct = 26, rests = rests, lastFrameAt = now)
     }
 
+    private val bench = squat.copy(entryId = "bench", exerciseName = "Bench Press", setId = "b1", number = 1, count = 5, reps = 3, weight = Weight(97.5, WeightUnit.KG))
+
     private fun render(flow: SetFlowState, name: String, onEvent: (SetFlowEvent) -> Unit = {}) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             FlowTheme(dark = true, reduceTransparency = true) {
-                LiveScreen(flow, data(), maxHr = 190, watchLinked = true, onEvent = onEvent, onClose = {})
+                LiveScreen(flow, data(), maxHr = 190, watchLinked = true, onEvent = onEvent, onClose = {}, next = bench)
             }
         }
         compose.mainClock.advanceTimeBy(1_500)
@@ -81,6 +84,24 @@ class LiveScreenTest {
         compose.onNodeWithText("Squat").assertIsDisplayed()
         compose.onNodeWithText("5 reps × 120 kg").assertIsDisplayed()
         compose.onNodeWithText("loss 26%").assertIsDisplayed()
+        compose.onNodeWithText("UP NEXT").assertIsDisplayed()
+        compose.onNodeWithText("3 reps × 97.5 kg").assertIsDisplayed()
+    }
+
+    @Test fun castSheetShowsLinkAndQr() {
+        compose.setContent {
+            FlowTheme(dark = true, reduceTransparency = true) {
+                CastSheet(app.liftodroid.live.LiveCastServer.Running("http://192.168.1.23:8765/?k=ab3dk7mn", 8765), { true }, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("http://192.168.1.23:8765/?k=ab3dk7mn").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/live-cast-sheet.png")
+    }
+
+    @Test fun qrEncodesTheLink() {
+        val m = qrMatrix("http://192.168.1.23:8765/?k=ab3dk7mn")
+        assertTrue(m.width >= 21 && m.width == m.height)
     }
 
     @Config(qualifiers = "w891dp-h411dp-xxhdpi")

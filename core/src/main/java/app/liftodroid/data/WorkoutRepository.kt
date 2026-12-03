@@ -143,7 +143,13 @@ class WorkoutRepository(
         val w = s.workout ?: return@withLock
         val local = dao.active()
         val mirror = mirrorOf()
-        if (local != null && mirror != local.startTime) return@withLock
+        if (local != null && mirror != local.startTime) {
+            // The same workout, picked up from Liftosaur (opening the app syncs the active workout): follow the owner
+            // from now on, live, instead of only catching up at the next sync. Unless this device still has writes of
+            // its own for it waiting to go up: those must not be lost.
+            val sameWorkout = local.startTime == w.startTime && dao.pending().none { it.startTime == local.startTime }
+            if (!sameWorkout) return@withLock
+        }
         dao.upsertActive(
             ActiveWorkoutEntity(
                 startTime = w.startTime, snapshotJson = encode(w), startConfirmed = true,

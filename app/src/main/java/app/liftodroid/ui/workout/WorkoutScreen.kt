@@ -175,12 +175,18 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
     if (liveOpen && ui.active != null) {
         val live by vm.app.telemetry.data.collectAsStateWithLifecycle()
         val ask by vm.app.telemetry.ask.collectAsStateWithLifecycle()
+        val cast by vm.app.liveCast.running.collectAsStateWithLifecycle()
+        val current = (ui.flow as? SetFlowState.Ready)?.target ?: (ui.flow as? SetFlowState.Logging)?.target ?: (ui.flow as? SetFlowState.Holding)?.target
         val maxHr by remember { vm.app.settings.prefs.map { it.maxHeartRate } }.collectAsStateWithLifecycle(190)
         app.liftodroid.ui.live.LiveScreen(
             flow = ui.flow, live = live, maxHr = maxHr, watchLinked = watchLinked,
             onEvent = vm::onEvent, onClose = { liveOpen = false },
             subscribe = vm.app.telemetry::keepSubscribed,
             ask = ask,
+            next = current?.let { app.liftodroid.live.nextAfter(ui.targets, it.setId) },
+            cast = cast,
+            onCastStart = { vm.app.liveCast.start() != null },
+            onCastStop = vm.app.liveCast::stop,
         )
     }
 }
