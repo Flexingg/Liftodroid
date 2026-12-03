@@ -61,14 +61,14 @@
 </header>
 <main>
   <section class="card hero" id="hero"></section>
-  <section class="card"><div class="head"><h2>Heart rate</h2><span class="m" id="hrm"></span></div><div class="box"><canvas id="hrc"></canvas></div></section>
   <section class="card"><div class="head"><h2>Bar speed</h2><span class="m" id="loss"></span></div><div class="speed"><div class="box"><canvas id="tr"></canvas></div><div class="box" style="flex:.5"><canvas id="bars"></canvas></div></div></section>
+  <section class="card"><div class="head"><h2>Heart rate</h2><span class="m" id="hrm"></span></div><div class="box"><canvas id="hrc"></canvas></div></section>
 </main>
 <div class="off" id="off"></div>
 <script>
 const key = new URLSearchParams(location.search).get('k') || '';
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let b = null, skew = 0, lastOk = 0;
+let b = null, skew = 0, lastOk = 0, problem = '';
 
 function zone(bpm, max) { const f = bpm / max; return f < .6 ? 1 : f < .7 ? 2 : f < .8 ? 3 : f < .9 ? 4 : 5; }
 function zoneColor(z) { return [css('--z1'), css('--rest'), css('--ok'), css('--warn'), css('--bad')][z - 1]; }
@@ -82,7 +82,8 @@ function nextBar(n) {
 
 function renderHero() {
   const h = document.getElementById('hero'), now = Date.now() + skew;
-  if (!b || b.phase === 'none') { h.innerHTML = '<div class="empty">No workout running on the phone</div>'; return; }
+  if (!b) { h.innerHTML = `<div class="empty">${problem ? esc(problem) : 'Waiting for the phone…'}</div>`; return; }
+  if (b.phase === 'none') { h.innerHTML = '<div class="empty">No workout running on the phone</div>'; return; }
   if (b.phase === 'rest') {
     const left = Math.max(0, b.restEndsAt - now), tot = Math.max(1, b.restTotalSec * 1000), f = Math.min(1, left / tot);
     const s = Math.ceil(left / 1000), C = 2 * Math.PI * 45;
@@ -136,7 +137,7 @@ function renderSpeed() {
   if (sp.length) {
     const best = Math.max(...sp), gap = 4, bwid = Math.min(bh / 3, Math.max(2, (bw - gap * (sp.length - 1)) / sp.length));
     sp.forEach((v, i) => { const hh = best > 0 ? v / best * (bh - 20) : 0; y.fillStyle = best > 0 && v / best <= .8 ? css('--warn') : css('--accent'); y.beginPath(); y.roundRect(i * (bwid + gap), bh - 20 - hh, bwid, hh, Math.min(10, bwid / 3)); y.fill(); });
-    y.fillStyle = css('--muted'); y.font = `${Math.max(13, Math.round(bh / 16))}px sans-serif`; y.textAlign = 'left'; y.fillText(`${sp.length} reps · best ${best.toFixed(2)} m/s`, 0, bh - 4);
+    y.fillStyle = css('--muted'); y.font = `${Math.max(13, Math.round(bh / 16))}px sans-serif`; y.textAlign = 'left'; y.fillText(`${sp.length} rep${sp.length === 1 ? "" : "s"} · best ${best.toFixed(2)} m/s`, 0, bh - 4);
   }
 }
 
@@ -147,15 +148,16 @@ function renderTop() {
   document.getElementById('bpm').textContent = b && b.hr ? b.hr : '--';
   document.getElementById('heart').style.color = b && b.hr ? zoneColor(zone(b.hr, b.maxHr)) : css('--faint');
   document.getElementById('kcal').textContent = b && b.kcal ? `${b.kcal} kcal` : '';
-  document.getElementById('off').textContent = Date.now() - lastOk > 5000 ? 'Lost the phone · retrying' : '';
+  document.getElementById('off').textContent = Date.now() - lastOk > 5000 ? (problem || 'Lost the phone · retrying') : '';
 }
 
 async function poll() {
   try {
     const r = await fetch(`/state?k=${encodeURIComponent(key)}`, { cache: 'no-store' });
-    if (r.ok) { b = await r.json(); skew = b.now - Date.now(); lastOk = Date.now(); renderHr(); renderSpeed(); }
-    else if (r.status === 403) document.getElementById('sub').textContent = 'Open the full link shown on the phone';
-  } catch (e) {}
+    const text = await r.text();
+    if (r.ok) { b = JSON.parse(text); skew = b.now - Date.now(); lastOk = Date.now(); problem = ''; renderHr(); renderSpeed(); }
+    else problem = r.status === 403 ? 'Open the full link shown on the phone (it ends in ?k=…)' : `The phone said: ${text.slice(0, 160)}`;
+  } catch (e) { problem = `Can't reach the phone (${e.message || e}) · retrying`; }
   setTimeout(poll, 1000);
 }
 setInterval(() => { renderHero(); renderTop(); }, 250);

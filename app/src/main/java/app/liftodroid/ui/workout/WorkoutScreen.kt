@@ -187,6 +187,7 @@ fun WorkoutScreen(vm: WorkoutViewModel, bottomInset: Dp = 0.dp) {
             cast = cast,
             onCastStart = { vm.app.liveCast.start() != null },
             onCastStop = vm.app.liveCast::stop,
+            bottomInset = bottomInset,
         )
     }
 }
