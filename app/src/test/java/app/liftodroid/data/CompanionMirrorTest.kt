@@ -22,7 +22,8 @@ class CompanionMirrorTest {
     private val server = FakeServer().apply { online = false }
     private var clock = 1_738_274_512_000L
     private val ownerDao = FakeWorkoutDao()
-    private val owner = WorkoutRepository(server.api(), ownerDao, FakeCacheDao(), scheduler = {}, now = { clock })
+    private val ownerCache = FakeCacheDao()
+    private val owner = WorkoutRepository(server.api(), ownerDao, ownerCache, scheduler = {}, now = { clock })
     private val followerDao = FakeWorkoutDao()
     private val follower = WorkoutRepository(server.api(), followerDao, FakeCacheDao(), scheduler = {}, now = { clock })
     private var reachable = true
@@ -123,5 +124,43 @@ class CompanionMirrorTest {
         follower.logSet("bbbbbb", "squat", done, restSec = 180)
         assertTrue(followerDao.pending().isEmpty())
         assertTrue(sent.any { it is CompanionCommand.LogSet })
+    }
+
+    @Test fun `the watch never yields its own workout to the phone`() = runTest {
+        // Both hold the same workout (both synced it from Liftosaur); each publishes. Only the phone may follow.
+        owner.start(preview)
+        follower.adoptRemote(owner.active.first()!!.workout)
+        val ownerAsWatch = owner // the owner side plays the watch here; it receives the phone's state:
+        ownerAsWatch.adoptMirror(LiveState("phone", true, follower.active.first()!!.workout, 0, 0, false))
+        assertFalse(ownerAsWatch.active.first()!!.mirrored)
+        follower.adoptMirror(LiveState("watch", true, owner.active.first()!!.workout, 0, 0, false))
+        assertTrue(follower.active.first()!!.mirrored)
+    }
+
+    @Test fun `two followers stuck on each other unstick at the first tap`() = runTest {
+        wire()
+        owner.start(preview)
+        syncToFollower()
+        // The v2.18.0 deadlock: the owner ended up following the follower as well, so nobody owned the workout.
+        val start = owner.active.first()!!.workout.startTime
+        ownerCache.put(app.liftodroid.data.local.CacheEntity("companion_mirror", start.toString(), 0))
+        assertTrue(owner.active.first()!!.mirrored)
+        follower.logSet("aaaaaa", "squat", done, restSec = 180)
+        // The side that receives the tap takes the workout over and carries it out.
+        assertFalse(owner.active.first()!!.mirrored)
+        assertEquals(1, owner.active.first()!!.workout.entries[0].sets.count { it.completed != null })
+        follower.finish("done")
+        assertTrue(owner.active.first()!!.finishing)
+        assertEquals("FINISH", ownerDao.pending().last().kind.name)
+    }
+
+    @Test fun `discarding while following also discards on Liftosaur`() = runTest {
+        wire()
+        owner.start(preview)
+        syncToFollower()
+        reachable = true
+        follower.discard()
+        assertNull(follower.active.first())
+        assertEquals(listOf("DISCARD"), followerDao.pending().map { it.kind.name })
     }
 }
