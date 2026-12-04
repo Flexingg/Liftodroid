@@ -53,6 +53,7 @@ dependencies {
     api(libs.play.services.wearable)
     api(libs.kotlinx.coroutines.play.services)
 
+    testImplementation(libs.health.connect.testing)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.mock)

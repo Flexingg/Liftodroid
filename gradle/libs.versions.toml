@@ -37,6 +37,7 @@ wearComplications = "1.2.1"
 fragment = "1.8.9"
 
 [libraries]
+health-connect-testing = { module = "androidx.health.connect:connect-testing", version = "1.0.0-alpha03" }
 zxing-core = { module = "com.google.zxing:core", version = "3.5.3" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }

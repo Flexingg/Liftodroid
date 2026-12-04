@@ -97,7 +97,13 @@ class LiftoWearApp : Application() {
         }
         c.appScope.launch {
             // A workout started on the phone: offer to track it here (heart rate, reps), since the app may be closed.
-            c.companion.remoteStarted.collect { s -> app.liftodroid.wear.surface.CompanionNotice.show(this@LiftoWearApp, s.workout?.dayName) }
+            c.companion.remoteStarted.collect { s ->
+                app.liftodroid.wear.surface.CompanionNotice.show(this@LiftoWearApp, s.workout?.dayName)
+                // Measure heart rate for it right away (the service starts Health Services), so the phone's
+                // Health Connect record has it even if the watch app is never opened. If Android won't let a
+                // background start happen, opening the app (or the notification) does it.
+                c.controller.ensureService()
+            }
         }
     }
 }

@@ -51,7 +51,8 @@ object CompanionNotices {
                 runCatching {
                     val w = was.workout
                     val title = listOfNotNull(w.dayName, w.programName).joinToString(" · ").ifEmpty { "Strength training" }
-                    c.phoneHealth.saveMeta(app.liftodroid.health.WorkoutMeta(w.startTime, finished.endTime ?: System.currentTimeMillis(), title))
+                    c.phoneHealth.saveMeta(app.liftodroid.health.WorkoutMeta(w.startTime, finished.endTime ?: System.currentTimeMillis(), title,
+                        sets = SetFlow.targets(w).mapNotNull(app.liftodroid.health.HealthMerge::fromTarget)))
                     c.phoneHealth.syncLater(w.startTime)
                     val unit = c.settings.prefs.first().unitPref.resolve(SetFlow.observedUnit(w))
                     c.summary.value = Summaries.build(

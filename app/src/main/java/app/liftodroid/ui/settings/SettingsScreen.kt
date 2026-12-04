@@ -56,6 +56,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +85,7 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val hcContext = androidx.compose.ui.platform.LocalContext.current
+    val healthLog by androidx.compose.runtime.remember { app.phoneHealth.log }.collectAsState(emptyList())
     var equipmentOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var nfcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sensorTestOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -147,6 +150,9 @@ fun SettingsScreen(app: AppContainer, bottomInset: Dp) {
             scope.launch { app.settings.setHeadphone(h) }
         },
         syncHealthConnect = prefs?.syncHealthConnect ?: true,
+        healthLog = healthLog,
+        onHealthPermissions = { runCatching { hcContext.startActivity(android.content.Intent(hcContext, HealthPermissionActivity::class.java)) } },
+        onHealthRetry = { app.phoneHealth.retryPendingLater() },
         onSyncHealthConnect = { on ->
             scope.launch { app.settings.setSyncHealthConnect(on) }
             // Turning it on: ask for the Health Connect permissions now, rather than at the end of the next workout.
@@ -226,6 +232,9 @@ fun SettingsContent(
     onHeadphone: (HeadphonePrefs) -> Unit = {},
     syncHealthConnect: Boolean = true,
     onSyncHealthConnect: (Boolean) -> Unit = {},
+    healthLog: List<app.liftodroid.wear.HealthLogEntry> = emptyList(),
+    onHealthPermissions: () -> Unit = {},
+    onHealthRetry: () -> Unit = {},
     onOpenEquipment: () -> Unit = {},
     onOpenNfc: () -> Unit = {},
     onOpenSensorTest: () -> Unit = {},
@@ -493,6 +502,7 @@ fun SettingsContent(
                 syncHealthConnect,
                 onSyncHealthConnect,
             )
+            if (syncHealthConnect) HealthStatus(healthLog, onHealthPermissions, onHealthRetry)
         }
 
         // Account & about: foldable card
@@ -837,5 +847,44 @@ private fun SwitchRow(title: String, description: String, checked: Boolean, onCh
             checked = checked, onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
         )
+    }
+}
+
+/** What the last workouts' Health Connect saves did: what went in, or what Health Connect said, and a way to fix it. */
+@Composable
+internal fun HealthStatus(log: List<app.liftodroid.wear.HealthLogEntry>, onPermissions: () -> Unit, onRetry: () -> Unit) {
+    val c = Flow.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = FlowSpace.s16).padding(bottom = FlowSpace.s12), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (log.isEmpty()) {
+            Text("Nothing saved yet. Your next workout goes in when you finish it.", style = Flow.type.caption, color = c.textSecondary)
+        }
+        val fmt = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+        log.take(3).forEach { e ->
+            val (label, color) = when (e.outcome) {
+                "saved" -> "Saved" to c.success
+                "permission" -> "Waiting for permission" to c.warning
+                "unavailable" -> "Waiting for Health Connect" to c.warning
+                else -> "Not saved" to c.danger
+            }
+            Column(Modifier.testTag("health_log_entry")) {
+                Text("$label · ${e.title}", style = Flow.type.label, color = color)
+                val parts = listOfNotNull(
+                    "${e.sets} sets",
+                    e.heartRate.takeIf { it > 0 }?.let { "$it heart-rate readings" },
+                    e.kcal?.let { "$it kcal" },
+                    e.steps?.let { "$it steps" },
+                    e.powerReps.takeIf { it > 0 }?.let { "power for $it reps" },
+                )
+                Text(parts.joinToString(" · ") + " · " + fmt.format(java.util.Date(e.at)), style = Flow.type.caption, color = c.textSecondary)
+                e.message?.let { Text(it, style = Flow.type.caption, color = c.danger) }
+            }
+        }
+        val first = log.firstOrNull()
+        if (first != null && first.outcome != "saved") {
+            Row(horizontalArrangement = Arrangement.spacedBy(FlowSpace.s8)) {
+                if (first.outcome == "permission") app.liftodroid.ui.components.FlowButton("Allow", onPermissions, height = 40.dp)
+                app.liftodroid.ui.components.FlowButton("Try again", onRetry, style = app.liftodroid.ui.components.FlowButtonStyle.Tonal, height = 40.dp)
+            }
+        }
     }
 }

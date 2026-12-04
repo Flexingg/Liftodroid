@@ -49,20 +49,26 @@ sealed interface HealthWriteResult {
  * Every record carries a clientRecordId derived from the workout's startTime, so writing the same workout again
  * (a retried Data Layer delivery, a re-sync) replaces it instead of duplicating it.
  */
-class HealthConnectWriter(private val context: Context) {
+class HealthConnectWriter(
+    private val context: Context?,
+    /** Tests hand in a fake Health Connect here. */
+    private val clientFor: (() -> HealthConnectClient)? = null,
+) {
 
     fun isAvailable(): Boolean =
-        HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
+        clientFor != null || HealthConnectClient.getSdkStatus(context!!) == HealthConnectClient.SDK_AVAILABLE
+
+    private fun client(): HealthConnectClient = clientFor?.invoke() ?: HealthConnectClient.getOrCreate(context!!)
 
     suspend fun hasPermissions(): Boolean {
         if (!isAvailable()) return false
-        val granted = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+        val granted = client().permissionController.getGrantedPermissions()
         return granted.containsAll(PERMISSIONS)
     }
 
     suspend fun write(w: HealthWorkout): HealthWriteResult {
         if (!isAvailable()) return HealthWriteResult.Unavailable
-        val client = HealthConnectClient.getOrCreate(context)
+        val client = client()
         val granted = runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
         if (!granted.containsAll(PERMISSIONS)) return HealthWriteResult.NeedsPermission
         return try {
@@ -83,8 +89,17 @@ class HealthConnectWriter(private val context: Context) {
                     else -> true
                 }
             }
-            client.insertRecords(records)
-            HealthWriteResult.Saved(records.size + planned)
+            try {
+                client.insertRecords(records)
+                HealthWriteResult.Saved(records.size + planned)
+            } catch (e: Exception) {
+                // Health Connect takes a batch all or nothing. If an extra (steps, power) was refused, still save
+                // what matters most: the session, its heart rate and calories.
+                val core = records.filter { it is ExerciseSessionRecord || it is HeartRateRecord || it is TotalCaloriesBurnedRecord }
+                if (core.size == records.size) throw e
+                client.insertRecords(core)
+                HealthWriteResult.Saved(core.size + planned)
+            }
         } catch (e: Exception) {
             HealthWriteResult.Failed(e.message ?: e::class.java.simpleName)
         }
