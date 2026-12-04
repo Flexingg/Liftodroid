@@ -147,7 +147,10 @@ class WorkoutRepository(
             // The same workout, picked up from Liftosaur (opening the app syncs the active workout): follow the owner
             // from now on, live, instead of only catching up at the next sync. Unless this device still has writes of
             // its own for it waiting to go up: those must not be lost.
-            val sameWorkout = local.startTime == w.startTime && dao.pending().none { it.startTime == local.startTime }
+            // Only the phone ever yields, and only to the watch: if both yielded to each other, neither would own the
+            // workout and every tap (Finish, Discard) would bounce between two followers and go nowhere.
+            val sameWorkout = s.owner == app.liftodroid.wearsync.CompanionPaths.ROLE_WATCH &&
+                local.startTime == w.startTime && dao.pending().none { it.startTime == local.startTime }
             if (!sameWorkout) return@withLock
         }
         dao.upsertActive(
@@ -178,7 +181,10 @@ class WorkoutRepository(
     /** On the owning device: carry out a tap made on the mirroring device. */
     suspend fun applyRemote(cmd: app.liftodroid.wearsync.CompanionCommand) {
         val a = dao.active() ?: return
-        if (a.startTime != cmd.startTime || isMirrored()) return
+        if (a.startTime != cmd.startTime) return
+        // A tap forwarded to us while we only follow: the other device thinks we own it, so both are following and
+        // nobody does. Break the deadlock: this device takes the workout over and carries the tap out.
+        if (isMirrored()) releaseMirror()
         when (cmd) {
             is app.liftodroid.wearsync.CompanionCommand.LogSet -> logSet(cmd.setId, cmd.entryId, cmd.completed, cmd.restSec)
             is app.liftodroid.wearsync.CompanionCommand.Uncomplete -> uncomplete(cmd.setId, cmd.entryId)
@@ -420,8 +426,14 @@ class WorkoutRepository(
         dao.active()?.let { a ->
             if (isMirrored()) {
                 forward(app.liftodroid.wearsync.CompanionCommand.Discard(a.startTime))
-                stateLock.withLock { dao.clearActive() }
+                stateLock.withLock {
+                    dao.clearActive()
+                    // Tell Liftosaur too, not only the owner: if the owner can't act on it, the workout would come back
+                    // from Liftosaur the next time the app syncs. A second discard of the same workout is harmless.
+                    dao.enqueue(OutboxEntity(kind = OutboxKind.DISCARD, startTime = a.startTime, payloadJson = LiftoJson.encodeToString(DiscardRequest.serializer(), DiscardRequest(a.startTime)), createdAtMs = now()))
+                }
                 releaseMirror()
+                requestSync()
                 return
             }
         }
