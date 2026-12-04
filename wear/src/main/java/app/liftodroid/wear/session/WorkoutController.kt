@@ -124,7 +124,8 @@ class WorkoutController(
                         endTime = end,
                         title = title,
                         notes = listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid · Liftosaur").joinToString("\n"),
-                        sets = timeline.sets(w.startTime),
+                        // Every completed set (also those logged on the phone), timed where this watch timed it.
+                        sets = app.liftodroid.health.HealthMerge.fillTimes(done.mapNotNull(app.liftodroid.health.HealthMerge::fromTarget), timeline.sets(w.startTime), w.startTime, end),
                         heartRate = totals.samples,
                         totalKcal = totals.kcal,
                         avgHr = totals.avg,

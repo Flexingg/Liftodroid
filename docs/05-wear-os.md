@@ -50,6 +50,20 @@ The packages in `:core` are the ones they had in `:app`, so moving them changed 
   lifted. Written when Health Connect supports planned exercise.
 
 Steps, power and planned exercise are optional permissions: whatever isn't granted is skipped, the rest is written.
+If Health Connect refuses one of those extras, the session, heart rate and calories are saved on their own.
+
+**Every set, however it was logged.** The finished workout itself says which sets go in (`WorkoutMeta.sets`, the
+watch's completed targets): sets logged by an NFC tag, a headphone gesture, "+ Set", or on the other device all count.
+Each keeps the times and rep speeds of whichever device timed it; untimed ones are spread between their timed
+neighbours (`HealthMerge.fillTimes`). Quick (ad-hoc) workouts are written too. A workout started on the phone starts
+heart-rate tracking on the watch as soon as the watch picks it up, so its record has heart rate even if the watch app
+is never opened.
+
+**Seeing it work.** Settings → Display & integrations → Health Connect lists the last workouts written: saved (with how
+many sets, heart-rate readings, calories, steps and reps with power went in), waiting for permission or for Health
+Connect (with Allow / Try again), or the error Health Connect gave. Waiting workouts are retried whenever the app
+starts. The write path is tested against Google's fake Health Connect (`connect-testing`): everything lands, a rewrite
+replaces instead of duplicating, optional permissions can be left out.
 
 **Every workout, from either device, merged.** The phone writes workouts done on the phone alone too. The phone is
 the merge point (`PhoneHealth`, `HealthMerge`): its own sets (with rep speeds and times), the watch's copy (sets, heart

@@ -1,5 +1,6 @@
 package app.liftodroid.ui.workout
 
+import app.liftodroid.health.HealthMerge
 import app.liftodroid.health.WorkoutMeta
 import app.liftodroid.report.SetTrace
 import androidx.lifecycle.ViewModel
@@ -572,7 +573,8 @@ class WorkoutViewModel(val app: AppContainer) : ViewModel() {
         // Health Connect: written now with what the phone has, rewritten when the watch's heart rate arrives.
         val title = listOfNotNull(a.workout.dayName, a.workout.programName).joinToString(" · ").ifEmpty { "Strength training" }
         app.phoneHealth.saveMeta(WorkoutMeta(a.workout.startTime, summary.endTime, title,
-            listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid · Liftosaur").joinToString("\n")))
+            listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid · Liftosaur").joinToString("\n"),
+            sets = u.targets.mapNotNull(HealthMerge::fromTarget)))
         app.phoneHealth.syncLater(a.workout.startTime)
     }
     fun undo(setId: String, entryId: String) = viewModelScope.launch { repo.uncomplete(setId, entryId) }

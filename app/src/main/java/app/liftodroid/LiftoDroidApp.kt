@@ -112,6 +112,8 @@ class LiftoDroidApp : Application() {
         container.watchBridge.start(io)
         container.companion.start()
         app.liftodroid.wear.CompanionNotices.start(this, container, io)
+        // Health Connect: anything that couldn't be written last time gets another go.
+        container.phoneHealth.retryPendingLater()
         // v2.6.0 scheduled hourly grease-the-groove reminders; they're gone, so stop the job and drop their channel.
         // (WorkManager starts through androidx.startup; Robolectric tests skip that, hence runCatching.)
         runCatching {

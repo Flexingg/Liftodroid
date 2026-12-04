@@ -38,4 +38,27 @@ class HealthMergeTest {
         assertEquals(listOf("w"), withDigest.sets.map { it.setId })
         assertNull(HealthMerge.merge(null, null, emptyList(), null, 3))
     }
+
+    @Test fun everyCompletedSetCountsEvenWhenNoDeviceTimedIt() {
+        fun h(id: String, reps: Int = 5, w: String = "100kg") = HealthSet("Squat", "squat", start = 0, end = 0, reps = reps, weight = w, setId = id)
+        // Five sets done; the phone timed b (with speeds), the watch timed d; a, c and e came from an NFC tag,
+        // a headphone gesture and "+ Set", so nobody timed them.
+        val meta = WorkoutMeta(t0, t0 + 1_500_000, "A1", sets = listOf(h("a"), h("b"), h("c", reps = 6), h("d"), h("e", reps = 3)))
+        val phone = listOf(trace("b", 400_000, listOf(0.6f)))
+        val watch = HealthWorkout(t0, t0 + 1_500_000, "A1", sets = listOf(HealthSet("Squat", "squat", start = t0 + 870_000, end = t0 + 900_000, reps = 5, weight = "100kg", setId = "d")))
+        val m = HealthMerge.merge(meta, watch, phone, null, 1)!!
+        assertEquals(listOf("a", "b", "c", "d", "e"), m.sets.map { it.setId })
+        assertEquals(6, m.sets[2].reps) // the numbers come from the finished workout
+        assertEquals(t0 + 400_000, m.sets[1].end); assertEquals(listOf(0.6f), m.sets[1].speeds)
+        assertEquals(t0 + 900_000, m.sets[3].end)
+        // Untimed ones fall between their neighbours, in order, inside the session, without overlapping.
+        assertEquals(t0 + 200_000, m.sets[0].end)
+        assertEquals(t0 + 650_000, m.sets[2].end)
+        assertEquals(t0 + 1_200_000, m.sets[4].end)
+        m.sets.zipWithNext().forEach { (x, y) -> assert(x.end <= y.start) { "$x overlaps $y" } }
+        m.sets.forEach { assert(it.start >= t0 && it.end <= t0 + 1_500_000) }
+        // And they make a valid Health Connect session.
+        HealthConnectWriter.buildRecords(m, java.time.ZoneId.of("UTC"))
+        HealthConnectWriter.buildPlan(m, java.time.ZoneId.of("UTC"))
+    }
 }

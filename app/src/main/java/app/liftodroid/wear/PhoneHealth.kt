@@ -21,6 +21,23 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
+/** One attempt to write a workout, for Settings: what was sent and what Health Connect said. */
+@kotlinx.serialization.Serializable
+data class HealthLogEntry(
+    val start: Long,
+    val title: String,
+    val at: Long,
+    /** "saved", "permission", "unavailable" or "failed". */
+    val outcome: String,
+    val records: Int = 0,
+    val sets: Int = 0,
+    val heartRate: Int = 0,
+    val kcal: Int? = null,
+    val steps: Long? = null,
+    val powerReps: Int = 0,
+    val message: String? = null,
+)
+
 /**
  * The phone writes every workout to Health Connect, whichever device it was done on, as one merged record: its own
  * sets and rep speeds ([SessionStore]), and the watch's sets, heart rate, calories and steps when the watch was
@@ -57,6 +74,14 @@ class PhoneHealth(
         if (!settings.prefs.first().syncHealthConnect) return null
         val w = merged(start) ?: return null
         val r = writer.write(w)
+        log(HealthLogEntry(
+            start = start, title = w.title, at = System.currentTimeMillis(),
+            outcome = when (r) { is HealthWriteResult.Saved -> "saved"; HealthWriteResult.NeedsPermission -> "permission"; HealthWriteResult.Unavailable -> "unavailable"; is HealthWriteResult.Failed -> "failed" },
+            records = (r as? HealthWriteResult.Saved)?.records ?: 0,
+            sets = w.sets.size, heartRate = w.heartRate.size, kcal = w.totalKcal?.toInt(), steps = w.steps,
+            powerReps = HealthConnectWriter.powerSamples(w.sets).size,
+            message = (r as? HealthWriteResult.Failed)?.message,
+        ))
         when (r) {
             is HealthWriteResult.Saved -> setPending(pending() - start)
             HealthWriteResult.NeedsPermission -> { setPending(pending() + start); WatchHealthSync.askPermission(context, w.title) }
@@ -66,6 +91,25 @@ class PhoneHealth(
     }
 
     fun syncLater(start: Long) { scope.launch { runCatching { sync(start) } } }
+
+    /** The last few attempts, newest first. */
+    val log: kotlinx.coroutines.flow.Flow<List<HealthLogEntry>> = cache.observe(LOG).let { f ->
+        kotlinx.coroutines.flow.flow { f.collect { e -> emit(e?.json?.let { runCatching { json.decodeFromString(logSer, it) }.getOrNull() }.orEmpty()) } }
+    }
+    private val logSer = ListSerializer(HealthLogEntry.serializer())
+
+    private suspend fun log(e: HealthLogEntry) {
+        val old = cache.get(LOG)?.json?.let { runCatching { json.decodeFromString(logSer, it) }.getOrNull() }.orEmpty()
+        // One line per workout: a rewrite (the watch's heart rate arriving) replaces the earlier line.
+        val list = (listOf(e) + old.filter { it.start != e.start }).take(10)
+        cache.put(CacheEntity(LOG, json.encodeToString(logSer, list), System.currentTimeMillis()))
+    }
+
+    /** Workouts that couldn't be written yet. */
+    suspend fun pendingCount(): Int = pending().size
+
+    /** On app start: try again whatever is waiting (Health Connect was busy, updating, or just allowed). */
+    fun retryPendingLater() { scope.launch { runCatching { syncPending() } } }
 
     /** After permission is granted (or Health Connect installed): write whatever was waiting. */
     suspend fun syncPending(): Int = pending().count { sync(it) is HealthWriteResult.Saved }
@@ -78,6 +122,7 @@ class PhoneHealth(
 
     private companion object {
         const val PENDING = "health_pending"
+        const val LOG = "health_log"
         fun metaKey(s: Long) = "health_meta_$s"
         fun watchKey(s: Long) = "health_watch_$s"
     }

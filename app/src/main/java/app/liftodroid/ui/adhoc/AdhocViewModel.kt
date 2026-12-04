@@ -1,5 +1,7 @@
 package app.liftodroid.ui.adhoc
 
+import app.liftodroid.health.HealthSet
+import app.liftodroid.health.WorkoutMeta
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.liftodroid.AppContainer
@@ -192,5 +194,18 @@ class AdhocViewModel(private val app: AppContainer) : ViewModel() {
         val summary = Summaries.fromLogged(logged, others, u.unit, w.name, start, if (w.isEdit) start else end, notes?.takeIf { it.isNotBlank() }, edited = w.isEdit)
         val saved = app.adhoc.finish(notes?.takeIf { it.isNotBlank() }, u.unit)
         if (saved != null) app.summary.value = summary
+        // Health Connect: a new quick workout (not an edit of an old one), its sets spread over its time.
+        if (saved != null && !w.isEdit) {
+            val sets = w.exercises.flatMapIndexed { ei, e ->
+                val (n, eq) = split(e.name)
+                e.sets.mapIndexed { si, st ->
+                    HealthSet(exercise = n, exerciseId = n, equipment = eq, start = 0, end = 0, reps = st.reps + (st.repsLeft ?: 0),
+                        weight = st.weight, isWarmup = st.warmup, holdSec = st.holdSec, rpe = st.rpe, isAmrap = st.amrap, setId = "adhoc-$ei-$si")
+                }
+            }
+            app.phoneHealth.saveMeta(WorkoutMeta(w.startTime, end, w.name,
+                listOfNotNull(notes?.trim()?.takeIf { it.isNotEmpty() }, "LiftoDroid quick workout").joinToString("\n"), sets))
+            app.phoneHealth.syncLater(w.startTime)
+        }
     }
 }
